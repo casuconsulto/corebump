@@ -6,12 +6,13 @@
   },
   "kind": "core",
   "version": "0.2.0",
-  "contentHash": "1ee0de21e3fcd6a6377187af0c805d79a13f170753f9d94fdc28efcbb073256f",
+  "contentHash": "d83faf8c11f935fcdad11cde1275c08caf100f88f835d10983408a6c3c1ae679",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
     "src/accuracy.js",
     "src/gameboy-state-schema.js",
+    "src/gameboy-color-state-schema.js",
     "src/gameboy-core.js",
     "src/link.js"
   ],
@@ -433,6 +434,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "21c7ab9cbf02575d221f892c895b6bf6afc639a9dfde91a06c36f048f72fb328"
+    "value": "5438ea07de9f707a4457901fcd4dec703e0fc8cc830ce84e05af4d6f9406555a"
   }
 }

@@ -20,7 +20,7 @@ import { RUNTIME_API_VERSION } from './runtime.js';
 
 export const DEFAULT_ASSEMBLY_PROFILE = {
   id: 'corebump.default',
-  version: 5,
+  version: 6,
   kind: 'assembly-profile',
   core: {
     id: CHIP8_CORE_ID,

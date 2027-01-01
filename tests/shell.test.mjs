@@ -67,7 +67,7 @@ test('default assembly profile is inspectable and resolves for the runtime', () 
   const shell = DEFAULT_ASSEMBLY_PROFILE.components.find((entry) => entry.id === 'corebump.shell');
   assert.deepEqual(shell.permissions, ['storage']);
   const cores = DEFAULT_ASSEMBLY_PROFILE.components.filter((entry) => entry.kind === 'core');
-  assert.deepEqual(cores.map((entry) => entry.id), ['corebump.chip8', 'corebump.gameboy', 'corebump.nes', 'corebump.snes']);
+  assert.deepEqual(cores.map((entry) => entry.id), ['corebump.chip8', 'corebump.gameboy', 'corebump.gameboy-color', 'corebump.nes', 'corebump.snes']);
   for (const core of cores) assert.deepEqual(core.permissions, []);
   assert.equal(DEFAULT_ASSEMBLY_PROFILE.inputManifest.hash, CHIP8_INPUT_MANIFEST.hash);
   const assembly = runtimeAssemblyFromProfile(DEFAULT_ASSEMBLY_PROFILE);

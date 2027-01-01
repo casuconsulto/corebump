@@ -241,6 +241,115 @@ export function gameboyAccuracyDeclaration() {
   return accuracyDeclarationFromAreas(GAMEBOY_ACCURACY_AREAS, GAMEBOY_PLAYABILITY);
 }
 
+// per-area declaration for the game boy color core, the 18 areas of
+// docs/gameboy-color-behavioral-spec.md. the family core shares the
+// dmg cpu/audio/link machinery; labels are capped by the color spec's
+// declared simplifications (fixed switch stall, grayscale compat
+// palettes, hdma block placement, uncoupled infrared, within-line
+// rendering), so the derived tier is self-reported however well the
+// declared model itself is tested.
+export const GAMEBOY_COLOR_ACCURACY_AREAS = [
+  {
+    id: 'cpu-semantics', label: 'test-verified',
+    evidence: 'shared family cpu; tests/gameboy-color-core.test.mjs runs the flag matrix in both modes and the dmg fixture program in compat mode, and the dmg suite covers flag corners, cb operations, halt bug, and ei delay. mode does not change instruction semantics.',
+    knownFailures: [],
+  },
+  {
+    id: 'cpu-timing', label: 'self-reported',
+    evidence: 'tests/gameboy-color-core.test.mjs counts loop iterations and div advance per quantum at both speeds (twice as many in double speed) and measures the declared 8192-dot switch stall by ly progression. sub-instruction bus timing is not modeled and the stall duration is a declared fixed value, not hardware-verified.',
+    knownFailures: ['sub-instruction bus timing not modeled', 'speed-switch stall fixed at a declared 8192 dots', 'quantum-boundary straddle inserts idle m-cycles'],
+  },
+  {
+    id: 'interrupts', label: 'test-verified',
+    evidence: 'family interrupt machinery verified by the dmg suite; tests/gameboy-color-core.test.mjs verifies timer interrupt counts doubling in double speed and pending dispatch after a speed-switch stall and gdma halt.',
+    knownFailures: [],
+  },
+  {
+    id: 'timers', label: 'test-verified',
+    evidence: 'tests/gameboy-color-core.test.mjs verifies divider and tima rates doubling in double speed and divider reset on the speed switch; falling-edge and overflow-window behavior is the family model verified by the dmg suite.',
+    knownFailures: [],
+  },
+  {
+    id: 'serial', label: 'self-reported',
+    evidence: 'tests/gameboy-color-core.test.mjs verifies uncoupled completion at normal and fast clock in both speeds and compat equivalence; tests/gameboy-color-runtime.test.mjs verifies coupled link transfers at normal and fast clock with mismatched endpoint speeds and pair snapshot continuation. mid-transfer speed/clock change applies at the next bit by declaration; both-internal contention and start-relative phase are declared family models.',
+    knownFailures: ['mid-transfer speed change is the declared next-bit rule', 'both-internal contention and clock phase are declared models, not hardware-measured'],
+  },
+  {
+    id: 'joypad', label: 'test-verified',
+    evidence: 'same eight-field subset and quantum sampling as the dmg core; tests/gameboy-color-runtime.test.mjs verifies undeclared input fields are refused and frames carry only the declared fields.',
+    knownFailures: [],
+  },
+  {
+    id: 'picture-rendering', label: 'self-reported',
+    evidence: 'tests/gameboy-color-core.test.mjs asserts exact bgr555 pixels for palette select, tile bank 1 data, x/y flips, the full cgb priority table, oam-order sprite priority vs compat x-priority, and the compat grayscale path. rendering is scanline-granular; within-line effects are not reproduced and compat colors are grayscale by declaration, not hardware colorization.',
+    knownFailures: ['within-line raster effects not reproduced', 'compat palettes are grayscale for every game; no checksum table or boot button combinations'],
+  },
+  {
+    id: 'picture-timing', label: 'self-reported',
+    evidence: 'tests/gameboy-color-core.test.mjs verifies ly/mode progression identical at both speeds and the palette-data mode 3 access block. mode 3 length omits sprite/window fetch extension, as the dmg core declares.',
+    knownFailures: ['mode 3 sprite/window fetch extension not modeled', 'sub-line stat timing approximate'],
+  },
+  {
+    id: 'oam-dma', label: 'test-verified',
+    evidence: 'family oam dma verified by the dmg suite; duration halves in dots in double speed because the transfer is 160 m-cycles at either speed, exercised in tests/gameboy-color-core.test.mjs snapshot-continue runs.',
+    knownFailures: [],
+  },
+  {
+    id: 'vram-dma', label: 'self-reported',
+    evidence: 'tests/gameboy-color-core.test.mjs verifies gdma contents into both vram banks, hdma one-block-per-visible-line pacing, cancel read-back, vbk redirection between blocks, ignored writes while active, and lcd-off arming waiting. block placement within mode 0 and lcd-off behavior are declared simplifications; out-of-range sources follow the memory map by declaration.',
+    knownFailures: ['hdma block lands at the declared mode-0 placement, not hardware-verified', 'gdma/hdma out-of-range sources and address wraps are declared, not hardware-verified', 'vram dma vs oam dma bus contention not modeled beyond each halt rule'],
+  },
+  {
+    id: 'double-speed', label: 'self-reported',
+    evidence: 'tests/gameboy-color-core.test.mjs verifies key1 read/write surface, switch toggling both ways, cpu/divider/timer doubling, picture and audio invariance, and stop with and without prepare. the clock table is exact as specified; the 8192-dot stall is declared, which caps the area.',
+    knownFailures: ['switch stall duration declared, not hardware-verified', 'held-button switch behavior defined as switch anyway'],
+  },
+  {
+    id: 'audio-registers', label: 'test-verified',
+    evidence: 'family audio registers verified by the dmg suite; tests/gameboy-color-core.test.mjs verifies pcm12/pcm34 amplitudes while channels sound and zero when silent, and sequencer-rate invariance across a speed switch.',
+    knownFailures: [],
+  },
+  {
+    id: 'audio-output', label: 'self-reported',
+    evidence: 'tests/gameboy-color-core.test.mjs verifies sample-block hash invariance across a speed switch before a trigger. output is behavioral point sampling with the declared centered mapping, not sample-exact analog reproduction.',
+    knownFailures: ['not sample-exact analog audio', 'no dc offset or high-pass filter modeled'],
+  },
+  {
+    id: 'cartridge', label: 'test-verified',
+    evidence: 'tests/gameboy-color-core.test.mjs verifies mbc5 rom banking including bank 0 in the switchable area and the ninth bit (banks 256/511 markers), 128-kilobyte ram across 16 banks with persistence round-trip and dirty signal, rumble bit vs ram bank 8 by type, mbc1 and rom-only carried over in both modes, and named load rejection for mbc2, mbc3, mbc6, mbc7, huc1, huc3, mmm01, pocket camera, rom-plus-ram, tama5, and unassigned types. rumble is a recorded boolean output with no physical claim.',
+    knownFailures: [],
+  },
+  {
+    id: 'boot-state', label: 'self-reported',
+    evidence: 'tests/gameboy-color-core.test.mjs asserts the per-mode register and io boot table byte-for-byte and grayscale palette defaults in all 16 palettes. boot residue, chime, checksum palettes, and button-combination palettes are declared not reproduced.',
+    knownFailures: ['boot residue and boot chime not reproduced', 'compat checksum/button palettes not reproduced', 'boot stat/sc/divider read-backs fixed by declaration'],
+  },
+  {
+    id: 'compat-mode', label: 'test-verified',
+    evidence: 'tests/gameboy-color-core.test.mjs verifies dmg roms running in compat mode, locked cgb registers reading 0xff before and after writes, dmg sprite priority and lcdc bit 0 blanking, normal speed only, and 0xc0 refused by name on the dmg core while 0x80 runs on both. the grayscale color difference from hardware is declared under picture-rendering and boot-state.',
+    knownFailures: [],
+  },
+  {
+    id: 'snapshot-state', label: 'test-verified',
+    evidence: 'tests/gameboy-color-runtime.test.mjs verifies schema v3 round-trip byte equality, restore-continue hash equality in both modes and speeds including snapshots during gdma and speed-switch stalls, tamper rejection without mutation, v2 snapshots refused by name, determinism hash-identical every quantum across two runs, and bit-exact replay including mutator and persistent pickup with wrong rom/input-manifest refused.',
+    knownFailures: [],
+  },
+  {
+    id: 'infrared', label: 'self-reported',
+    evidence: 'tests/gameboy-color-core.test.mjs verifies the rp register surface: boot 0x3f in cgb mode, emitter/enable writes read back, sensor bit always 1, 0xff in compat mode. the peer is absent by declaration (uncoupled); no signal ever arrives.',
+    knownFailures: ['infrared peer absent; register surface only, dark sensor'],
+  },
+];
+
+export const GAMEBOY_COLOR_PLAYABILITY = {
+  label: 'self-reported',
+  evidence: 'the hand-authored color fixture (tools/make-gameboy-color-fixture.mjs) exercises palettes, attributes, double speed, hdma, and mbc5 with 128-kilobyte ram and runs headless including in the offline bundle save/reopen/resume test. sqrxz and mooneye cgb roms are excluded by name in docs/gameboy-color.md (archive terms unverified in-repo; no cgb roms in the pack). real-browser eyeball is named residue, not yet claimed.',
+};
+
+export function gameboyColorAccuracyDeclaration() {
+  return accuracyDeclarationFromAreas(GAMEBOY_COLOR_ACCURACY_AREAS, GAMEBOY_COLOR_PLAYABILITY);
+}
+
 // per-area declaration for the nes (ntsc) core, areas as named in the
 // reader behavioral spec (docs/nes-behavioral-spec.md, accuracy
 // areas: 21 areas). labels follow the spec's cap table: areas whose

@@ -10,8 +10,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import { gameboyDeclaration } from '../src/gameboy-core.js';
+import { gameboyColorDeclaration, gameboyDeclaration } from '../src/gameboy-core.js';
 import { GAMEBOY_STATE_SCHEMA } from '../src/gameboy-state-schema.js';
+import { GAMEBOY_COLOR_STATE_SCHEMA } from '../src/gameboy-color-state-schema.js';
 import { nesDeclaration } from '../src/nes-core.js';
 import { snesDeclaration } from '../src/snes-core.js';
 import { NES_STATE_SCHEMA } from '../src/nes-state-schema.js';
@@ -35,6 +36,17 @@ export const GAMEBOY_MANIFEST_CONTENT_FILES = [
   'src/input.js',
   'src/accuracy.js',
   'src/gameboy-state-schema.js',
+  'src/gameboy-color-state-schema.js',
+  'src/gameboy-core.js',
+  'src/link.js',
+];
+
+export const GAMEBOY_COLOR_MANIFEST_CONTENT_FILES = [
+  'src/hash.js',
+  'src/input.js',
+  'src/accuracy.js',
+  'src/gameboy-state-schema.js',
+  'src/gameboy-color-state-schema.js',
   'src/gameboy-core.js',
   'src/link.js',
 ];
@@ -67,6 +79,12 @@ export const MANIFEST_SETS = [
     seedPath: 'manifest.gameboy.seed.json',
     manifestPath: 'manifest.gameboy.json',
     contentFiles: GAMEBOY_MANIFEST_CONTENT_FILES,
+  },
+  {
+    coreId: 'corebump.gameboy-color',
+    seedPath: 'manifest.gameboy-color.seed.json',
+    manifestPath: 'manifest.gameboy-color.json',
+    contentFiles: GAMEBOY_COLOR_MANIFEST_CONTENT_FILES,
   },
   {
     coreId: 'corebump.nes',
@@ -108,6 +126,17 @@ export function generateGameboyManifest(rootDir) {
   });
 }
 
+export function generateGameboyColorManifest(rootDir) {
+  const seed = JSON.parse(readFileSync(join(rootDir, 'manifest.gameboy-color.seed.json'), 'utf8'));
+  return buildManifest({
+    seed,
+    contentFiles: readContentFiles(rootDir, GAMEBOY_COLOR_MANIFEST_CONTENT_FILES),
+    declaration: gameboyColorDeclaration(),
+    stateSchema: GAMEBOY_COLOR_STATE_SCHEMA,
+    stateSchemaPublishedAt: 'docs/gameboy-color.md and src/gameboy-color-state-schema.js',
+  });
+}
+
 export function generateNesManifest(rootDir) {
   const seed = JSON.parse(readFileSync(join(rootDir, 'manifest.nes.seed.json'), 'utf8'));
   return buildManifest({
@@ -134,6 +163,7 @@ export function generateManifests(rootDir) {
   return [
     { path: 'manifest.json', manifest: generateManifest(rootDir) },
     { path: 'manifest.gameboy.json', manifest: generateGameboyManifest(rootDir) },
+    { path: 'manifest.gameboy-color.json', manifest: generateGameboyColorManifest(rootDir) },
     { path: 'manifest.nes.json', manifest: generateNesManifest(rootDir) },
     { path: 'manifest.snes.json', manifest: generateSnesManifest(rootDir) },
   ];
@@ -168,7 +198,7 @@ if (isMain) {
       }
     }
     if (failed) process.exit(1);
-    console.log('manifest check passed: manifest.json, manifest.gameboy.json, manifest.nes.json, and manifest.snes.json match the generated manifests');
+    console.log('manifest check passed: manifest.json, manifest.gameboy.json, manifest.gameboy-color.json, manifest.nes.json, and manifest.snes.json match the generated manifests');
   } else if (process.argv.includes('--write')) {
     for (const { path, manifest } of generateManifests(rootDir)) {
       writeFileSync(join(rootDir, path), manifestText(manifest));

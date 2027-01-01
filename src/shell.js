@@ -32,6 +32,7 @@ import { ToolSession, createDevConsole } from './tools.js';
 import { consolePanels, coreShouldRun, createConsoleSurfaceState } from './console-surface.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
+import { GAMEBOY_COLOR_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-color-fixture-rom.js';
 import { NES_FIXTURE_ROM_BYTES } from '../fixtures/nes-fixture-rom.js';
 import { SNES_FIXTURE_ROM_BYTES } from '../fixtures/snes-fixture-rom.js';
 import { HOMEBREW_PACK } from './homebrew-pack.js';
@@ -142,6 +143,13 @@ export const BUNDLED_FIXTURES = [
     name: 'fixture.gb',
     label: 'bundled game boy fixture (banking, sprite, tone; arrows + x/z)',
     bytes: GAMEBOY_FIXTURE_ROM_BYTES,
+  },
+  {
+    id: 'corebump.fixture.gameboy-color',
+    coreId: 'corebump.gameboy-color',
+    name: 'fixture.gbc',
+    label: 'bundled game boy color fixture (palettes, attributes, double speed, hdma, mbc5; arrows + x/z)',
+    bytes: GAMEBOY_COLOR_FIXTURE_ROM_BYTES,
   },
   {
     id: 'corebump.fixture.nes',
@@ -571,11 +579,18 @@ export function createShell(root, options = {}) {
     }
     const image = renderCache.image;
     const rgb888 = frame.video.format === 'rgb888';
+    const bgr555 = frame.video.format === 'bgr555-15bit-per-pixel';
     for (let index = 0; index < width * height; index += 1) {
       let red;
       let green;
       let blue;
-      if (rgb888) {
+      if (bgr555) {
+        const value = frame.video.pixels[index] ?? 0;
+        const expand = (channel) => (channel << 3) | (channel >> 2);
+        red = expand(value & 0x1f);
+        green = expand((value >> 5) & 0x1f);
+        blue = expand((value >> 10) & 0x1f);
+      } else if (rgb888) {
         red = frame.video.pixels[index * 3] ?? 0;
         green = frame.video.pixels[index * 3 + 1] ?? 0;
         blue = frame.video.pixels[index * 3 + 2] ?? 0;

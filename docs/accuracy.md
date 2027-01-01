@@ -91,6 +91,40 @@ responds to joypad input under the deterministic input script in
 tests, including in the offline bundle headless. real-browser
 drag/play/save/reopen/resume eyeball is named residue.
 
+## game boy color core areas, slice 8
+
+the machine-readable declaration is `GAMEBOY_COLOR_ACCURACY_AREAS`
+in `src/accuracy.js` (18 areas, the color spec's table); the shell
+and `manifest.gameboy-color.json` display it with the derived
+tier. details and declared simplifications: `docs/gameboy-color.md`.
+
+| area | label | why |
+| --- | --- | --- |
+| cpu-semantics | test-verified | shared family cpu; flag matrix both modes, dmg fixture in compat |
+| cpu-timing | self-reported | loop/divider doubling measured; sub-instruction timing not modeled, 8192-dot stall declared |
+| interrupts | test-verified | timer counts double; pending dispatch after stall/gdma |
+| timers | test-verified | divider/tima doubling, switch reset |
+| serial | self-reported | normal/fast periods both speeds, coupled fast link mismatched speeds; declared phase/contention models |
+| joypad | test-verified | eight-field subset, undeclared refused |
+| picture-rendering | self-reported | exact bgr555 attribute/priority/flips; within-line effects absent, compat grayscale by declaration |
+| picture-timing | self-reported | ly/mode identical both speeds, palette mode 3 block; mode 3 extension absent |
+| oam-dma | test-verified | family dma; duration halves in dots in double speed |
+| vram-dma | self-reported | gdma/hdma contents, pacing, cancel, vbk redirect tested; placement/lcd-off declared |
+| double-speed | self-reported | key1 surface, clock table, audio invariance; stall duration declared |
+| audio-registers | test-verified | family registers plus pcm12/pcm34, sequencer invariance |
+| audio-output | self-reported | sample-block hash invariance across speeds; behavioral point sampling |
+| cartridge | test-verified | mbc5 ninth bit, 128kb ram persistence, rumble, mbc1 carried, absent controllers named |
+| boot-state | self-reported | per-mode boot table exact; residue/chime/checksum palettes absent |
+| compat-mode | test-verified | lockout, dmg priority/blanking, 0xc0 refused on dmg, 0x80 runs both |
+| snapshot-state | test-verified | v3 round-trip, restore-continue both modes/straddles, tamper and v2 refusal, determinism/replay |
+| infrared | self-reported | rp surface exact uncoupled; peer absent, dark sensor |
+
+derived tier for slice 8: `self-reported`, weakest area wins. no
+area claims `cycle-verified`. sqrxz and mooneye cgb roms are
+excluded by name (terms/roms unverified in-repo); evidence is the
+hand-authored fixture plus program/header tests. real-browser
+eyeball and the coordinator similarity check are named residue.
+
 ## nes (ntsc) core areas, slice 6
 
 the machine-readable declaration is `NES_ACCURACY_AREAS` in

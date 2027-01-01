@@ -10,9 +10,12 @@ import {
   chip8Declaration,
 } from './chip8-core.js';
 import {
+  GAMEBOY_COLOR_CORE_ID,
+  GAMEBOY_COLOR_CORE_VERSION,
   GAMEBOY_CORE_ID,
   GAMEBOY_CORE_VERSION,
   GameboyCore,
+  gameboyColorDeclaration,
   gameboyDeclaration,
 } from './gameboy-core.js';
 import {
@@ -247,7 +250,7 @@ export const CORE_REGISTRY = [
     name: 'corebump game boy core',
     system: 'Game Boy (DMG)',
     inputManifest: GAMEBOY_INPUT_MANIFEST,
-    mediaExtensions: ['.gb', '.gbc'],
+    mediaExtensions: ['.gb'],
     fixtureId: 'corebump.fixture.gameboy',
     declaration: gameboyDeclaration,
     create: () => new GameboyCore(),
@@ -257,6 +260,24 @@ export const CORE_REGISTRY = [
       keyboard: GAMEBOY_KEYBOARD,
       touchLayout: GAMEBOY_TOUCH_LAYOUT,
       overlay: GAMEBOY_OVERLAY,
+      hint: 'keyboard: arrows or wasd for the d-pad, x for a, z for b, enter for start, shift for select. fixture rom: right/left move the sprite, a counts presses.',
+    },
+  },
+  {
+    id: GAMEBOY_COLOR_CORE_ID,
+    version: GAMEBOY_COLOR_CORE_VERSION,
+    name: 'corebump game boy color core',
+    system: 'Game Boy Color',
+    inputManifest: GAMEBOY_INPUT_MANIFEST,
+    mediaExtensions: ['.gbc'],
+    fixtureId: 'corebump.fixture.gameboy-color',
+    declaration: gameboyColorDeclaration,
+    create: () => new GameboyCore({ system: 'cgb' }),
+    defaultConfig: {},
+    configFromSessionHeader: () => ({}),
+    controls: {
+      keyboard: GAMEBOY_KEYBOARD,
+      touchLayout: GAMEBOY_TOUCH_LAYOUT,
       hint: 'keyboard: arrows or wasd for the d-pad, x for a, z for b, enter for start, shift for select. fixture rom: right/left move the sprite, a counts presses.',
     },
   },

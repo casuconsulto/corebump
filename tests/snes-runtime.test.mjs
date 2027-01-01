@@ -263,10 +263,10 @@ test('persistent handshake: shell-owned storage save, reopen, resume', () => {
 });
 
 test('registry, assembly, and fixture picker carry snes as descriptor data', () => {
-  assert.equal(DEFAULT_ASSEMBLY_PROFILE.version, 5);
+  assert.equal(DEFAULT_ASSEMBLY_PROFILE.version, 6);
   const coreIds = DEFAULT_ASSEMBLY_PROFILE.cores.map((core) => core.id);
   assert.deepEqual(coreIds, [
-    'corebump.chip8', 'corebump.gameboy', 'corebump.nes', 'corebump.snes',
+    'corebump.chip8', 'corebump.gameboy', 'corebump.gameboy-color', 'corebump.nes', 'corebump.snes',
   ]);
   const componentIds = DEFAULT_ASSEMBLY_PROFILE.components.map((component) => component.id);
   assert.ok(componentIds.includes('corebump.snes'));
@@ -275,7 +275,7 @@ test('registry, assembly, and fixture picker carry snes as descriptor data', () 
     coreId: 'corebump.snes',
   });
   assert.equal(assembly.coreId, 'corebump.snes');
-  assert.equal(BUNDLED_FIXTURES.length, 4);
+  assert.equal(BUNDLED_FIXTURES.length, 5);
   const byCore = Object.fromEntries(BUNDLED_FIXTURES.map((fixture) => [fixture.coreId, fixture]));
   assert.equal(byCore['corebump.snes'].name, 'fixture.sfc');
   assert.deepEqual([...byCore['corebump.snes'].bytes], [...SNES_FIXTURE_ROM_BYTES]);
@@ -283,7 +283,7 @@ test('registry, assembly, and fixture picker carry snes as descriptor data', () 
 
 test('snes manifest: fields, two ports, mappings, accuracy caps, permissions, provenance', () => {
   const generated = generateManifests(rootDir);
-  assert.equal(generated.length, 4);
+  assert.equal(generated.length, 5);
   const { manifest } = generated.find((entry) => entry.path === 'manifest.snes.json');
   const committed = JSON.parse(readFileSync(join(rootDir, 'manifest.snes.json'), 'utf8'));
   assert.deepEqual(committed, manifest);
@@ -344,8 +344,8 @@ test('offline bundle includes all four cores, snes headless hash-equal, save/reo
   vm.createContext(sandbox);
   vm.runInContext(scriptMatch[1], sandbox);
   assert.equal(typeof sandbox.corebump.SnesCore, 'function');
-  assert.equal(sandbox.corebump.CORE_REGISTRY.length, 4);
-  assert.equal(sandbox.corebump.BUNDLED_FIXTURES.length, 4);
+  assert.equal(sandbox.corebump.CORE_REGISTRY.length, 5);
+  assert.equal(sandbox.corebump.BUNDLED_FIXTURES.length, 5);
   assert.deepEqual(
     [...sandbox.corebump.SNES_FIXTURE_ROM_BYTES],
     [...SNES_FIXTURE_ROM_BYTES],

@@ -9,7 +9,10 @@ docs/scenario.md);
 slice 5 library/registry/governance landed (see
 docs/library-registry-governance.md);
 slice 6 nes landed (194/194 tests, derived tier self-reported,
-mappers 0/1/2/3/4/7; see docs/nes.md).
+mappers 0/1/2/3/4/7; see docs/nes.md);
+slice 8 game boy color landed (290/290 tests, derived tier
+self-reported, family extension not fork; see
+docs/gameboy-color.md).
 
 ## how slices work
 
@@ -243,7 +246,23 @@ details, declared simplifications, and spec defects found:
 - stretch: super fx / sa-1 / dsp capabilities, spc700 depth.
 - not in slice: cycle-verified claims without cycle evidence.
 
-## slice 8 — game boy color core
+## slice 8 — game boy color core (landed)
+
+landed 2027-01-01: reader spec `afeca4e`, implementer sibling
+descriptor over the shared gb family core (not a fork), color
+palettes/attributes, double-speed, vram bank 1, wram banks,
+hdma/gdma, mbc5 with 128kb sram, mbc1 carried, rom-only;
+mbc2/mbc3/mbc6/mbc7/huc1/huc3/mmm01/pocket camera absent by
+name, refused at load. dmg compat mode on the color core,
+0xc0 refused by name on dmg, link cable carried over incl.
+fast clock. state schema v3 family extension, cross-version
+restore refused by name. 290/290 tests (26 new gbc
+core/runtime), derived accuracy tier self-reported (18 areas,
+nine test-verified). details, declared simplifications, and
+spec defects found: `docs/gameboy-color.md`. owed residue:
+real-browser eyeball, coordinator similarity check. stretch
+(infrared coupling, gbc atlas pack, accuracy push) not
+attempted.
 
 oz ruling 2027-01-01: gbc and gba are early citizens, queued
 ahead of classics-by-verification, after snes under the autonomy

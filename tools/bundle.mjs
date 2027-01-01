@@ -23,6 +23,7 @@ export const BUNDLE_FILES = [
   'src/state-schema.js',
   'src/chip8-core.js',
   'src/gameboy-state-schema.js',
+  'src/gameboy-color-state-schema.js',
   'src/gameboy-core.js',
   'src/nes-state-schema.js',
   'src/nes-core.js',
@@ -34,6 +35,7 @@ export const BUNDLE_FILES = [
   'src/link.js',
   'fixtures/fixture-rom.js',
   'fixtures/gameboy-fixture-rom.js',
+  'fixtures/gameboy-color-fixture-rom.js',
   'fixtures/nes-fixture-rom.js',
   'fixtures/snes-fixture-rom.js',
   'src/atlas.js',
@@ -115,6 +117,7 @@ globalThis.corebump = {
   importSuitePack,
   chip8Declaration,
   gameboyDeclaration,
+  gameboyColorDeclaration,
   nesDeclaration,
   snesDeclaration,
   CORE_REGISTRY,
@@ -145,6 +148,7 @@ globalThis.corebump = {
   loadGameDefault,
   FIXTURE_ROM_BYTES,
   GAMEBOY_FIXTURE_ROM_BYTES,
+  GAMEBOY_COLOR_FIXTURE_ROM_BYTES,
   NES_FIXTURE_ROM_BYTES,
   SNES_FIXTURE_ROM_BYTES,
   NES_MAPPER_FIXTURE_BYTES,
@@ -193,7 +197,7 @@ if (typeof document !== 'undefined') {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>corebump — chip-8, game boy, nes, and snes</title>
+<title>corebump — chip-8, game boy, game boy color, nes, and snes</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 1rem; background: #161a1f; color: #e8f0e8; }
   .corebump-stage { position: relative; width: min(96vw, 900px); background: #000; }

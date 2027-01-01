@@ -46,7 +46,10 @@
 //   when halt ends exactly on it, so the schema carries it as a real
 //   field rather than canonically false.
 
-import { gameboyAccuracyDeclaration } from './accuracy.js';
+import {
+  gameboyAccuracyDeclaration,
+  gameboyColorAccuracyDeclaration,
+} from './accuracy.js';
 import { sha256Hex } from './hash.js';
 import {
   GAMEBOY_FIELDS,
@@ -67,9 +70,47 @@ import {
   gameboyChannelDacOn,
   gameboyModeForState,
 } from './gameboy-state-schema.js';
+import {
+  GAMEBOY_COLOR_BEHAVIORAL_SPEC_VERSION,
+  GAMEBOY_COLOR_STATE_SCHEMA_VERSION,
+  computeGameboyColorStateHash,
+  decodeGameboyColorState,
+  encodeGameboyColorState,
+} from './gameboy-color-state-schema.js';
+
+// slice 8: game boy color is a sibling descriptor over this same
+// family core (design decision recorded in docs/gameboy-color.md),
+// built from docs/gameboy-color-behavioral-spec.md v1 (commit
+// afeca4e) plus the platform code. the constructor takes
+// { system: 'dmg' | 'cgb' }; dmg is the default and its observable
+// behavior, state schema v2, and hashes are unchanged. the color
+// system adds machine modes (cgb / dmg-compat by header flag),
+// palettes and attributes, vram/wram banks, double speed, vram dma,
+// mbc5, uncoupled infrared, and state schema v3.
 
 export const GAMEBOY_CORE_ID = 'corebump.gameboy';
 export const GAMEBOY_CORE_VERSION = '0.2.0';
+export const GAMEBOY_COLOR_CORE_ID = 'corebump.gameboy-color';
+export const GAMEBOY_COLOR_CORE_VERSION = '0.1.0';
+export const GAMEBOY_COLOR_VIDEO = {
+  width: 160,
+  height: 144,
+  format: 'bgr555-15bit-per-pixel',
+  colorSpace: 'raw bgr555 (bits 4-0 red, 9-5 green, 14-10 blue); shell expansion to rgb888 is presentation only, no color correction applied',
+};
+export const GAMEBOY_COLOR_LINK_CAPABILITY = {
+  id: 'link-cable',
+  version: 1,
+  specVersion: GAMEBOY_LINK_SPEC_VERSION,
+  system: 'Game Boy Color',
+  endpoints: 2,
+  clockModes: 'internal normal clock (512 dots per pulse at normal speed, 256 in double speed) and fast clock (16 dots per pulse at normal speed, 8 in double speed, sc bit 1 in cgb mode), and external; bits most-significant first, simultaneous exchange; compat mode offers only the normal period',
+  couplingGranularity: 'pulse-event exchange in a common logical timeline; endpoints interleaved at pulse granularity; the generating endpoint period governs, mismatched cpu speeds included',
+  snapshotParticipation: 'pair snapshots are session envelopes carrying both lone snapshots plus link state; lone restore continues under unconnected rules',
+  unconnectedBehavior: 'internal-clock transfers complete shifting in 1 bits at the selected period; external clock with no partner stalls',
+  absences: 'no infrared coupling (uncoupled register surface only), no multi-drop adapter, no accessory devices (printer/camera)',
+  declaredModels: 'both-internal contention (first armer clocks, endpoint a wins a tie), start-relative clock phase in dots, not-ready partner shifts in 1 bits, mid-transfer speed or clock-select change applies at the next bit boundary with phase counted in dots and not rescaled',
+};
 // declared link capability (docs/gameboy-link-spec.md). the version
 // bumps whenever any observable link behavior changes, including the
 // declared both-internal and start-relative clock-phase models.
@@ -107,10 +148,23 @@ export const GAMEBOY_AUDIO = {
 };
 
 const GAMEBOY_CARTRIDGE_TYPES = {
-  0x00: { name: 'rom-only', ram: false, battery: false },
-  0x01: { name: 'MBC1', ram: false, battery: false },
-  0x02: { name: 'MBC1+RAM', ram: true, battery: false },
-  0x03: { name: 'MBC1+RAM+BATTERY', ram: true, battery: true },
+  0x00: { name: 'rom-only', kind: 'rom-only', ram: false, battery: false, rumble: false },
+  0x01: { name: 'MBC1', kind: 'MBC1', ram: false, battery: false, rumble: false },
+  0x02: { name: 'MBC1+RAM', kind: 'MBC1', ram: true, battery: false, rumble: false },
+  0x03: { name: 'MBC1+RAM+BATTERY', kind: 'MBC1', ram: true, battery: true, rumble: false },
+};
+
+// color core additionally: mbc5 in full. every other controller is
+// declared absent by name on both cores (mbc2, mbc3, mbc6, mbc7,
+// huc1, huc3, mmm01, pocket camera, rom-plus-ram, tama5).
+const GAMEBOY_COLOR_CARTRIDGE_TYPES = {
+  ...GAMEBOY_CARTRIDGE_TYPES,
+  0x19: { name: 'MBC5', kind: 'MBC5', ram: false, battery: false, rumble: false },
+  0x1a: { name: 'MBC5+RAM', kind: 'MBC5', ram: true, battery: false, rumble: false },
+  0x1b: { name: 'MBC5+RAM+BATTERY', kind: 'MBC5', ram: true, battery: true, rumble: false },
+  0x1c: { name: 'MBC5+RUMBLE', kind: 'MBC5', ram: false, battery: false, rumble: true },
+  0x1d: { name: 'MBC5+RUMBLE+RAM', kind: 'MBC5', ram: true, battery: false, rumble: true },
+  0x1e: { name: 'MBC5+RUMBLE+RAM+BATTERY', kind: 'MBC5', ram: true, battery: true, rumble: true },
 };
 
 // named rejections for controllers outside this slice. naming the
@@ -131,6 +185,10 @@ const GAMEBOY_UNSUPPORTED_CONTROLLERS = {
 };
 
 const GAMEBOY_RAM_SIZES = { 0: 0, 1: 2048, 2: 8192, 3: 32768 };
+const GAMEBOY_COLOR_RAM_SIZES = { 0: 0, 1: 2048, 2: 8192, 3: 32768, 5: 65536, 4: 131072 };
+// grayscale ramp: white, light gray (21,21,21), dark gray (10,10,10),
+// black, as bgr555 values; boot palettes in both color modes.
+const GAMEBOY_COLOR_GRAYSCALE_RAMP = [0x7fff, 0x56b5, 0x294a, 0x0000];
 const GAMEBOY_INVALID_OPCODES = new Set([
   0xd3, 0xdb, 0xdd, 0xe3, 0xe4, 0xeb, 0xec, 0xed, 0xf4, 0xfc, 0xfd,
 ]);
@@ -264,6 +322,120 @@ export function gameboyDeclaration() {
   };
 }
 
+export function gameboyColorDeclaration() {
+  return {
+    identity: { id: GAMEBOY_COLOR_CORE_ID, name: 'corebump game boy color core', version: GAMEBOY_COLOR_CORE_VERSION },
+    kind: 'core',
+    system: 'Game Boy Color',
+    behavioralSpecVersion: GAMEBOY_BEHAVIORAL_SPEC_VERSION,
+    colorBehavioralSpecVersion: GAMEBOY_COLOR_BEHAVIORAL_SPEC_VERSION,
+    mediaFormats: [
+      {
+        id: 'gameboy-color-cartridge-image',
+        extensions: ['.gbc', '.gb'],
+        routingNote: 'the shell routes .gbc here and .gb to the dmg core by descriptor data; this core itself accepts dmg images and runs them in dmg-compat mode',
+        minSize: 32768,
+        maxSize: 8388608,
+        machineModes: 'header 0x0143 exact 0x80 or 0xc0 selects cgb mode, any other value selects dmg-compat mode, decided once at load; on the dmg core 0xc0 is refused by name (color-only) and 0x80 runs as dmg',
+        supportedCartridgeTypes: [
+          '0x00 rom-only', '0x01 MBC1', '0x02 MBC1+RAM', '0x03 MBC1+RAM+BATTERY',
+          '0x19 MBC5', '0x1a MBC5+RAM', '0x1b MBC5+RAM+BATTERY',
+          '0x1c MBC5+RUMBLE', '0x1d MBC5+RUMBLE+RAM', '0x1e MBC5+RUMBLE+RAM+BATTERY',
+        ],
+        absentCartridgeTypes: 'MBC2, MBC3 (including rtc), MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, rom-plus-ram (0x08/0x09), bandai tama5, and every unassigned type are absent and rejected at load naming the controller',
+        capabilities: 'color palettes (8 bg + 8 obj, palette ram via bcps/bcpd/ocps/ocpd), tile attributes from vram bank 1, double-speed mode (key1 + stop), vram bank 1 (vbk), wram banks 0-7 (svbk), gdma/hdma vram dma, mbc5 with 9-bit rom banking and up to 128-kilobyte ram, rumble recorded output on rumble types, link cable carried over with fast serial clock, infrared uncoupled (rp register surface, dark sensor, no peer)',
+        superGameBoy: 'absent; the sgb flag is not interpreted and an sgb-enhanced cartridge runs as its cgb flag dictates',
+        logoVerification: 'the logo area is not checked and no logo or boot rom bytes are embedded; execution starts at the declared per-mode post-boot state',
+      },
+    ],
+    inputPorts: [
+      {
+        id: 'joypad',
+        extension: GAMEBOY_INPUT_MANIFEST.extension,
+        fields: [...GAMEBOY_FIELDS],
+        manifestHash: GAMEBOY_INPUT_MANIFEST.hash,
+        sampling: 'one 8-bit joypad frame per quantum, held constant for the quantum; undeclared fields refused',
+        basePadMapping: 'dpad to dpad, face.1 to button.a, face.2 to button.b, start to start, select to select; the other six face buttons are unserved',
+        oppositeDirections: 'reported as supplied; the core does not sanitize opposite d-pad directions',
+      },
+    ],
+    capabilities: {
+      provided: [
+        { id: 'core.declare', apiVersion: 1, mandatory: true },
+        { id: 'core.load-media', apiVersion: 1, mandatory: true },
+        { id: 'core.set-inputs', apiVersion: 1, mandatory: true },
+        { id: 'core.run-quantum', apiVersion: 1, mandatory: true },
+        { id: 'core.emit-video-audio', apiVersion: 1, mandatory: true },
+        { id: 'core.persistent-storage-handshake', apiVersion: 1, mandatory: true, present: true },
+        { id: 'core.snapshot-restore', apiVersion: 1, mandatory: true },
+        { id: 'core.determinism', apiVersion: 1, mandatory: true },
+        { id: 'inspection.state', apiVersion: 1, mandatory: false },
+        { id: 'inspection.memory', apiVersion: 1, mandatory: false },
+        { id: 'mutator.poke', apiVersion: 1, mandatory: false },
+        { id: 'link-cable', apiVersion: 1, mandatory: false },
+        { id: 'core.cooperative-advance', apiVersion: 1, mandatory: false },
+        { id: 'color-palettes-attributes', apiVersion: 1, mandatory: false },
+        { id: 'double-speed', apiVersion: 1, mandatory: false },
+        { id: 'vram-bank-1', apiVersion: 1, mandatory: false },
+        { id: 'wram-banks', apiVersion: 1, mandatory: false },
+        { id: 'vram-dma', apiVersion: 1, mandatory: false },
+        { id: 'mbc5', apiVersion: 1, mandatory: false },
+        { id: 'rumble', apiVersion: 1, mandatory: false },
+        { id: 'infrared-uncoupled', apiVersion: 1, mandatory: false },
+        { id: 'dmg-compat-mode', apiVersion: 1, mandatory: false },
+      ],
+      required: [],
+    },
+    accuracy: gameboyColorAccuracyDeclaration(),
+    linkCable: { ...GAMEBOY_COLOR_LINK_CAPABILITY },
+    quantum: {
+      definition: 'one video frame: 154 scanlines of 456 dots, 70224 dots at either cpu speed',
+      hz: GAMEBOY_QUANTUM_HZ,
+      dots: GAMEBOY_QUANTUM_T_CYCLES,
+      boundary: 'scanline 0 dot 0 in both modes and both speeds; quantum alignment never changes',
+      inputSampling: 'one input frame per quantum; joypad interrupt edges occur only at quantum boundaries or on joypad select writes',
+      straddleRule: 'an instruction or interrupt dispatch that would straddle the 70224-dot boundary is deferred whole to the next quantum; idle m-cycles of the current speed fill the boundary',
+    },
+    video: { ...GAMEBOY_COLOR_VIDEO },
+    audio: { ...GAMEBOY_AUDIO },
+    persistentStorage: {
+      present: true,
+      handshake: 'for cartridges with ram the core exposes the full cartridge ram bytes (including 65536 and 131072 byte mbc5 ram) plus a dirty signal; the shell owns storage and supplies initial bytes of exactly the declared size at load',
+      battery: 'declared per cartridge in the load result and snapshot header; the byte handshake is identical with or without battery and the shell decides whether bytes survive',
+      snapshotRule: 'snapshots carry cartridge ram contents, all banks; restoring does not by itself mark persistent bytes dirty',
+    },
+    declarations: {
+      familyDesign: 'sibling core descriptor over the shared game boy family core with a system mode, not a fork; dmg behavior, schema v2, and hashes unchanged (docs/gameboy-color.md)',
+      bootState: 'declared per-mode post-boot state at pc 0x0100, no boot rom executed; a=0x11 in cgb mode, a=0x01 in compat mode; divider fixed 0x1e00; grayscale palette defaults',
+      bootDeviations: 'no boot residue or chime; compat palettes grayscale for every game (no checksum table, no boot button combinations); cgb palettes grayscale ramp; stat/sc read-backs fixed by declaration',
+      faultModel: 'invalid_opcode only; frozen machine, no partial effects; speed-switch and dma halts are not faults',
+      snapshotPhase: 'quantum-boundary only; mid-quantum snapshots are rejected',
+      snapshotCompleteness: 'complete; no core-private extension',
+      stateSchemaVersion: GAMEBOY_COLOR_STATE_SCHEMA_VERSION,
+      stateSchema: 'corebump.gameboy.state version 3 (family schema extension); version 2 snapshots are refused by name here and version 3 snapshots are refused by the dmg core; no silent cross-version restore',
+      errorSurface: 'thrown Error with a stable code string; rejected loads and restores name their reason (controller and mode where relevant) and do not mutate the machine',
+      audioSampleRate: GAMEBOY_AUDIO_SAMPLE_RATE,
+      audioMapping: 'centered-unipolar-v1 as the dmg core; samples per quantum are speed-independent (dot clock)',
+      subsystemAdvanceGranularity: 'per m-cycle (4 dots normal speed, 2 dots double speed) with in-cycle event resolution where observable at instruction boundaries',
+      speedSwitchStall: 'declared fixed 8192 dots; subsystems advance, interrupts pend, new speed from the first instruction after the stall',
+      hdmaPlacement: 'hdma block transfers at the declared mode-0 placement (cpu halt occupies the first 32 dots of mode 0, block lands as the halt completes); armed with lcd off waits; gdma 32 dots per block at either speed',
+      vramDmaOutOfRange: 'out-of-range sources follow the ordinary memory map; destination wraps 0x9ff0 to 0x8000, source wraps modulo 65536; declared, not hardware-verified',
+      opriKey0: 'read-only, mode-derived; writes ignored in both modes',
+      paletteHighByte: 'bit 7 of odd palette bytes is not stored and reads 0',
+      infrared: 'uncoupled: rp register surface real, sensor permanently dark, emitter state recorded; no peer',
+      rumble: 'recorded boolean output in state and snapshots; host mapping is a shell choice and never feeds back into execution',
+      optionalControllers: 'MBC2 absent, MBC3 absent, MBC6 absent, MBC7 absent, HuC1 absent, HuC3 absent, MMM01 absent, pocket camera absent, rom-plus-ram absent, bandai tama5 absent; each rejected at load naming the controller',
+      mutatorPoke: 'poke-memory writes through the ordinary cpu write path at a quantum boundary; poke-register indices 0..7 are a f b c d e h l',
+      linkCable: 'capability link-cable version 1 carried over with fast serial clock; coupling is a session property (src/link.js) and adds no input-frame fields',
+      colorCorrection: 'none in the core; raw bgr555 values are emitted and carried in snapshots/hashes; shell expansion to rgb888 is presentation only',
+    },
+    determinism: {
+      guaranteed: true,
+      statement: 'same cartridge image, same initial persistent bytes, and same sequence of input frames produce identical state at every quantum boundary, every emitted frame, and every emitted sample block, across runs and across snapshot/restore, in both modes and speeds. no wall clock, no host randomness, no rendering or audio device state is an input.',
+    },
+  };
+}
+
 function gameboyError(code, message) {
   const error = new Error(message);
   error.code = code;
@@ -277,40 +449,45 @@ function gameboyHexByte(value) {
 // parse and validate a cartridge header without mutating anything.
 // throws load-rejected naming the reason. used by loadMedia and by
 // the shell-facing inspect path that sizes persistent storage.
-export function inspectGameboyCartridge(bytes) {
+export function inspectGameboyCartridge(bytes, system = 'dmg') {
   if (!(bytes instanceof Uint8Array)) {
     throw gameboyError('load-rejected', 'cartridge image must be a Uint8Array');
   }
+  const color = system === 'cgb';
+  const maxSize = color ? 8388608 : 2097152;
   const size = bytes.length;
-  if (size < 32768 || size > 2097152 || (size & (size - 1)) !== 0) {
+  if (size < 32768 || size > maxSize || (size & (size - 1)) !== 0) {
     throw gameboyError(
       'load-rejected',
-      `cartridge image size must be a power of two between 32768 and 2097152 bytes, got ${size}`,
+      `cartridge image size must be a power of two between 32768 and ${maxSize} bytes, got ${size}`,
     );
   }
   const colorFlag = bytes[0x0143];
-  if (colorFlag === 0xc0) {
+  if (!color && colorFlag === 0xc0) {
     throw gameboyError(
       'load-rejected',
       'cartridge declares Game Boy Color only operation (header 0x0143 = 0xc0); this core is DMG only',
     );
   }
   const type = bytes[0x0147];
-  const typeInfo = GAMEBOY_CARTRIDGE_TYPES[type];
+  const types = color ? GAMEBOY_COLOR_CARTRIDGE_TYPES : GAMEBOY_CARTRIDGE_TYPES;
+  const typeInfo = types[type];
+  const supported = color ? 'rom-only, MBC1, and MBC5 only' : 'rom-only and MBC1 only';
   if (typeInfo === undefined) {
     const named = GAMEBOY_UNSUPPORTED_CONTROLLERS[type];
     throw gameboyError(
       'load-rejected',
       named === undefined
-        ? `unsupported cartridge type ${gameboyHexByte(type)}: unknown controller, this core supports rom-only and MBC1 only`
-        : `unsupported cartridge controller ${named} (type ${gameboyHexByte(type)}): this core supports rom-only and MBC1 only`,
+        ? `unsupported cartridge type ${gameboyHexByte(type)}: unknown controller, this core supports ${supported}`
+        : `unsupported cartridge controller ${named} (type ${gameboyHexByte(type)}): this core supports ${supported}`,
     );
   }
   const romSizeCode = bytes[0x0148];
-  if (romSizeCode > 6) {
+  const maxRomCode = !color || typeInfo.kind === 'MBC1' ? 6 : 8;
+  if (romSizeCode > maxRomCode) {
     throw gameboyError(
       'load-rejected',
-      `unsupported rom size code ${gameboyHexByte(romSizeCode)}: this core accepts at most 2 megabytes (code 6), the MBC1 addressing limit`,
+      `unsupported rom size code ${gameboyHexByte(romSizeCode)}: ${typeInfo.name} accepts at most code ${maxRomCode}`,
     );
   }
   const declaredRomSize = 32768 << romSizeCode;
@@ -320,14 +497,18 @@ export function inspectGameboyCartridge(bytes) {
       `rom size code ${romSizeCode} declares ${declaredRomSize} bytes but the image is ${size} bytes`,
     );
   }
+  if (color && typeInfo.kind === 'rom-only' && size !== 32768) {
+    throw gameboyError('load-rejected', 'rom-only cartridges are 32768 bytes on the color core');
+  }
   const ramSizeCode = bytes[0x0149];
-  if (!(ramSizeCode in GAMEBOY_RAM_SIZES)) {
+  const ramSizes = color && typeInfo.kind === 'MBC5' ? GAMEBOY_COLOR_RAM_SIZES : GAMEBOY_RAM_SIZES;
+  if (!(ramSizeCode in ramSizes)) {
     throw gameboyError(
       'load-rejected',
-      `unsupported ram size code ${gameboyHexByte(ramSizeCode)}: this core supports codes 0 to 3 (none, 2, 8, or 32 kilobytes)`,
+      `unsupported ram size code ${gameboyHexByte(ramSizeCode)} for ${typeInfo.name}`,
     );
   }
-  const ramSize = GAMEBOY_RAM_SIZES[ramSizeCode];
+  const ramSize = ramSizes[ramSizeCode];
   if (!typeInfo.ram && ramSizeCode !== 0) {
     throw gameboyError(
       'load-rejected',
@@ -351,7 +532,8 @@ export function inspectGameboyCartridge(bytes) {
     );
   }
   let title = '';
-  for (let address = 0x0134; address <= 0x0143; address += 1) {
+  const titleEnd = color ? 0x0142 : 0x0143;
+  for (let address = 0x0134; address <= titleEnd; address += 1) {
     const byte = bytes[address];
     if (byte === 0) break;
     title += byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : '?';
@@ -359,20 +541,33 @@ export function inspectGameboyCartridge(bytes) {
   return {
     type,
     typeName: typeInfo.name,
+    controllerKind: typeInfo.kind,
     battery: typeInfo.battery,
+    rumble: typeInfo.rumble,
     romSize: size,
     romBanks: size / 16384,
     ramSize,
     ramSizeCode,
     title,
+    colorFlag,
+    cgbFlag: colorFlag,
     colorCompatible: colorFlag === 0x80,
+    mode: color ? (colorFlag === 0x80 || colorFlag === 0xc0 ? 'cgb' : 'dmg-compat') : 'dmg',
   };
+}
+
+export function inspectGameboyColorCartridge(bytes) {
+  return inspectGameboyCartridge(bytes, 'cgb');
 }
 
 export class GameboyCore {
   constructor(config = {}) {
     if (config === null || typeof config !== 'object') {
       throw gameboyError('bad-config', 'game boy core config must be an object');
+    }
+    this.system = config.system ?? 'dmg';
+    if (this.system !== 'dmg' && this.system !== 'cgb') {
+      throw gameboyError('bad-config', `unknown game boy family system: ${this.system}`);
     }
     this.romBytes = null;
     this.romHash = null;
@@ -387,20 +582,58 @@ export class GameboyCore {
 
   // declared post-boot state. cartridgeRam is the initial persistent
   // bytes (or zeros at the declared size).
-  freshState(cartridgeRam) {
+  freshState(cartridgeRam, cartridge = null) {
+    const color = this.system === 'cgb';
+    const cgbMode = color && cartridge !== null && cartridge.mode === 'cgb';
+    const paletteRam = () => {
+      const ram = new Uint8Array(64);
+      for (let palette = 0; palette < 8; palette += 1) {
+        GAMEBOY_COLOR_GRAYSCALE_RAMP.forEach((value, entry) => {
+          ram[palette * 8 + entry * 2] = value & 0xff;
+          ram[palette * 8 + entry * 2 + 1] = (value >> 8) & 0x7f;
+        });
+      }
+      return ram;
+    };
     return {
       loaded: false,
-      a: 0x01, b: 0x00, c: 0x13, d: 0x00, e: 0xd8, h: 0x01, l: 0x4d, f: 0xb0,
+      ...(cgbMode
+        ? { a: 0x11, b: 0x00, c: 0x00, d: 0xff, e: 0x56, h: 0x00, l: 0x0d, f: 0x80 }
+        : { a: 0x01, b: 0x00, c: 0x13, d: 0x00, e: 0xd8, h: 0x01, l: 0x4d, f: 0xb0 }),
       sp: 0xfffe, pc: 0x0100,
       ime: false, pendingEi: false, halted: false,
       haltBugFetchPending: false, stopped: false,
       ieBits: 0, ifBits: 1,
-      vram: new Uint8Array(8192),
-      wram: new Uint8Array(8192),
+      vram: new Uint8Array(color ? 16384 : 8192),
+      wram: new Uint8Array(color ? 32768 : 8192),
       oam: new Uint8Array(160),
       hram: new Uint8Array(127),
       cartridgeRam: Uint8Array.from(cartridgeRam),
       mbc: { ramEnabled: false, lowBankBits: 1, highBankBits: 0, mode: 0 },
+      mbc5: { ramEnabled: false, romBank: 1, ramBank: 0, rumble: false },
+      cgb: color ? {
+        mode: cgbMode ? 'cgb' : 'compat',
+        doubleSpeed: false,
+        key1Prepare: false,
+        speedSwitchStallDots: 0,
+        vbk: 0,
+        svbk: 1,
+        bgPaletteRam: paletteRam(),
+        objPaletteRam: paletteRam(),
+        bcpsIndex: 0,
+        bcpsAutoIncrement: false,
+        ocpsIndex: 0,
+        ocpsAutoIncrement: false,
+        vramDma: {
+          source: 0x0000, destination: 0x8000, active: false, mode: 'gdma',
+          remaining: 0, cancelledReadable: false, blockHaltDots: 0,
+        },
+        rpStored: 0x01,
+        undocumented72: 0,
+        undocumented73: 0,
+        undocumented74: 0,
+        undocumented75: 0,
+      } : null,
       io: {
         joypadSelect: 0x00, sb: 0x00, scBits: 0x00, tma: 0x00, tac: 0x00,
         lcdc: 0x91, statEnable: 0x00, scy: 0x00, scx: 0x00, lyc: 0x00,
@@ -411,7 +644,7 @@ export class GameboyCore {
         nr41: 0x3f, nr42: 0x00, nr43: 0x00, nr44: 0x00,
         nr50: 0x77, nr51: 0xf3,
       },
-      divider: 0xab00,
+      divider: color ? 0x1e00 : 0xab00,
       tima: 0,
       timerOverflowPending: false,
       timerOverflowRemainingT: 0,
@@ -426,7 +659,7 @@ export class GameboyCore {
       windowLineCounter: 0,
       windowDrawnThisLine: false,
       statLinePrevious: false,
-      framePixels: new Uint8Array(160 * 144),
+      framePixels: color ? new Uint16Array(160 * 144) : new Uint8Array(160 * 144),
       dma: { active: false, sourceBase: 0xff, nextIndex: 0, startDelayM: 0 },
       audio: {
         power: true,
@@ -456,8 +689,26 @@ export class GameboyCore {
     };
   }
 
+  get isColor() {
+    return this.system === 'cgb';
+  }
+
+  // cgb mode proper (color hardware reachable), vs compat mode on
+  // the color core and plain dmg on the dmg core.
+  get isCgbMode() {
+    return this.isColor && this.state.cgb !== null && this.state.cgb.mode === 'cgb';
+  }
+
+  get doubleSpeed() {
+    return this.isCgbMode && this.state.cgb.doubleSpeed;
+  }
+
+  dotsPerM() {
+    return this.doubleSpeed ? 2 : 4;
+  }
+
   declaration() {
-    return gameboyDeclaration();
+    return this.isColor ? gameboyColorDeclaration() : gameboyDeclaration();
   }
 
   sessionHeaderFields() {
@@ -469,7 +720,7 @@ export class GameboyCore {
   }
 
   inspectMedia(bytes) {
-    const cartridge = inspectGameboyCartridge(bytes);
+    const cartridge = inspectGameboyCartridge(bytes, this.system);
     return {
       romHash: sha256Hex(bytes),
       romSize: cartridge.romSize,
@@ -479,7 +730,7 @@ export class GameboyCore {
   }
 
   loadMedia(bytes, options = {}) {
-    const cartridge = inspectGameboyCartridge(bytes);
+    const cartridge = inspectGameboyCartridge(bytes, this.system);
     const supplied = options.persistentBytes ?? null;
     if (supplied !== null) {
       if (!(supplied instanceof Uint8Array) || supplied.length !== cartridge.ramSize) {
@@ -492,6 +743,7 @@ export class GameboyCore {
     const romHash = sha256Hex(bytes);
     const state = this.freshState(
       supplied === null ? new Uint8Array(cartridge.ramSize) : supplied,
+      cartridge,
     );
     state.loaded = true;
     this.state = state;
@@ -539,24 +791,36 @@ export class GameboyCore {
   }
 
   getState() {
-    return encodeGameboyState(this.state);
+    return this.isColor
+      ? encodeGameboyColorState(this.state, this.cartridge)
+      : encodeGameboyState(this.state);
   }
 
   cartridgeConfigForHash() {
     if (this.cartridge === null) return null;
-    return {
+    const base = {
       romHash: this.romHash,
       romSize: this.cartridge.romSize,
       type: this.cartridge.type,
       ramSize: this.cartridge.ramSize,
     };
+    if (!this.isColor) return base;
+    return {
+      ...base,
+      mode: this.cartridge.mode,
+      cgbFlag: this.cartridge.cgbFlag,
+      controllerKind: this.cartridge.controllerKind,
+    };
   }
 
   stateHash() {
-    return computeGameboyStateHash({
+    const args = {
       cartridge: this.cartridgeConfigForHash(),
       encodedState: this.getState(),
-    });
+    };
+    return this.isColor
+      ? computeGameboyColorStateHash(args)
+      : computeGameboyStateHash(args);
   }
 
   snapshot() {
@@ -565,8 +829,8 @@ export class GameboyCore {
     }
     return {
       header: {
-        coreId: GAMEBOY_CORE_ID,
-        coreVersion: GAMEBOY_CORE_VERSION,
+        coreId: this.isColor ? GAMEBOY_COLOR_CORE_ID : GAMEBOY_CORE_ID,
+        coreVersion: this.isColor ? GAMEBOY_COLOR_CORE_VERSION : GAMEBOY_CORE_VERSION,
         romHash: this.romHash,
         romSize: this.cartridge === null ? 0 : this.cartridge.romSize,
         cartridgeType: this.cartridge === null ? null : this.cartridge.type,
@@ -574,8 +838,21 @@ export class GameboyCore {
         battery: this.cartridge === null ? false : this.cartridge.battery,
         quantumIndex: this.state.quantumIndex,
         inputManifestHash: GAMEBOY_INPUT_MANIFEST.hash,
-        stateSchemaVersion: GAMEBOY_STATE_SCHEMA_VERSION,
+        stateSchemaVersion: this.isColor
+          ? GAMEBOY_COLOR_STATE_SCHEMA_VERSION : GAMEBOY_STATE_SCHEMA_VERSION,
         behavioralSpecVersion: GAMEBOY_BEHAVIORAL_SPEC_VERSION,
+        ...(this.isColor ? {
+          colorBehavioralSpecVersion: GAMEBOY_COLOR_BEHAVIORAL_SPEC_VERSION,
+          machineMode: this.cartridge === null ? null : this.cartridge.mode,
+          cgbFlag: this.cartridge === null ? null : this.cartridge.cgbFlag,
+          controllerKind: this.cartridge === null ? null : this.cartridge.controllerKind,
+          infrared: 'uncoupled',
+          optionalControllers: {
+            MBC2: 'absent', MBC3: 'absent', MBC6: 'absent', MBC7: 'absent',
+            HuC1: 'absent', HuC3: 'absent', MMM01: 'absent',
+            pocketCamera: 'absent', romPlusRam: 'absent', tama5: 'absent',
+          },
+        } : {}),
         completeness: 'complete',
         privateExtension: null,
         timestamp: new Date().toISOString(),
@@ -594,7 +871,9 @@ export class GameboyCore {
     }
     try {
       this.validateSnapshot(snapshot);
-      const decoded = decodeGameboyState(snapshot.state, this.cartridge);
+      const decoded = this.isColor
+        ? decodeGameboyColorState(snapshot.state, this.cartridge)
+        : decodeGameboyState(snapshot.state, this.cartridge);
       if (decoded.quantumIndex !== snapshot.header.quantumIndex) {
         throw new Error('snapshot header quantumIndex does not match state quantumIndex');
       }
@@ -631,8 +910,15 @@ export class GameboyCore {
       throw new Error('no cartridge loaded; load media before restoring a snapshot');
     }
     const header = snapshot.header;
+    const expectedSchema = this.isColor
+      ? GAMEBOY_COLOR_STATE_SCHEMA_VERSION : GAMEBOY_STATE_SCHEMA_VERSION;
+    if (header.stateSchemaVersion !== expectedSchema) {
+      throw new Error(
+        `snapshot state schema version ${header.stateSchemaVersion} does not restore into the ${this.isColor ? 'game boy color' : 'dmg'} core (expects version ${expectedSchema}); no silent cross-version restore`,
+      );
+    }
     const checks = [
-      ['stateSchemaVersion', header.stateSchemaVersion, GAMEBOY_STATE_SCHEMA_VERSION],
+      ['stateSchemaVersion', header.stateSchemaVersion, expectedSchema],
       ['behavioralSpecVersion', header.behavioralSpecVersion, GAMEBOY_BEHAVIORAL_SPEC_VERSION],
       ['inputManifestHash', header.inputManifestHash, GAMEBOY_INPUT_MANIFEST.hash],
       ['completeness', header.completeness, 'complete'],
@@ -646,6 +932,13 @@ export class GameboyCore {
       ['audioMapping', header.audioMapping, GAMEBOY_AUDIO_MAPPING_ID],
       ['snapshotPhase', header.snapshotPhase, 'quantum-boundary-only'],
       ['snapshotKind', header.snapshotKind, 'lone'],
+      ...(this.isColor ? [
+        ['colorBehavioralSpecVersion', header.colorBehavioralSpecVersion, GAMEBOY_COLOR_BEHAVIORAL_SPEC_VERSION],
+        ['machineMode', header.machineMode, this.cartridge.mode],
+        ['cgbFlag', header.cgbFlag, this.cartridge.cgbFlag],
+        ['controllerKind', header.controllerKind, this.cartridge.controllerKind],
+        ['infrared', header.infrared, 'uncoupled'],
+      ] : []),
     ];
     for (const [field, actual, expected] of checks) {
       if (actual !== expected) {
@@ -685,25 +978,55 @@ export class GameboyCore {
   // ---- memory map -------------------------------------------------
 
   romBankFixed() {
-    if (this.cartridge.type === 0 || this.state.mbc.mode === 0) return 0;
+    if (this.cartridge.controllerKind !== 'MBC1' || this.state.mbc.mode === 0) return 0;
     return ((this.state.mbc.highBankBits << 5) & (this.cartridge.romBanks - 1));
   }
 
   romBankSwitchable() {
-    if (this.cartridge.type === 0) return 1;
+    if (this.cartridge.controllerKind === 'rom-only') return 1;
+    if (this.cartridge.controllerKind === 'MBC5') {
+      return this.state.mbc5.romBank & (this.cartridge.romBanks - 1);
+    }
     const bank = (this.state.mbc.highBankBits << 5) | this.state.mbc.lowBankBits;
     return bank & (this.cartridge.romBanks - 1);
+  }
+
+  cartridgeRamEnabled() {
+    if (this.cartridge.controllerKind === 'MBC5') return this.state.mbc5.ramEnabled;
+    if (this.cartridge.controllerKind === 'MBC1') return this.state.mbc.ramEnabled;
+    return false;
   }
 
   cartridgeRamOffset(address) {
     const offset = address - 0xa000;
     const ramSize = this.cartridge.ramSize;
     if (ramSize === 2048) return offset & 0x07ff;
+    if (this.cartridge.controllerKind === 'MBC5') {
+      const banks = ramSize / 8192;
+      const bank = banks <= 1 ? 0 : this.state.mbc5.ramBank & (banks - 1);
+      return bank * 8192 + offset;
+    }
     if (ramSize === 32768) {
       const bank = this.state.mbc.mode === 1 ? this.state.mbc.highBankBits & 3 : 0;
       return bank * 8192 + offset;
     }
     return offset;
+  }
+
+  // cpu-visible vram offset: vbk bank in cgb mode, bank 0 otherwise.
+  vramOffset(address) {
+    const bank = this.isCgbMode ? this.state.cgb.vbk : 0;
+    return bank * 8192 + (address - 0x8000);
+  }
+
+  // wram offset for a canonical 0xc000-0xddff address (echo callers
+  // subtract 0x2000 first): bank 0 low, svbk bank high in cgb mode.
+  wramOffset(address) {
+    if (!this.isColor) return address - 0xc000;
+    if (address < 0xd000) return address - 0xc000;
+    const stored = this.isCgbMode ? this.state.cgb.svbk : 1;
+    const bank = stored === 0 ? 1 : stored;
+    return bank * 4096 + (address - 0xd000);
   }
 
   // cpu-path read. dmaSource reads bypass the vram/oam access blocks
@@ -722,14 +1045,14 @@ export class GameboyCore {
     }
     if (address < 0xa000) {
       if (!dmaSource && state.lcdOn && state.mode === 3) return 0xff;
-      return state.vram[address - 0x8000];
+      return state.vram[this.vramOffset(address)];
     }
     if (address < 0xc000) {
-      if (this.cartridge.ramSize === 0 || !state.mbc.ramEnabled) return 0xff;
+      if (this.cartridge.ramSize === 0 || !this.cartridgeRamEnabled()) return 0xff;
       return state.cartridgeRam[this.cartridgeRamOffset(address)];
     }
-    if (address < 0xe000) return state.wram[address - 0xc000];
-    if (address < 0xfe00) return state.wram[address - 0xe000];
+    if (address < 0xe000) return state.wram[this.wramOffset(address)];
+    if (address < 0xfe00) return state.wram[this.wramOffset(address - 0x2000)];
     if (address < 0xfea0) {
       if (!dmaSource && state.lcdOn && (state.mode === 2 || state.mode === 3)) return 0xff;
       return state.oam[address - 0xfe00];
@@ -754,21 +1077,21 @@ export class GameboyCore {
     }
     if (address < 0xa000) {
       if (state.lcdOn && state.mode === 3) return;
-      state.vram[address - 0x8000] = value;
+      state.vram[this.vramOffset(address)] = value;
       return;
     }
     if (address < 0xc000) {
-      if (this.cartridge.ramSize === 0 || !state.mbc.ramEnabled) return;
+      if (this.cartridge.ramSize === 0 || !this.cartridgeRamEnabled()) return;
       state.cartridgeRam[this.cartridgeRamOffset(address)] = value;
       state.persistentDirty = true;
       return;
     }
     if (address < 0xe000) {
-      state.wram[address - 0xc000] = value;
+      state.wram[this.wramOffset(address)] = value;
       return;
     }
     if (address < 0xfe00) {
-      state.wram[address - 0xe000] = value;
+      state.wram[this.wramOffset(address - 0x2000)] = value;
       return;
     }
     if (address < 0xfea0) {
@@ -789,7 +1112,25 @@ export class GameboyCore {
   }
 
   writeController(address, value) {
-    if (this.cartridge.type === 0) return;
+    if (this.cartridge.controllerKind === 'rom-only') return;
+    if (this.cartridge.controllerKind === 'MBC5') {
+      const mbc5 = this.state.mbc5;
+      if (address < 0x2000) {
+        mbc5.ramEnabled = (value & 0x0f) === 0x0a;
+      } else if (address < 0x3000) {
+        mbc5.romBank = (mbc5.romBank & 0x100) | value;
+      } else if (address < 0x4000) {
+        mbc5.romBank = (mbc5.romBank & 0xff) | ((value & 0x01) << 8);
+      } else if (address < 0x6000) {
+        if (this.cartridge.rumble) {
+          mbc5.ramBank = value & 0x07;
+          mbc5.rumble = (value & 0x08) !== 0;
+        } else {
+          mbc5.ramBank = value & 0x0f;
+        }
+      }
+      return;
+    }
     const mbc = this.state.mbc;
     if (address < 0x2000) {
       mbc.ramEnabled = (value & 0x0f) === 0x0a;
@@ -878,14 +1219,83 @@ export class GameboyCore {
 
   // ---- io registers ------------------------------------------------
 
+  paletteDataRead(objectPalettes) {
+    const state = this.state;
+    const cgb = state.cgb;
+    if (state.lcdOn && state.mode === 3) return 0xff;
+    const ram = objectPalettes ? cgb.objPaletteRam : cgb.bgPaletteRam;
+    const index = objectPalettes ? cgb.ocpsIndex : cgb.bcpsIndex;
+    const value = ram[index];
+    if (objectPalettes ? cgb.ocpsAutoIncrement : cgb.bcpsAutoIncrement) {
+      if (objectPalettes) cgb.ocpsIndex = (index + 1) & 0x3f;
+      else cgb.bcpsIndex = (index + 1) & 0x3f;
+    }
+    return value;
+  }
+
+  paletteDataWrite(objectPalettes, value) {
+    const state = this.state;
+    const cgb = state.cgb;
+    if (state.lcdOn && state.mode === 3) return;
+    const ram = objectPalettes ? cgb.objPaletteRam : cgb.bgPaletteRam;
+    const index = objectPalettes ? cgb.ocpsIndex : cgb.bcpsIndex;
+    ram[index] = (index & 1) === 1 ? value & 0x7f : value;
+    if (objectPalettes ? cgb.ocpsAutoIncrement : cgb.bcpsAutoIncrement) {
+      if (objectPalettes) cgb.ocpsIndex = (index + 1) & 0x3f;
+      else cgb.bcpsIndex = (index + 1) & 0x3f;
+    }
+  }
+
   readIo(address) {
     const state = this.state;
     const io = state.io;
+    if (this.isColor) {
+      const cgb = state.cgb;
+      const cgbMode = cgb.mode === 'cgb';
+      switch (address) {
+        case 0xff4c: return cgbMode ? 0x00 : 0x04;
+        case 0xff4d:
+          return cgbMode
+            ? 0x7e | (cgb.doubleSpeed ? 0x80 : 0) | (cgb.key1Prepare ? 0x01 : 0)
+            : 0xff;
+        case 0xff4f: return cgbMode ? 0xfe | cgb.vbk : 0xff;
+        case 0xff51: case 0xff52: case 0xff53: case 0xff54: return 0xff;
+        case 0xff55: {
+          if (!cgbMode) return 0xff;
+          const dma = cgb.vramDma;
+          if (dma.active) return (dma.remaining - 1) & 0x7f;
+          if (dma.cancelledReadable) return 0x80 | ((dma.remaining - 1) & 0x7f);
+          return 0xff;
+        }
+        case 0xff56:
+          return cgbMode ? 0x3c | 0x02 | (cgb.rpStored & 0x41) : 0xff;
+        case 0xff68:
+          return cgbMode ? 0x40 | (cgb.bcpsAutoIncrement ? 0x80 : 0) | cgb.bcpsIndex : 0xff;
+        case 0xff69: return cgbMode ? this.paletteDataRead(false) : 0xff;
+        case 0xff6a:
+          return cgbMode ? 0x40 | (cgb.ocpsAutoIncrement ? 0x80 : 0) | cgb.ocpsIndex : 0xff;
+        case 0xff6b: return cgbMode ? this.paletteDataRead(true) : 0xff;
+        case 0xff6c: return cgbMode ? 0xfe : 0xff;
+        case 0xff70: return cgbMode ? 0xf8 | cgb.svbk : 0xff;
+        case 0xff72: return cgb.undocumented72;
+        case 0xff73: return cgb.undocumented73;
+        case 0xff74: return cgbMode ? cgb.undocumented74 : 0xff;
+        case 0xff75: return 0x8f | cgb.undocumented75;
+        case 0xff76:
+          return this.channelAmplitude(0) | (this.channelAmplitude(1) << 4);
+        case 0xff77:
+          return this.channelAmplitude(2) | (this.channelAmplitude(3) << 4);
+        default: break;
+      }
+      if (cgbMode && (address === 0xff47 || address === 0xff48 || address === 0xff49)) {
+        return 0xff;
+      }
+    }
     switch (address) {
       case 0xff00:
         return 0xc0 | io.joypadSelect | this.joypadLines(this.currentInputMask);
       case 0xff01: return io.sb;
-      case 0xff02: return 0x7e | io.scBits;
+      case 0xff02: return (this.isCgbMode ? 0x7c : 0x7e) | io.scBits;
       case 0xff04: return (state.divider >> 8) & 0xff;
       case 0xff05: return state.tima;
       case 0xff06: return io.tma;
@@ -926,9 +1336,101 @@ export class GameboyCore {
     return 0xff;
   }
 
+  writeVramDmaControl(value) {
+    const dma = this.state.cgb.vramDma;
+    if (dma.active && dma.mode === 'hblank') {
+      if ((value & 0x80) !== 0) return; // ignored while hdma active
+      dma.active = false;
+      dma.cancelledReadable = true;
+      dma.blockHaltDots = 0;
+      dma.mode = 'gdma';
+      return;
+    }
+    if (dma.active) return; // gdma cannot be observed or cancelled by cpu
+    dma.remaining = (value & 0x7f) + 1;
+    dma.cancelledReadable = false;
+    dma.active = true;
+    if ((value & 0x80) !== 0) {
+      dma.mode = 'hblank';
+      dma.blockHaltDots = 0;
+    } else {
+      dma.mode = 'gdma';
+      dma.blockHaltDots = 32;
+    }
+  }
+
   writeIo(address, value) {
     const state = this.state;
     const io = state.io;
+    if (this.isColor) {
+      const cgb = state.cgb;
+      const cgbMode = cgb.mode === 'cgb';
+      switch (address) {
+        case 0xff4c: return; // key0 read-only after boot
+        case 0xff4d:
+          if (cgbMode) cgb.key1Prepare = (value & 0x01) !== 0;
+          return;
+        case 0xff4f:
+          if (cgbMode) cgb.vbk = value & 0x01;
+          return;
+        case 0xff51:
+          if (cgbMode) cgb.vramDma.source = (value << 8) | (cgb.vramDma.source & 0xf0);
+          return;
+        case 0xff52:
+          if (cgbMode) cgb.vramDma.source = (cgb.vramDma.source & 0xff00) | (value & 0xf0);
+          return;
+        case 0xff53:
+          if (cgbMode) {
+            cgb.vramDma.destination = 0x8000 | ((value & 0x1f) << 8)
+              | (cgb.vramDma.destination & 0xf0);
+          }
+          return;
+        case 0xff54:
+          if (cgbMode) {
+            cgb.vramDma.destination = (cgb.vramDma.destination & 0xff00) | (value & 0xf0);
+          }
+          return;
+        case 0xff55:
+          if (cgbMode) this.writeVramDmaControl(value);
+          return;
+        case 0xff56:
+          if (cgbMode) cgb.rpStored = value & 0x41;
+          return;
+        case 0xff68:
+          if (cgbMode) {
+            cgb.bcpsIndex = value & 0x3f;
+            cgb.bcpsAutoIncrement = (value & 0x80) !== 0;
+          }
+          return;
+        case 0xff69:
+          if (cgbMode) this.paletteDataWrite(false, value);
+          return;
+        case 0xff6a:
+          if (cgbMode) {
+            cgb.ocpsIndex = value & 0x3f;
+            cgb.ocpsAutoIncrement = (value & 0x80) !== 0;
+          }
+          return;
+        case 0xff6b:
+          if (cgbMode) this.paletteDataWrite(true, value);
+          return;
+        case 0xff6c: return; // opri read-only, mode-derived
+        case 0xff70:
+          if (cgbMode) cgb.svbk = value & 0x07;
+          return;
+        case 0xff72: cgb.undocumented72 = value; return;
+        case 0xff73: cgb.undocumented73 = value; return;
+        case 0xff74:
+          if (cgbMode) cgb.undocumented74 = value;
+          return;
+        case 0xff75: cgb.undocumented75 = value & 0x70; return;
+        case 0xff76: case 0xff77: return; // pcm read-only
+        default: break;
+      }
+      if (cgbMode && (address === 0xff47 || address === 0xff48 || address === 0xff49)) {
+        return;
+      }
+    }
     switch (address) {
       case 0xff00:
         io.joypadSelect = value & 0x30;
@@ -941,7 +1443,7 @@ export class GameboyCore {
         const wasActive = state.serial.active;
         const wasInternal = (io.scBits & 0x01) !== 0;
         const internal = (value & 0x01) !== 0;
-        io.scBits = value & 0x81;
+        io.scBits = value & (this.isCgbMode ? 0x83 : 0x81);
         if ((value & 0x80) === 0) {
           // cancel: silent, no completion, no interrupt, sb keeps its
           // partially shifted value.
@@ -956,7 +1458,7 @@ export class GameboyCore {
           state.serial = {
             active: true,
             bitsRemaining: 8,
-            phaseT: internal ? -4 * (this.dmaWriteDelayM ?? 0) : 0,
+            phaseT: internal ? -this.dotsPerM() * (this.dmaWriteDelayM ?? 0) : 0,
             clockSource: internal,
           };
         } else if (internal === wasInternal) {
@@ -967,7 +1469,7 @@ export class GameboyCore {
           // write, preserving bits-remaining. a coupled session may
           // demote this endpoint if the partner already clocks.
           state.serial.clockSource = true;
-          state.serial.phaseT = -4 * (this.dmaWriteDelayM ?? 0);
+          state.serial.phaseT = -this.dotsPerM() * (this.dmaWriteDelayM ?? 0);
         } else {
           // internal to external: stop generating pulses, keep the
           // remaining count as a waiting slave.
@@ -1052,7 +1554,7 @@ export class GameboyCore {
     if (wasOn && !state.lcdOn) {
       state.ly = 0;
       state.windowDrawnThisLine = false;
-      state.framePixels.fill(0);
+      state.framePixels.fill(this.isColor ? 0x7fff : 0);
       this.refreshMode();
       this.evaluateStatLine();
     } else if (!wasOn && state.lcdOn) {
@@ -1061,7 +1563,7 @@ export class GameboyCore {
       state.mode3EndDot = 252 + (state.io.scx & 7);
       state.windowLineCounter = 0;
       state.windowDrawnThisLine = false;
-      state.framePixels.fill(0);
+      state.framePixels.fill(this.isColor ? 0x7fff : 0);
       this.refreshMode();
       this.evaluateStatLine();
     }
@@ -1089,7 +1591,8 @@ export class GameboyCore {
   resetDivider() {
     const state = this.state;
     if (this.timerSignalHigh()) this.incrementTima();
-    if (state.audio.power && (state.divider & 0x1000) !== 0) {
+    if (state.audio.power
+      && (state.divider & (this.doubleSpeed ? 0x2000 : 0x1000)) !== 0) {
       this.clockFrameSequencer();
     }
     state.divider = 0;
@@ -1109,7 +1612,158 @@ export class GameboyCore {
     return state.vram[base + row * 2 + (highPlane ? 1 : 0)];
   }
 
+  paletteColor(objectPalettes, palette, entry) {
+    const ram = objectPalettes
+      ? this.state.cgb.objPaletteRam : this.state.cgb.bgPaletteRam;
+    const offset = palette * 8 + entry * 2;
+    return ram[offset] | (ram[offset + 1] << 8);
+  }
+
+  // color scanline: cgb mode uses tile attributes, palette ram, and
+  // oam-order sprite priority with the lcdc bit 0 priority table;
+  // compat mode is the dmg composition with shades mapped through
+  // the assigned grayscale palettes and white forced when bg off.
+  renderScanlineColor() {
+    const state = this.state;
+    const io = state.io;
+    const ly = state.ly;
+    if (ly >= 144) return;
+    const cgbMode = state.cgb.mode === 'cgb';
+    const bgEnabled = cgbMode || (io.lcdc & 0x01) !== 0;
+    const signedAddressing = (io.lcdc & 0x10) === 0;
+    const bgMapBase = (io.lcdc & 0x08) !== 0 ? 0x1c00 : 0x1800;
+    const windowMapBase = (io.lcdc & 0x40) !== 0 ? 0x1c00 : 0x1800;
+    const windowActive = bgEnabled && (io.lcdc & 0x20) !== 0
+      && io.wy <= ly && io.wx <= 166;
+    const windowStartX = io.wx - 7;
+    if (this.renderBgColors === undefined) {
+      this.renderBgColors = new Uint8Array(160);
+      this.renderBgPrio = new Uint8Array(160);
+      this.renderWinners = new Int32Array(160);
+    }
+    const bgColors = this.renderBgColors;
+    const bgPrio = this.renderBgPrio;
+    let windowDrawn = false;
+
+    for (let x = 0; x < 160; x += 1) {
+      let color = 0;
+      let attribute = 0;
+      if (bgEnabled) {
+        let mapBase;
+        let pixelX;
+        let pixelY;
+        if (windowActive && x >= windowStartX) {
+          mapBase = windowMapBase;
+          pixelX = x - windowStartX;
+          pixelY = state.windowLineCounter;
+          windowDrawn = true;
+        } else {
+          mapBase = bgMapBase;
+          pixelX = (x + io.scx) & 0xff;
+          pixelY = (ly + io.scy) & 0xff;
+        }
+        const cell = mapBase + (pixelY >> 3) * 32 + (pixelX >> 3);
+        const tileIndex = state.vram[cell];
+        attribute = cgbMode ? state.vram[8192 + cell] : 0;
+        let row = pixelY & 7;
+        if ((attribute & 0x40) !== 0) row = 7 - row;
+        let column = pixelX & 7;
+        if ((attribute & 0x20) !== 0) column = 7 - column;
+        const bit = 7 - column;
+        const bankBase = (attribute & 0x08) !== 0 ? 8192 : 0;
+        let tileBase;
+        if (signedAddressing) {
+          const signed = tileIndex > 127 ? tileIndex - 256 : tileIndex;
+          tileBase = 0x1000 + signed * 16;
+        } else {
+          tileBase = tileIndex * 16;
+        }
+        const low = (state.vram[bankBase + tileBase + row * 2] >> bit) & 1;
+        const high = (state.vram[bankBase + tileBase + row * 2 + 1] >> bit) & 1;
+        color = (high << 1) | low;
+      }
+      bgColors[x] = color;
+      bgPrio[x] = (attribute & 0x80) !== 0 ? 1 : 0;
+      if (!bgEnabled) {
+        state.framePixels[ly * 160 + x] = 0x7fff;
+      } else if (cgbMode) {
+        state.framePixels[ly * 160 + x] = this.paletteColor(false, attribute & 0x07, color);
+      } else {
+        const shade = (io.bgp >> (color * 2)) & 3;
+        state.framePixels[ly * 160 + x] = this.paletteColor(false, 0, shade);
+      }
+    }
+    state.windowDrawnThisLine = windowDrawn;
+
+    if ((io.lcdc & 0x02) === 0) return;
+    const spriteHeight = (io.lcdc & 0x04) !== 0 ? 16 : 8;
+    const selected = [];
+    for (let index = 0; index < 40 && selected.length < 10; index += 1) {
+      const spriteY = state.oam[index * 4] - 16;
+      if (ly >= spriteY && ly < spriteY + spriteHeight) {
+        selected.push(index);
+      }
+    }
+    const winners = this.renderWinners.fill(-1);
+    for (const index of selected) {
+      const oamY = state.oam[index * 4];
+      const oamX = state.oam[index * 4 + 1];
+      const tile = state.oam[index * 4 + 2];
+      const attributes = state.oam[index * 4 + 3];
+      let rowInSprite = ly - (oamY - 16);
+      if ((attributes & 0x40) !== 0) rowInSprite = spriteHeight - 1 - rowInSprite;
+      let tileIndex;
+      let rowInTile;
+      if (spriteHeight === 16) {
+        tileIndex = (tile & 0xfe) + (rowInSprite >= 8 ? 1 : 0);
+        rowInTile = rowInSprite & 7;
+      } else {
+        tileIndex = tile;
+        rowInTile = rowInSprite;
+      }
+      const bankBase = cgbMode && (attributes & 0x08) !== 0 ? 8192 : 0;
+      const lowByte = state.vram[bankBase + tileIndex * 16 + rowInTile * 2];
+      const highByte = state.vram[bankBase + tileIndex * 16 + rowInTile * 2 + 1];
+      for (let column = 0; column < 8; column += 1) {
+        const screenX = oamX - 8 + column;
+        if (screenX < 0 || screenX >= 160) continue;
+        const bit = (attributes & 0x20) !== 0 ? column : 7 - column;
+        const color = (((highByte >> bit) & 1) << 1) | ((lowByte >> bit) & 1);
+        if (color === 0) continue;
+        const existing = winners[screenX];
+        // cgb: earliest oam entry wins. compat: smallest x wins,
+        // oam order breaks ties.
+        if (existing === -1 || (!cgbMode && oamX < (existing >> 10))) {
+          winners[screenX] = (oamX << 10) | (color << 8) | attributes;
+        }
+      }
+    }
+    for (let x = 0; x < 160; x += 1) {
+      const winner = winners[x];
+      if (winner === -1) continue;
+      const attributes = winner & 0xff;
+      const color = (winner >> 8) & 3;
+      if (cgbMode) {
+        if ((io.lcdc & 0x01) !== 0 && bgColors[x] !== 0
+          && (bgPrio[x] === 1 || (attributes & 0x80) !== 0)) {
+          continue;
+        }
+        state.framePixels[ly * 160 + x] = this.paletteColor(true, attributes & 0x07, color);
+      } else {
+        if (bgEnabled && (attributes & 0x80) !== 0 && bgColors[x] !== 0) continue;
+        const palette = (attributes & 0x10) !== 0 ? io.obp1 : io.obp0;
+        const shade = (palette >> (color * 2)) & 3;
+        const assigned = (attributes & 0x10) !== 0 ? 1 : 0;
+        state.framePixels[ly * 160 + x] = this.paletteColor(true, assigned, shade);
+      }
+    }
+  }
+
   renderScanline() {
+    if (this.isColor) {
+      this.renderScanlineColor();
+      return;
+    }
     const state = this.state;
     const io = state.io;
     const ly = state.ly;
@@ -1527,7 +2181,7 @@ export class GameboyCore {
     sampleSink.push(left, right);
   }
 
-  advanceAudioTimers() {
+  advanceAudioTimers(dots = 4) {
     const state = this.state;
     const audio = state.audio;
     if (!audio.ch1.active && !audio.ch2.active
@@ -1535,21 +2189,21 @@ export class GameboyCore {
     for (const index of [0, 1]) {
       const channel = this.audioChannel(index);
       if (!channel.active) continue;
-      channel.timerCountdownT -= 4;
+      channel.timerCountdownT -= dots;
       while (channel.timerCountdownT <= 0) {
         channel.timerCountdownT += (2048 - this.audioFrequency(index)) * 4;
         channel.dutyPosition = (channel.dutyPosition + 1) & 7;
       }
     }
     if (audio.ch3.active) {
-      audio.ch3.timerCountdownT -= 4;
+      audio.ch3.timerCountdownT -= dots;
       while (audio.ch3.timerCountdownT <= 0) {
         audio.ch3.timerCountdownT += (2048 - this.audioFrequency(2)) * 2;
         audio.ch3.samplePosition = (audio.ch3.samplePosition + 1) & 31;
       }
     }
     if (audio.ch4.active) {
-      audio.ch4.timerCountdownT -= 4;
+      audio.ch4.timerCountdownT -= dots;
       while (audio.ch4.timerCountdownT <= 0) {
         audio.ch4.timerCountdownT += this.noisePeriodT();
         const feedback = (audio.ch4.lfsr & 1) ^ ((audio.ch4.lfsr >> 1) & 1);
@@ -1568,7 +2222,40 @@ export class GameboyCore {
   // audio sequencer), serial shift, dma byte, picture dot/mode/line,
   // audio channel timers, then sample capture.
 
-  advanceOneM(sampleSink) {
+  serialPeriodDots() {
+    const fast = this.isCgbMode && (this.state.io.scBits & 0x02) !== 0;
+    if (fast) return this.doubleSpeed ? 8 : 16;
+    return this.doubleSpeed ? 256 : 512;
+  }
+
+  transferVramDmaBlock() {
+    const state = this.state;
+    const dma = state.cgb.vramDma;
+    const bankBase = state.cgb.vbk * 8192;
+    for (let index = 0; index < 16; index += 1) {
+      const byte = this.readMemoryAt((dma.source + index) & 0xffff, true);
+      state.vram[bankBase + (dma.destination - 0x8000) + index] = byte;
+    }
+    dma.source = (dma.source + 16) & 0xffff;
+    dma.destination = 0x8000 | ((dma.destination - 0x8000 + 16) & 0x1ff0);
+    dma.remaining -= 1;
+    if (dma.remaining <= 0) {
+      dma.remaining = 0;
+      dma.active = false;
+      dma.mode = 'gdma';
+      dma.cancelledReadable = false;
+      dma.blockHaltDots = 0;
+    } else if (dma.mode === 'gdma') {
+      dma.blockHaltDots = 32;
+    } else {
+      dma.blockHaltDots = 0;
+    }
+  }
+
+  // kind: 'cpu' for an instruction/dispatch span (halts created by
+  // that instruction do not consume during its own span), 'idle' for
+  // stall/halt/stopped/straddle-fill m-cycles.
+  advanceOneM(sampleSink, dots = this.dotsPerM(), kind = 'idle') {
     const state = this.state;
     const io = state.io;
 
@@ -1590,14 +2277,17 @@ export class GameboyCore {
         this.incrementTima();
       }
     }
-    if (state.audio.power && ((oldDivider + 4) >> 13) !== (oldDivider >> 13)) {
+    const sequencerShift = this.doubleSpeed ? 14 : 13;
+    if (state.audio.power
+      && ((oldDivider + 4) >> sequencerShift) !== (oldDivider >> sequencerShift)) {
       this.clockFrameSequencer();
     }
 
     if (state.serial.active && state.serial.clockSource) {
-      state.serial.phaseT += 4;
-      if (state.serial.phaseT >= 512) {
-        state.serial.phaseT -= 512;
+      state.serial.phaseT += dots;
+      const period = this.serialPeriodDots();
+      if (state.serial.phaseT >= period) {
+        state.serial.phaseT -= period;
         if (this.linkCoupled) {
           // pulse due: pause the cooperative advance at this exact
           // m-cycle. the session samples both outgoing bits, then
@@ -1624,11 +2314,33 @@ export class GameboyCore {
       }
     }
 
+    if (this.isColor && kind !== 'cpu') {
+      const cgb = state.cgb;
+      if (cgb.speedSwitchStallDots > 0) {
+        cgb.speedSwitchStallDots = Math.max(0, cgb.speedSwitchStallDots - dots);
+      }
+      const dma = cgb.vramDma;
+      if (dma.active && dma.blockHaltDots > 0) {
+        dma.blockHaltDots -= dots;
+        if (dma.blockHaltDots <= 0) {
+          dma.blockHaltDots = 0;
+          this.transferVramDmaBlock();
+        }
+      }
+    }
+
     if (state.lcdOn) {
       const oldMode = state.mode;
       const oldLy = state.ly;
       const oldDot = state.dot;
-      state.dot += 4;
+      state.dot += dots;
+      if (this.isCgbMode && state.ly < 144
+        && oldDot < state.mode3EndDot && state.dot >= state.mode3EndDot) {
+        const dma = state.cgb.vramDma;
+        if (dma.active && dma.mode === 'hblank' && dma.blockHaltDots === 0) {
+          dma.blockHaltDots = 32;
+        }
+      }
       if (state.ly < 144 && oldDot < 80 && state.dot >= 80) {
         state.mode3EndDot = 252 + (io.scx & 7);
         this.renderScanline();
@@ -1649,15 +2361,19 @@ export class GameboyCore {
       this.refreshMode();
       if (state.mode !== oldMode || state.ly !== oldLy) this.evaluateStatLine();
     } else {
-      state.dot = (state.dot + 4) % 456;
+      state.dot = (state.dot + dots) % 456;
     }
 
-    this.advanceAudioTimers();
-
-    state.audio.samplePhaseNumerator += 4 * GAMEBOY_AUDIO_SAMPLE_RATE;
-    while (state.audio.samplePhaseNumerator >= GAMEBOY_SYSTEM_CLOCK_HZ) {
-      state.audio.samplePhaseNumerator -= GAMEBOY_SYSTEM_CLOCK_HZ;
-      if (sampleSink !== null) this.mixSample(sampleSink);
+    // audio timers and sample capture advance per dot, not per
+    // m-cycle, so emitted samples are speed-independent in double
+    // speed (an m-cycle is 2 dots there, 4 at normal speed).
+    for (let dotIndex = 0; dotIndex < dots; dotIndex += 1) {
+      this.advanceAudioTimers(1);
+      state.audio.samplePhaseNumerator += GAMEBOY_AUDIO_SAMPLE_RATE;
+      while (state.audio.samplePhaseNumerator >= GAMEBOY_SYSTEM_CLOCK_HZ) {
+        state.audio.samplePhaseNumerator -= GAMEBOY_SYSTEM_CLOCK_HZ;
+        if (sampleSink !== null) this.mixSample(sampleSink);
+      }
     }
   }
 
@@ -1697,7 +2413,10 @@ export class GameboyCore {
       clockSource: state.serial.active && state.serial.clockSource,
       internalClock: (state.io.scBits & 0x01) !== 0,
       sb: state.io.sb,
-      sc: 0x7e | state.io.scBits,
+      sc: (this.isCgbMode ? 0x7c : 0x7e) | state.io.scBits,
+      phaseDots: state.serial.active && state.serial.clockSource
+        ? Math.max(0, state.serial.phaseT) : 0,
+      periodDots: this.serialPeriodDots(),
       coupled: this.linkCoupled,
       pulseDue: this.linkPulseDue,
     };
@@ -2236,6 +2955,13 @@ export class GameboyCore {
       }
       case 0x10: {
         this.fetchByte();
+        if (this.isCgbMode && state.cgb.key1Prepare) {
+          state.cgb.key1Prepare = false;
+          state.cgb.doubleSpeed = !state.cgb.doubleSpeed;
+          state.cgb.speedSwitchStallDots = 8192;
+          this.resetDivider();
+          return;
+        }
         this.resetDivider();
         if (!this.selectedJoypadPressed(this.currentInputMask)) {
           state.stopped = true;
@@ -2271,53 +2997,63 @@ export class GameboyCore {
   // when a link session interleaves endpoints. returns 0 when the
   // step would straddle the quantum boundary (deferred whole), -1
   // on fault.
-  stepCpu(elapsedM, totalM) {
+  stepCpu(elapsedDots, totalDots) {
     const state = this.state;
+    const dotsPerM = this.dotsPerM();
+    const idle = (durationM) => ({ durationM, dotsPerM, kind: 'idle' });
+    const cpu = (durationM) => ({ durationM, dotsPerM, kind: 'cpu' });
+    if (this.isColor) {
+      const cgb = state.cgb;
+      if (cgb.vramDma.active && cgb.vramDma.blockHaltDots > 0) return idle(1);
+      if (cgb.speedSwitchStallDots > 0) return idle(1);
+    }
     if (state.stopped) {
-      return totalM - elapsedM;
+      return idle(Math.ceil((totalDots - elapsedDots) / dotsPerM));
     }
     const pending = (state.ieBits & state.ifBits) !== 0;
     if (state.halted) {
       if (!pending) {
-        return 1;
+        return idle(1);
       }
       state.halted = false;
       if (state.ime) {
-        if (elapsedM + 5 > totalM) {
+        if (elapsedDots + 5 * dotsPerM > totalDots) {
           state.halted = true;
-          return 0;
+          return { durationM: 0, dotsPerM, kind: 'idle' };
         }
-        return this.dispatchInterrupt();
+        return cpu(this.dispatchInterrupt());
       }
       // ime clear: resume at the instruction after halt, below.
     } else if (state.ime && pending) {
       const opcode = this.readMemoryAt(state.pc, false);
       if (opcode === 0x76 && !state.haltBugFetchPending) {
-        // halt never suspends; the handler returns to the instruction
-        // after halt, per the behavioral spec.
-        if (elapsedM + 5 > totalM) return 0;
+        if (elapsedDots + 5 * dotsPerM > totalDots) {
+          return { durationM: 0, dotsPerM, kind: 'idle' };
+        }
         state.pc = (state.pc + 1) & 0xffff;
-        return this.dispatchInterrupt();
+        return cpu(this.dispatchInterrupt());
       }
-      if (elapsedM + 5 > totalM) return 0;
-      return this.dispatchInterrupt();
+      if (elapsedDots + 5 * dotsPerM > totalDots) {
+        return { durationM: 0, dotsPerM, kind: 'idle' };
+      }
+      return cpu(this.dispatchInterrupt());
     }
 
     const opcodeAddress = state.pc;
     const opcode = this.readMemoryAt(opcodeAddress, false);
     if (GAMEBOY_INVALID_OPCODES.has(opcode)) {
       state.fault = { code: 'invalid_opcode', pc: opcodeAddress, opcode };
-      return -1;
+      return { fault: true, durationM: 0, dotsPerM, kind: 'cpu' };
     }
     const cbByte = opcode === 0xcb
       ? this.readMemoryAt((opcodeAddress + 1) & 0xffff, false) : 0;
     const duration = this.instructionDurationM(opcode, cbByte);
-    if (elapsedM + duration > totalM) return 0;
+    if (elapsedDots + duration * dotsPerM > totalDots) {
+      return { durationM: 0, dotsPerM, kind: 'idle' };
+    }
 
     if (state.haltBugFetchPending) {
       state.haltBugFetchPending = false;
-      // the opcode fetch fails to advance pc; operand fetches and
-      // the next opcode fetch proceed from the un-advanced pc.
     } else {
       state.pc = (state.pc + 1) & 0xffff;
     }
@@ -2330,7 +3066,7 @@ export class GameboyCore {
       state.pendingEi = false;
     }
     this.eiJustSet = false;
-    return duration;
+    return cpu(duration);
   }
 
   // declared cooperative advance: beginQuantum starts a quantum,
@@ -2350,7 +3086,7 @@ export class GameboyCore {
     const mask = this.pendingInputMask & 0xff;
     this.currentInputMask = mask;
     state.lastInputMask = mask;
-    const totalM = GAMEBOY_QUANTUM_T_CYCLES / 4;
+    const totalDots = GAMEBOY_QUANTUM_T_CYCLES;
     const expectedSamples = Math.floor(
       (state.audio.samplePhaseNumerator
         + GAMEBOY_QUANTUM_T_CYCLES * GAMEBOY_AUDIO_SAMPLE_RATE)
@@ -2358,9 +3094,12 @@ export class GameboyCore {
     );
     const partial = {
       quantumIndex: state.quantumIndex,
-      totalM,
+      totalDots,
+      elapsedDots: 0,
       elapsedM: 0,
       pendingAdvanceM: 0,
+      pendingDotsPerM: 4,
+      pendingKind: 'idle',
       expectedSamples,
       sampleSink: [],
     };
@@ -2372,7 +3111,8 @@ export class GameboyCore {
       while (partial.sampleSink.length < expectedSamples * 2) {
         partial.sampleSink.push(0, 0);
       }
-      partial.elapsedM = totalM;
+      partial.elapsedDots = totalDots;
+      partial.elapsedM = totalDots / 4;
     } else {
       this.evaluateJoypadEdges();
       if (state.stopped && this.selectedJoypadPressed(mask)) {
@@ -2393,28 +3133,36 @@ export class GameboyCore {
       throw gameboyError('bad-advance', 'advanceQuantum needs a positive m-cycle budget');
     }
     let advancedM = 0;
-    while (partial.elapsedM < partial.totalM && advancedM < maxMCycles) {
+    while (partial.elapsedDots < partial.totalDots && advancedM < maxMCycles) {
       if (partial.pendingAdvanceM === 0) {
-        const consumed = this.stepCpu(partial.elapsedM, partial.totalM);
-        if (consumed < 0) {
-          const remainingM = partial.totalM - partial.elapsedM;
+        const step = this.stepCpu(partial.elapsedDots, partial.totalDots);
+        if (step.fault) {
+          const remainingDots = partial.totalDots - partial.elapsedDots;
           state.audio.samplePhaseNumerator = (
             state.audio.samplePhaseNumerator
-            + remainingM * 4 * GAMEBOY_AUDIO_SAMPLE_RATE
+            + remainingDots * GAMEBOY_AUDIO_SAMPLE_RATE
           ) % GAMEBOY_SYSTEM_CLOCK_HZ;
           while (partial.sampleSink.length < partial.expectedSamples * 2) {
             partial.sampleSink.push(0, 0);
           }
-          partial.elapsedM = partial.totalM;
+          partial.elapsedDots = partial.totalDots;
           break;
         }
-        // consumed 0: the next step straddles the boundary and is
+        // durationM 0: the next step straddles the boundary and is
         // deferred whole; idle m-cycles fill the boundary.
-        partial.pendingAdvanceM = consumed === 0
-          ? partial.totalM - partial.elapsedM : consumed;
+        partial.pendingAdvanceM = step.durationM === 0
+          ? Math.ceil((partial.totalDots - partial.elapsedDots) / step.dotsPerM)
+          : step.durationM;
+        partial.pendingDotsPerM = step.dotsPerM;
+        partial.pendingKind = step.kind;
       }
-      this.advanceOneM(partial.sampleSink);
+      const dots = Math.min(
+        partial.pendingDotsPerM,
+        partial.totalDots - partial.elapsedDots,
+      );
+      this.advanceOneM(partial.sampleSink, dots, partial.pendingKind);
       partial.pendingAdvanceM -= 1;
+      partial.elapsedDots += dots;
       partial.elapsedM += 1;
       advancedM += 1;
       if (this.linkPulseDue) {
@@ -2422,27 +3170,32 @@ export class GameboyCore {
           done: false,
           pulseDue: true,
           elapsedM: partial.elapsedM,
+          elapsedDots: partial.elapsedDots,
           quantumIndex: partial.quantumIndex,
           frame: null,
         };
       }
     }
-    if (partial.elapsedM < partial.totalM) {
+    if (partial.elapsedDots < partial.totalDots) {
       return {
         done: false,
         pulseDue: false,
         elapsedM: partial.elapsedM,
+        elapsedDots: partial.elapsedDots,
         quantumIndex: partial.quantumIndex,
         frame: null,
       };
     }
+    const video = this.isColor ? GAMEBOY_COLOR_VIDEO : GAMEBOY_VIDEO;
     const frame = {
       quantumIndex: partial.quantumIndex,
       video: {
-        width: GAMEBOY_VIDEO.width,
-        height: GAMEBOY_VIDEO.height,
-        format: GAMEBOY_VIDEO.format,
-        pixels: Uint8Array.from(state.framePixels),
+        width: video.width,
+        height: video.height,
+        format: video.format,
+        pixels: this.isColor
+          ? Uint16Array.from(state.framePixels)
+          : Uint8Array.from(state.framePixels),
       },
       audio: {
         sampleRate: GAMEBOY_AUDIO_SAMPLE_RATE,
@@ -2458,7 +3211,8 @@ export class GameboyCore {
     return {
       done: true,
       pulseDue: false,
-      elapsedM: partial.totalM,
+      elapsedM: partial.elapsedM,
+      elapsedDots: partial.elapsedDots,
       quantumIndex: frame.quantumIndex,
       frame,
     };
