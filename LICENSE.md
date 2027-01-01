@@ -15,3 +15,6 @@ declared construction, per the corebump platform spec:
 this file is the declaration of intent, not the license text. a
 lawyer read is owed before license text governs a real release, and
 nothing here pretends otherwise.
+
+draft clause text matching this construction: docs/license-draft.md
+(draft only, pending lawyer read, not adopted).
