@@ -1,0 +1,9 @@
+RHDE: Furniture Fight copyright 2011-2016 Damian Yerrick.
+GNU All-Permissive License (from upstream LICENSE.txt/README legal):
+
+Copying and distribution of this file, with or without
+modification, are permitted in any medium without royalty provided
+the copyright notice and this notice are preserved in all source
+code copies. This file is offered as-is, without any warranty.
+
+Source: https://github.com/pinobatch/rhde-nes (release v0.07)

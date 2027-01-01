@@ -1,6 +1,6 @@
 {
   "id": "corebump.homebrew-pack",
-  "version": 1,
+  "version": 2,
   "rule": "rights-clean only: homebrew freely released + hardware test roms whose licenses permit redistribution, provenance per entry. no commercial roms, no boot roms, nothing grey; unclear license or author restriction = excluded and named below.",
   "entries": [
     {
@@ -518,6 +518,101 @@
         "result": "runs",
         "note": "runs to result screen headless, no fault; frame hash pinned in tests as regression evidence, not a pass claim beyond the screen recorded"
       }
+    },
+    {
+      "id": "corebump.pack.solar-wars",
+      "file": "roms/solar-wars.nes",
+      "title": "Solar Wars (2001)",
+      "kind": "game",
+      "coreId": "corebump.nes",
+      "author": "Chris Covell (music Joey Parsell, sound code Michel Iwaniec)",
+      "license": "freeware (transmit unmodified)",
+      "licenseFile": "licenses/solar-wars-freeware.txt",
+      "source": "https://chrismcovell.com/solarwars.html",
+      "retrievedFrom": "https://chrismcovell.com/data/SolarWars.zip (author site; rom + readme unmodified)",
+      "area": "mapper-3-cnrom",
+      "expected": {
+        "result": "runs",
+        "note": "mapper 3 cnrom; runs 240 quanta deterministically, frame responds to input headless. zophar pd listing led here; terms verified in author readme: freeware, free for anybody to download or transmit, no modification"
+      },
+      "bytes": 65552,
+      "sha256": "447503b850a89c4fb894f5482c4eba7989fcabb9eee9edb87e85bdee87587f68"
+    },
+    {
+      "id": "corebump.pack.thwaite",
+      "file": "roms/thwaite.nes",
+      "title": "Thwaite",
+      "kind": "game",
+      "coreId": "corebump.nes",
+      "author": "Damian Yerrick",
+      "license": "GPL-3.0-or-later",
+      "licenseFile": "licenses/thwaite-GPL-3.0.txt",
+      "source": "https://github.com/pinobatch/thwaite-nes",
+      "retrievedFrom": "https://github.com/pinobatch/thwaite-nes/releases/download/v0.04/thwaite.nes",
+      "area": "mapper-0-nrom",
+      "expected": {
+        "result": "runs",
+        "note": "mapper 0 nrom; runs 240 quanta deterministically, frame responds to input headless"
+      },
+      "bytes": 24592,
+      "sha256": "a2df24d9c9f72e56c2fdc4c703becc47a5700ad0158da8208247635ebeb3779c"
+    },
+    {
+      "id": "corebump.pack.concentration-room",
+      "file": "roms/concentration-room.nes",
+      "title": "Concentration Room",
+      "kind": "game",
+      "coreId": "corebump.nes",
+      "author": "Damian Yerrick",
+      "license": "GPL-3.0-or-later + exact-copy exception",
+      "licenseFile": "licenses/concentration-room-GPL-3.0.txt",
+      "source": "https://github.com/pinobatch/croom-nes",
+      "retrievedFrom": "https://github.com/pinobatch/croom-nes/releases/download/v0.02a/croom.nes",
+      "area": "mapper-0-nrom",
+      "expected": {
+        "result": "runs",
+        "note": "mapper 0 nrom; runs 240 quanta deterministically, frame responds to input headless"
+      },
+      "bytes": 24592,
+      "sha256": "2ce17df1ad66a8a0533c0a8739f5b5ebe275c264924bbe350c42c5ac0394f20e"
+    },
+    {
+      "id": "corebump.pack.rhde",
+      "file": "roms/rhde.nes",
+      "title": "RHDE: Furniture Fight",
+      "kind": "game",
+      "coreId": "corebump.nes",
+      "author": "Damian Yerrick",
+      "license": "GNU all-permissive",
+      "licenseFile": "licenses/rhde-all-permissive.txt",
+      "source": "https://github.com/pinobatch/rhde-nes",
+      "retrievedFrom": "https://github.com/pinobatch/rhde-nes/releases/download/v0.07/rhde.nes",
+      "area": "mapper-0-nrom",
+      "expected": {
+        "result": "runs",
+        "note": "mapper 0 nrom (chr-ram); runs 240 quanta deterministically, frame responds to input headless"
+      },
+      "bytes": 32784,
+      "sha256": "b2c4748a5b3651e393572046daf126213653b58b55472cdfdf4b863834dd0241"
+    },
+    {
+      "id": "corebump.pack.240p-test-suite",
+      "file": "roms/240p-test-suite.nes",
+      "title": "240p Test Suite (NES)",
+      "kind": "test",
+      "coreId": "corebump.nes",
+      "author": "Artemio Urbina, NES port Damian Yerrick",
+      "license": "GPL-2.0-or-later",
+      "licenseFile": "licenses/240p-test-suite-GPL-2.0.txt",
+      "source": "https://github.com/pinobatch/240p-test-mini",
+      "retrievedFrom": "https://github.com/pinobatch/240p-test-mini/releases/download/v0.22/240pee.nes",
+      "area": "ppu-rendering",
+      "expected": {
+        "result": "runs",
+        "note": "mapper 2 uxrom; menu runs 240 quanta deterministically and responds to input. display-pattern suite, no pass/fail protocol: evidence is runs + renders, not a verdict. v0.23 build refused by name (nes 2.0 header), v0.22 ines build bundled"
+      },
+      "bytes": 65552,
+      "sha256": "1f9c247d48b4f9b21858d0c9835634d25dd7a6e9eabc4a18e5e3f5d4127fdb1b"
     }
   ],
   "exclusions": [
@@ -546,8 +641,28 @@
       "reason": "color/super game boy targeted; dmg core scope. not license exclusions"
     },
     {
-      "title": "nes homebrew/test roms generally this round",
-      "reason": "gb first per oz ask; clean nes candidates found were excluded above, chip-8 included from the same clean-source pass"
+      "title": "zophar pd nes: Game Genie menu, Elite",
+      "reason": "commercial roms on a page labeled public domain (game genie copyright codemasters stated on the page itself); label unreliable, verified 2027-01-01"
+    },
+    {
+      "title": "zophar pd nes: Flying Megaman, TMNT Demo, Super Mario Clouds, Super Fighter, Stars",
+      "reason": "ripped commercial assets/music (megaman, tmnt logo+theme, mario clouds, super fighter cast picture, journey to silius music)"
+    },
+    {
+      "title": "zophar pd nes: Raster Bar demos, Sayoonara, CMC80s, Stretch, Wall, Wavy, XMas 2001, Halloween, Flame and Motion (Covell et al.)",
+      "reason": "author-released freeware with source in some cases, but no explicit redistribution terms found in author readme/site; unclear = excluded. solar wars from same author included because its readme explicitly permits download/transmit unmodified"
+    },
+    {
+      "title": "zophar pd nes: Sack of Flour, Heart of Gold",
+      "reason": "author page: games copyrighted by respective authors, source public domain but characters/graphics copyright bob rost; no redistribution grant for the rom"
+    },
+    {
+      "title": "zophar pd nes: BombSweeper, Bingo, Joystick Demo, Sounds Demo, Tetramino, SNOW",
+      "reason": "no explicit redistribution license found (source included / pd labels are second-hand); tetramino is early lj65 by damian yerrick, superseded by his explicitly licensed nes titles included instead"
+    },
+    {
+      "title": "240p test suite v0.23 nes build",
+      "reason": "nes 2.0 header, core refuses by name; v0.22 ines build bundled instead. bnrom build is mapper 34, unsupported, refused by name"
     }
   ]
 }

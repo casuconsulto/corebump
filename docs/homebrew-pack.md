@@ -23,11 +23,21 @@ entries, not silently dropped.
   pack as the bundled library, labels carrying author and license;
   the offline bundle carries the whole pack.
 
-## contents (27 roms, 891,435 bytes)
+## contents (32 roms)
 
 games (game boy): libbet and the magic floor (damian yerrick,
 zlib), 2048 (wyatt ferguson, mit), tobu tobu girl (tangram games,
 mit code + cc by 4.0 assets).
+
+games (nes, added 2027-01-01 from oz's zophar pd pointer, terms
+verified per title, zophar's label not trusted): solar wars 2001
+(chris covell, freeware transmit-unmodified per author readme,
+mapper 3), thwaite (damian yerrick, gpl-3.0-or-later, mapper 0),
+concentration room (damian yerrick, gpl-3.0-or-later + exact-copy
+exception, mapper 0), rhde: furniture fight (damian yerrick, gnu
+all-permissive, mapper 0). test: 240p test suite nes (artemio
+urbina / damian yerrick, gpl-2.0-or-later, mapper 2; v0.22 ines
+build — v0.23 carries a nes 2.0 header this core refuses by name).
 
 test roms: dmg-acid2 (matt currie, mit); mooneye acceptance subset
 of 14 (joonas javanainen, mit); mealybug tearoom m3_bgp_change and
@@ -53,6 +63,14 @@ m3_window_timing (matt currie, mit); timendus chip-8 test suite
   this core and start at title did not enter gameplay headless.
   pinned as a known issue and labeled in the picker.
 
+nes entries: all five run 240 quanta deterministically, render
+real frames, and respond to input headless. 240p is a display
+pattern suite with no pass/fail protocol, so its evidence is
+runs+renders, not a verdict. no nes tier movement: mapper-0 stays
+test-verified with real-rom evidence added, mapper-2/3 stay
+self-reported (bus conflicts unmodeled), derived nes tier stays
+self-reported.
+
 results feed `src/accuracy.js`: timers drops from test-verified to
 self-reported on the tima_write_reloading failure; cpu-timing,
 picture-rendering, picture-timing, and boot-state known-failure
@@ -67,6 +85,11 @@ blargg test roms (no explicit license found), ucity (license fine,
 game boy color + mbc5, core refuses by name), nova the squirrel
 and accuracycoin (author ai/bundling restrictions respected over
 license terms), itch.io freeware without a redistribution license,
-color/super game boy suites (out of dmg scope), nes entries this
-round (game boy first; clean candidates found were the excluded
-ones).
+color/super game boy suites (out of dmg scope). zophar pd nes page
+(oz pointer 2027-01-01, label verified unreliable): game genie menu
+and elite are commercial; flying megaman, tmnt demo, super mario
+clouds, super fighter, stars carry ripped commercial assets/music;
+raster bar demos and other covell freeware, sack of flour (graphics
+copyright, no rom grant), bombsweeper, bingo, joystick/sounds
+demos, tetramino, snow have no explicit redistribution terms found
+— unclear = excluded, each named in the manifest.

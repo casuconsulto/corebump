@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 import { Chip8Core } from '../src/chip8-core.js';
 import { GameboyCore } from '../src/gameboy-core.js';
+import { NesCore } from '../src/nes-core.js';
 import { decodeGameboyState } from '../src/gameboy-state-schema.js';
 import { sha256Hex } from '../src/hash.js';
 import { HOMEBREW_PACK } from '../src/homebrew-pack.js';
@@ -68,6 +69,18 @@ test('every pack rom loads in its core and runs deterministically', () => {
     if (entry.coreId === 'corebump.gameboy') {
       const first = runGameboy(entry.bytes, 90);
       const second = runGameboy(entry.bytes, 90);
+      assert.equal(first.core.stateHash(), second.core.stateHash(), entry.id);
+      assert.equal(first.frame.fault, null, entry.id);
+    } else if (entry.coreId === 'corebump.nes') {
+      const run = () => {
+        const core = new NesCore();
+        core.loadMedia(entry.bytes);
+        let frame = null;
+        for (let q = 0; q < 120; q += 1) frame = core.runQuantum();
+        return { core, frame };
+      };
+      const first = run();
+      const second = run();
       assert.equal(first.core.stateHash(), second.core.stateHash(), entry.id);
       assert.equal(first.frame.fault, null, entry.id);
     } else {
@@ -172,6 +185,39 @@ test('chip-8 test suite result screens pinned by frame hash', () => {
     let frame = null;
     for (let q = 0; q < 300; q += 1) frame = core.runQuantum();
     assert.equal(sha256Hex(frame.video.pixels), hash, id);
+  }
+});
+
+test('nes pack entries run and respond to input; 240p menu renders', () => {
+  const nes = HOMEBREW_PACK.filter((entry) => entry.coreId === 'corebump.nes');
+  assert.equal(nes.length, 5, 'solar wars, thwaite, concentration room, rhde, 240p');
+  const script = (q) => {
+    if (q >= 120 && q < 135) return { start: true };
+    if (q >= 160 && q < 190) return { 'dpad.right': true };
+    if (q >= 210 && q < 225) return { 'button.a': true };
+    return {};
+  };
+  for (const entry of nes) {
+    const run = (inputAt) => {
+      const core = new NesCore();
+      core.loadMedia(entry.bytes);
+      let frame = null;
+      for (let q = 0; q < 240; q += 1) {
+        core.setInputs('controller-1', inputAt(q));
+        core.setInputs('controller-2', {});
+        frame = core.runQuantum();
+      }
+      return frame;
+    };
+    const idle = run(() => ({}));
+    const played = run(script);
+    assert.equal(idle.fault, null, entry.id);
+    assert.ok(new Set(idle.video.pixels).size > 2, `${entry.id} renders a real frame, not blank`);
+    assert.notEqual(
+      sha256Hex(played.video.pixels),
+      sha256Hex(idle.video.pixels),
+      `${entry.id} frame responds to input`,
+    );
   }
 });
 

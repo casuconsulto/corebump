@@ -307,7 +307,7 @@ export const NES_ACCURACY_AREAS = [
   {
     id: 'mapper-0-nrom',
     label: 'test-verified',
-    evidence: 'tests/nes-core.test.mjs checks 16 kb prg mirroring, 32 kb straight mapping, fixed chr, header mirroring, and named refusal of other prg/chr sizes on hand-authored images.',
+    evidence: 'tests/nes-core.test.mjs checks 16 kb prg mirroring, 32 kb straight mapping, fixed chr, header mirroring, and named refusal of other prg/chr sizes on hand-authored images. real mapper-0 homebrew (thwaite, concentration room, rhde) runs deterministically and responds to input in tests/homebrew-pack.test.mjs.',
     knownFailures: [],
   },
   {
@@ -319,13 +319,13 @@ export const NES_ACCURACY_AREAS = [
   {
     id: 'mapper-2-uxrom',
     label: 'self-reported',
-    evidence: 'tests/nes-core.test.mjs checks bank switching at $8000 with the last bank fixed at $c000 and bank masking modulo the image. bus conflicts are unmodeled, so the area is self-reported.',
+    evidence: 'tests/nes-core.test.mjs checks bank switching at $8000 with the last bank fixed at $c000 and bank masking modulo the image; the 240p test suite (mapper 2) menu runs and responds to input in tests/homebrew-pack.test.mjs. bus conflicts are unmodeled, so the area is self-reported.',
     knownFailures: ['bus conflicts unmodeled; written value taken as-is'],
   },
   {
     id: 'mapper-3-cnrom',
     label: 'self-reported',
-    evidence: 'tests/nes-core.test.mjs checks 8 kb chr bank switching over fixed prg and bank masking modulo the image. bus conflicts are unmodeled, so the area is self-reported.',
+    evidence: 'tests/nes-core.test.mjs checks 8 kb chr bank switching over fixed prg and bank masking modulo the image; solar wars (mapper 3) runs and responds to input in tests/homebrew-pack.test.mjs. bus conflicts are unmodeled, so the area is self-reported.',
     knownFailures: ['bus conflicts unmodeled; written value taken as-is'],
   },
   {
@@ -380,7 +380,7 @@ export const NES_ACCURACY_AREAS = [
 
 export const NES_PLAYABILITY = {
   label: 'self-reported',
-  evidence: 'the hand-authored fixture roms in fixtures/ (one per mapper in the named set) run, draw background and sprites, sound a tone, bank, write battery prg ram, and respond to both controllers under the deterministic input script in tests, including in the offline bundle headless. real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed.',
+  evidence: 'the hand-authored fixture roms in fixtures/ (one per mapper in the named set) run, draw background and sprites, sound a tone, bank, write battery prg ram, and respond to both controllers under the deterministic input script in tests, including in the offline bundle headless. five rights-clean nes pack roms (solar wars, thwaite, concentration room, rhde, 240p test suite) also run 240 quanta deterministically and respond to input headless (tests/homebrew-pack.test.mjs). real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed.',
 };
 
 export function nesAccuracyDeclaration() {
