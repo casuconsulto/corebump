@@ -49,6 +49,7 @@ export const BUNDLE_FILES = [
   'src/registry.js',
   'src/component.js',
   'src/homebrew-pack.js',
+  'src/zip-ingest.js',
   'src/shell.js',
 ];
 
@@ -113,6 +114,10 @@ globalThis.corebump = {
   BUNDLED_FIXTURES,
   BUNDLED_LIBRARY,
   HOMEBREW_PACK,
+  ingestZip,
+  listZipEntries,
+  looksLikeZip,
+  ZIP_INGEST_LIMITS,
   FIXTURE_ROM_BYTES,
   GAMEBOY_FIXTURE_ROM_BYTES,
   NES_FIXTURE_ROM_BYTES,

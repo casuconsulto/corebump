@@ -34,6 +34,7 @@ import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
 import { NES_FIXTURE_ROM_BYTES } from '../fixtures/nes-fixture-rom.js';
 import { SNES_FIXTURE_ROM_BYTES } from '../fixtures/snes-fixture-rom.js';
 import { HOMEBREW_PACK } from './homebrew-pack.js';
+import { ingestZip, looksLikeZip } from './zip-ingest.js';
 
 // legacy chip-8 control-surface exports, kept for existing callers.
 // the generic shell reads the same mappings from descriptor data.
@@ -251,12 +252,12 @@ export function createShell(root, options = {}) {
   const status = shellElement(
     'p',
     'corebump-status',
-    `drag a ${CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions).join(' or ')} rom in, or load a bundled fixture, homebrew game, or test rom.`,
+    `drag a ${CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions).join(' or ')} rom in, or load a bundled fixture, homebrew game, or test rom. a .zip containing a rom works too.`,
   );
   const controls = shellElement('div', 'corebump-controls');
   const fileInput = shellElement('input');
   fileInput.type = 'file';
-  fileInput.accept = CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions).join(',');
+  fileInput.accept = [...CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions), '.zip'].join(',');
   const fixturePicker = shellElement('select', 'corebump-fixture-picker');
   for (const fixture of BUNDLED_LIBRARY) {
     const option = shellElement('option', null, fixture.label);
@@ -264,12 +265,17 @@ export function createShell(root, options = {}) {
     fixturePicker.append(option);
   }
   const fixtureButton = shellElement('button', null, 'load bundled rom');
+  const zipPicker = shellElement('select', 'corebump-zip-picker');
+  zipPicker.style.display = 'none';
+  const zipButton = shellElement('button', null, 'load rom from zip');
+  zipButton.style.display = 'none';
+  let zipCandidates = [];
   const pauseButton = shellElement('button', null, 'pause');
   const stepButton = shellElement('button', null, 'step one quantum');
   const saveButton = shellElement('button', null, 'save to local storage');
   const resumeButton = shellElement('button', null, 'resume saved session');
   const clearButton = shellElement('button', null, 'clear saved session');
-  controls.append(fileInput, fixturePicker, fixtureButton, pauseButton, stepButton, saveButton, resumeButton, clearButton);
+  controls.append(fileInput, fixturePicker, fixtureButton, zipPicker, zipButton, pauseButton, stepButton, saveButton, resumeButton, clearButton);
   const keyboardHint = shellElement('p', 'corebump-hint');
   const touchGrid = shellElement('div', 'corebump-touch');
 
@@ -675,6 +681,46 @@ export function createShell(root, options = {}) {
     return loadRomBytes(fixture.bytes, fixture.name, fixture.coreId);
   }
 
+  // file ingest: a bare rom routes by extension; a .zip (by name or
+  // by magic bytes) is opened and its rom extracted. one rom loads,
+  // several surface in the zip picker for an explicit choice, none
+  // is a named refusal listing the archive contents.
+  async function loadFileBytes(bytes, name) {
+    const isZip = String(name ?? '').toLowerCase().endsWith('.zip') || looksLikeZip(bytes);
+    if (!isZip) return loadRomBytes(bytes, name);
+    let result;
+    try {
+      result = await ingestZip(
+        bytes,
+        CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions),
+      );
+    } catch (error) {
+      setStatus(`zip refused for ${name ?? 'archive'}: ${error.message}`);
+      return null;
+    }
+    if (result.status === 'single') {
+      zipPicker.style.display = 'none';
+      zipButton.style.display = 'none';
+      zipCandidates = [];
+      return loadRomBytes(result.bytes, result.name);
+    }
+    if (result.status === 'multiple') {
+      zipCandidates = result.candidates;
+      zipPicker.textContent = '';
+      result.candidates.forEach((candidate, index) => {
+        const option = shellElement('option', null, `${candidate.path} (${candidate.size} bytes)`);
+        option.value = String(index);
+        zipPicker.append(option);
+      });
+      zipPicker.style.display = '';
+      zipButton.style.display = '';
+      setStatus(`${name ?? 'archive'} contains ${result.candidates.length} roms; pick one and load it — no silent guess.`);
+      return null;
+    }
+    setStatus(`no rom in ${name ?? 'archive'}: known media extensions are ${CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions).join(', ')}; archive contains ${result.found.length ? result.found.join(', ') : 'nothing'}.`);
+    return null;
+  }
+
   function save() {
     if (!runtime || !romBytes) {
       setStatus('nothing to save: load a rom first.');
@@ -758,6 +804,14 @@ export function createShell(root, options = {}) {
   }
 
   fixtureButton.addEventListener('click', () => loadFixture(fixturePicker.value));
+  zipButton.addEventListener('click', () => {
+    const candidate = zipCandidates[Number(zipPicker.value)];
+    if (!candidate) return;
+    zipPicker.style.display = 'none';
+    zipButton.style.display = 'none';
+    zipCandidates = [];
+    loadRomBytes(candidate.bytes, candidate.name);
+  });
   pauseButton.addEventListener('click', () => {
     if (!running && toolSession?.paused) toolSession.resume();
     running = !running;
@@ -777,14 +831,14 @@ export function createShell(root, options = {}) {
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
     if (!file) return;
-    loadRomBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+    loadFileBytes(new Uint8Array(await file.arrayBuffer()), file.name);
   });
   root.addEventListener('dragover', (event) => event.preventDefault());
   root.addEventListener('drop', async (event) => {
     event.preventDefault();
     const file = event.dataTransfer?.files?.[0];
     if (!file) return;
-    loadRomBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+    loadFileBytes(new Uint8Array(await file.arrayBuffer()), file.name);
   });
   consoleRun.addEventListener('click', runConsoleLine);
   consoleInput.addEventListener('keydown', (event) => {
@@ -852,6 +906,7 @@ export function createShell(root, options = {}) {
 
   return {
     loadRomBytes,
+    loadFileBytes,
     loadFixture,
     save,
     resume,
