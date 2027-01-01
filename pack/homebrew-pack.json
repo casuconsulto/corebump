@@ -1,0 +1,553 @@
+{
+  "id": "corebump.homebrew-pack",
+  "version": 1,
+  "rule": "rights-clean only: homebrew freely released + hardware test roms whose licenses permit redistribution, provenance per entry. no commercial roms, no boot roms, nothing grey; unclear license or author restriction = excluded and named below.",
+  "entries": [
+    {
+      "id": "corebump.pack.libbet",
+      "file": "roms/libbet.gb",
+      "title": "Libbet and the Magic Floor",
+      "kind": "game",
+      "coreId": "corebump.gameboy",
+      "author": "Damian Yerrick (after Martin Korth)",
+      "license": "zlib",
+      "licenseFile": "licenses/libbet-zlib.txt",
+      "source": "https://github.com/pinobatch/libbet",
+      "retrievedFrom": "https://github.com/pinobatch/libbet/releases/download/v0.08/libbet.gb",
+      "area": "playability",
+      "bytes": 32768,
+      "sha256": "3607412031c8287cf878299ce96e581e85b852dde703806343b95576fa3ff1a9",
+      "expected": {
+        "result": "runs",
+        "note": "title and gameplay frames respond to start/d-pad input headless; frame hashes pinned in tests"
+      }
+    },
+    {
+      "id": "corebump.pack.2048",
+      "file": "roms/2048.gb",
+      "title": "2048",
+      "kind": "game",
+      "coreId": "corebump.gameboy",
+      "author": "Wyatt Ferguson",
+      "license": "MIT",
+      "licenseFile": "licenses/2048-MIT.txt",
+      "source": "https://github.com/wyattferguson/2048-gb",
+      "retrievedFrom": "https://raw.githubusercontent.com/wyattferguson/2048-gb/master/2048.gb",
+      "area": "playability",
+      "bytes": 32768,
+      "sha256": "46f9ab6a5e9acb81c76e9c2c6526db1ed4e03b4fb6f36c23fb786e31f9659fc5",
+      "expected": {
+        "result": "runs",
+        "note": "board renders and responds to d-pad/a input headless"
+      }
+    },
+    {
+      "id": "corebump.pack.tobu-tobu-girl",
+      "file": "roms/tobu.gb",
+      "title": "Tobu Tobu Girl",
+      "kind": "game",
+      "coreId": "corebump.gameboy",
+      "author": "Tangram Games (Simon Larsen, Lukas Hansen; music potato-tan)",
+      "license": "MIT (code) + CC BY 4.0 (assets)",
+      "licenseFile": "licenses/tobu-MIT.txt",
+      "source": "https://github.com/SimonLarsen/tobutobugirl",
+      "retrievedFrom": "https://raw.githubusercontent.com/gbdev/database/master/entries/tobutobugirl/tobu.gb (Homebrew Hub mirror; author distributes binary via itch.io)",
+      "area": "playability",
+      "bytes": 262144,
+      "sha256": "5d3871cae77db2287807e8914fd21f76203e73aa3fec20955489d45cb4571d8f",
+      "expected": {
+        "result": "known-issue",
+        "note": "title/attract sequence runs; attract demo crashes in this core (pc reaches 0x38, blank frame) and start press at title did not enter gameplay headless. regression target, labeled in picker"
+      }
+    },
+    {
+      "id": "corebump.pack.dmg-acid2",
+      "file": "roms/dmg-acid2.gb",
+      "title": "dmg-acid2",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Matt Currie",
+      "license": "MIT",
+      "licenseFile": "licenses/dmg-acid2-MIT.txt",
+      "source": "https://github.com/mattcurrie/dmg-acid2",
+      "retrievedFrom": "https://github.com/mattcurrie/dmg-acid2/releases/download/v1.0/dmg-acid2.gb",
+      "area": "picture-rendering",
+      "bytes": 32768,
+      "sha256": "464e14b7d42e7feea0b7ede42be7071dc88913f75b9ffa444299424b63d1dff1",
+      "expected": {
+        "result": "pass",
+        "note": "frame shade hash equals author reference image (dmg-acid2-dmg.png) shade hash: pixel-perfect",
+        "referenceFrameSha256": "f844ea760a6f1fe137f7f992c7ab1c72d34c7fcd3a807b4174a78eb04a32a458"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-bits-reg_f",
+      "file": "roms/mooneye-bits-reg_f.gb",
+      "title": "Mooneye acceptance bits-reg_f",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "cpu-semantics",
+      "bytes": 32768,
+      "sha256": "0eeaab1343a7f85eef2a1364c849cf244dd76d4e19e25f41defdff95f46febe4",
+      "expected": {
+        "result": "pass",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-instr-daa",
+      "file": "roms/mooneye-instr-daa.gb",
+      "title": "Mooneye acceptance instr-daa",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "cpu-semantics",
+      "bytes": 32768,
+      "sha256": "d01e4e7124471bfe3f4773fe20dd27167f8933ef473c43f063cc76170c9c962e",
+      "expected": {
+        "result": "pass",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-ei_timing",
+      "file": "roms/mooneye-ei_timing.gb",
+      "title": "Mooneye acceptance ei_timing",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "interrupts",
+      "bytes": 32768,
+      "sha256": "285929da5ca1268156bdfe5da2204d5fc6c2e9119fb5c2ead13b5780f73b2ee2",
+      "expected": {
+        "result": "pass",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-intr_timing",
+      "file": "roms/mooneye-intr_timing.gb",
+      "title": "Mooneye acceptance intr_timing",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "interrupts",
+      "bytes": 32768,
+      "sha256": "fdcd2f8d98f26d895f8a17c9468cd5829e5bab4acb11cf053f4ed8edc1f07786",
+      "expected": {
+        "result": "pass",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-halt_ime1_timing",
+      "file": "roms/mooneye-halt_ime1_timing.gb",
+      "title": "Mooneye acceptance halt_ime1_timing",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "interrupts",
+      "bytes": 32768,
+      "sha256": "3492099da389311f7a07f6de764da4ae9cef8e3fe0b7fb39878dc47d05a8f4cb",
+      "expected": {
+        "result": "pass",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-timer-div_write",
+      "file": "roms/mooneye-timer-div_write.gb",
+      "title": "Mooneye acceptance timer-div_write",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "timers",
+      "bytes": 32768,
+      "sha256": "b647f603c71d942a5c4ab92e6d2336af3fd9729e95a845b1561bd8e7c06163b5",
+      "expected": {
+        "result": "pass",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-timer-tima_write_reloading",
+      "file": "roms/mooneye-timer-tima_write_reloading.gb",
+      "title": "Mooneye acceptance timer-tima_write_reloading",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "timers",
+      "bytes": 32768,
+      "sha256": "43d7331b6914d59b6692ad9ea2db18741c80d1b666c1386003f63b64a2488bf3",
+      "expected": {
+        "result": "fail",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-oam_dma_timing",
+      "file": "roms/mooneye-oam_dma_timing.gb",
+      "title": "Mooneye acceptance oam_dma_timing",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "dma",
+      "bytes": 32768,
+      "sha256": "aac188b351934a038604b34e4ccf8b066e28af53f7b94698f11887b51b9e4f78",
+      "expected": {
+        "result": "pass",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-ppu-intr_2_mode0_timing",
+      "file": "roms/mooneye-ppu-intr_2_mode0_timing.gb",
+      "title": "Mooneye acceptance ppu-intr_2_mode0_timing",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "picture-timing",
+      "bytes": 32768,
+      "sha256": "39fd496590b444dbc85fa74bcf3f4d4e1da02c6479cb90b9c528971828c9ebad",
+      "expected": {
+        "result": "fail",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-ppu-stat_lyc_onoff",
+      "file": "roms/mooneye-ppu-stat_lyc_onoff.gb",
+      "title": "Mooneye acceptance ppu-stat_lyc_onoff",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "picture-timing",
+      "bytes": 32768,
+      "sha256": "d3516dd6a1c5e50fae0cbdfb84a368a03612974b37aaf1648aa5e8b705ff7a3e",
+      "expected": {
+        "result": "fail",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-add_sp_e_timing",
+      "file": "roms/mooneye-add_sp_e_timing.gb",
+      "title": "Mooneye acceptance add_sp_e_timing",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "cpu-timing",
+      "bytes": 32768,
+      "sha256": "93d45e0ba554fcb66b8612e34b9c7dcd2a7a4683fef291481a0242ba25ce26d4",
+      "expected": {
+        "result": "fail",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-call_timing",
+      "file": "roms/mooneye-call_timing.gb",
+      "title": "Mooneye acceptance call_timing",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "cpu-timing",
+      "bytes": 32768,
+      "sha256": "85fd265448e8362adc60daf6f1c891abe5fe53f3ee095eff8ef1c08fb4d59ab8",
+      "expected": {
+        "result": "fail",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-boot_regs-dmgABC",
+      "file": "roms/mooneye-boot_regs-dmgABC.gb",
+      "title": "Mooneye acceptance boot_regs-dmgABC",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "boot-state",
+      "bytes": 32768,
+      "sha256": "0c1800a5d4d978d11426e5e54e5bcc014b4d8d2c8a63f402d7ddf96c501f2a92",
+      "expected": {
+        "result": "pass",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mooneye-boot_hwio-dmgABCmgb",
+      "file": "roms/mooneye-boot_hwio-dmgABCmgb.gb",
+      "title": "Mooneye acceptance boot_hwio-dmgABCmgb",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Joonas Javanainen",
+      "license": "MIT",
+      "licenseFile": "licenses/mooneye-MIT.txt",
+      "source": "https://github.com/Gekkio/mooneye-test-suite",
+      "retrievedFrom": "prebuilt rom from c-sp/game-boy-test-roms release v7.0 zip (mooneye-test-suite/acceptance/), aggregator MIT, rom MIT upstream",
+      "area": "boot-state",
+      "bytes": 32768,
+      "sha256": "01aa82657e1b4cc8dfa8b2b45ad248de240eab1330a847389453a794c30b2591",
+      "expected": {
+        "result": "fail",
+        "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
+      }
+    },
+    {
+      "id": "corebump.pack.mealybug-m3_bgp_change",
+      "file": "roms/mealybug-m3_bgp_change.gb",
+      "title": "Mealybug Tearoom m3_bgp_change",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Matt Currie",
+      "license": "MIT",
+      "licenseFile": "licenses/mealybug-MIT.txt",
+      "source": "https://github.com/mattcurrie/mealybug-tearoom-tests",
+      "retrievedFrom": "prebuilt rom + dmg_blob reference image from c-sp/game-boy-test-roms release v7.0 zip",
+      "area": "picture-rendering",
+      "bytes": 32768,
+      "sha256": "52151476d16b04654123e64bd2c22702571c529761d9c9bc2f485ca2538fc035",
+      "expected": {
+        "result": "fail",
+        "note": "within-line raster effect; frame differs from author dmg_blob reference, as declared in picture-rendering known failures",
+        "referenceFrameSha256": "2cbb31ec5be7d37bd66638444f7d3234fc7a7cb04e51551333265ebdb90d87f9"
+      }
+    },
+    {
+      "id": "corebump.pack.mealybug-m3_window_timing",
+      "file": "roms/mealybug-m3_window_timing.gb",
+      "title": "Mealybug Tearoom m3_window_timing",
+      "kind": "test",
+      "coreId": "corebump.gameboy",
+      "author": "Matt Currie",
+      "license": "MIT",
+      "licenseFile": "licenses/mealybug-MIT.txt",
+      "source": "https://github.com/mattcurrie/mealybug-tearoom-tests",
+      "retrievedFrom": "prebuilt rom + dmg_blob reference image from c-sp/game-boy-test-roms release v7.0 zip",
+      "area": "picture-rendering",
+      "bytes": 32768,
+      "sha256": "c8c8b26d5c9659f30e037a1a9f8d8f9d8f57db0a97730bbab536fb95e11da9df",
+      "expected": {
+        "result": "fail",
+        "note": "within-line raster effect; frame differs from author dmg_blob reference, as declared in picture-rendering known failures",
+        "referenceFrameSha256": "549453763d5312b267761ee532f698976c356ab6ed2c543d839c499ce95da5e3"
+      }
+    },
+    {
+      "id": "corebump.pack.chip8-1-chip8-logo",
+      "file": "roms/chip8-1-chip8-logo.ch8",
+      "title": "CHIP-8 test suite 1-chip8-logo",
+      "kind": "test",
+      "coreId": "corebump.chip8",
+      "author": "Tim Franssen (Timendus)",
+      "license": "GPL-3.0",
+      "licenseFile": "licenses/timendus-GPL-3.0.txt",
+      "source": "https://github.com/Timendus/chip8-test-suite",
+      "retrievedFrom": "https://raw.githubusercontent.com/Timendus/chip8-test-suite/main/bin/ (rom + .8o corresponding source in pack/chip8-src/)",
+      "area": "display",
+      "bytes": 260,
+      "sha256": "37826618d9053d934cc623eeb005d0d73b66f2c619ebef6e25ed3ac62de8140a",
+      "expected": {
+        "result": "runs",
+        "note": "runs to result screen headless, no fault; frame hash pinned in tests as regression evidence, not a pass claim beyond the screen recorded"
+      }
+    },
+    {
+      "id": "corebump.pack.chip8-2-ibm-logo",
+      "file": "roms/chip8-2-ibm-logo.ch8",
+      "title": "CHIP-8 test suite 2-ibm-logo",
+      "kind": "test",
+      "coreId": "corebump.chip8",
+      "author": "Tim Franssen (Timendus)",
+      "license": "GPL-3.0",
+      "licenseFile": "licenses/timendus-GPL-3.0.txt",
+      "source": "https://github.com/Timendus/chip8-test-suite",
+      "retrievedFrom": "https://raw.githubusercontent.com/Timendus/chip8-test-suite/main/bin/ (rom + .8o corresponding source in pack/chip8-src/)",
+      "area": "display",
+      "bytes": 132,
+      "sha256": "053cf3da488369c2b5943abacced3b9c34a48db192ffefeea4cc0bd51e96c4bf",
+      "expected": {
+        "result": "runs",
+        "note": "runs to result screen headless, no fault; frame hash pinned in tests as regression evidence, not a pass claim beyond the screen recorded"
+      }
+    },
+    {
+      "id": "corebump.pack.chip8-3-corax-plus",
+      "file": "roms/chip8-3-corax-plus.ch8",
+      "title": "CHIP-8 test suite 3-corax-plus",
+      "kind": "test",
+      "coreId": "corebump.chip8",
+      "author": "Tim Franssen (Timendus)",
+      "license": "GPL-3.0",
+      "licenseFile": "licenses/timendus-GPL-3.0.txt",
+      "source": "https://github.com/Timendus/chip8-test-suite",
+      "retrievedFrom": "https://raw.githubusercontent.com/Timendus/chip8-test-suite/main/bin/ (rom + .8o corresponding source in pack/chip8-src/)",
+      "area": "opcode-semantics",
+      "bytes": 997,
+      "sha256": "e6f5cf81effc785f9e1dc85f398094269b2f85ad6abeee0b3c32fb4503086482",
+      "expected": {
+        "result": "runs",
+        "note": "runs to result screen headless, no fault; frame hash pinned in tests as regression evidence, not a pass claim beyond the screen recorded"
+      }
+    },
+    {
+      "id": "corebump.pack.chip8-4-flags",
+      "file": "roms/chip8-4-flags.ch8",
+      "title": "CHIP-8 test suite 4-flags",
+      "kind": "test",
+      "coreId": "corebump.chip8",
+      "author": "Tim Franssen (Timendus)",
+      "license": "GPL-3.0",
+      "licenseFile": "licenses/timendus-GPL-3.0.txt",
+      "source": "https://github.com/Timendus/chip8-test-suite",
+      "retrievedFrom": "https://raw.githubusercontent.com/Timendus/chip8-test-suite/main/bin/ (rom + .8o corresponding source in pack/chip8-src/)",
+      "area": "opcode-semantics",
+      "bytes": 1055,
+      "sha256": "f7a020d703434f7bbc56bf39854d9e344b0de48cbda5b221a487c5b4479b7c5f",
+      "expected": {
+        "result": "runs",
+        "note": "runs to result screen headless, no fault; frame hash pinned in tests as regression evidence, not a pass claim beyond the screen recorded"
+      }
+    },
+    {
+      "id": "corebump.pack.chip8-5-quirks",
+      "file": "roms/chip8-5-quirks.ch8",
+      "title": "CHIP-8 test suite 5-quirks",
+      "kind": "test",
+      "coreId": "corebump.chip8",
+      "author": "Tim Franssen (Timendus)",
+      "license": "GPL-3.0",
+      "licenseFile": "licenses/timendus-GPL-3.0.txt",
+      "source": "https://github.com/Timendus/chip8-test-suite",
+      "retrievedFrom": "https://raw.githubusercontent.com/Timendus/chip8-test-suite/main/bin/ (rom + .8o corresponding source in pack/chip8-src/)",
+      "area": "opcode-semantics",
+      "bytes": 3232,
+      "sha256": "a22054cc7f304a36bc7513ca744ca109ba040b2886378df8c9f06c9792065e98",
+      "expected": {
+        "result": "runs",
+        "note": "runs to result screen headless, no fault; frame hash pinned in tests as regression evidence, not a pass claim beyond the screen recorded"
+      }
+    },
+    {
+      "id": "corebump.pack.chip8-6-keypad",
+      "file": "roms/chip8-6-keypad.ch8",
+      "title": "CHIP-8 test suite 6-keypad",
+      "kind": "test",
+      "coreId": "corebump.chip8",
+      "author": "Tim Franssen (Timendus)",
+      "license": "GPL-3.0",
+      "licenseFile": "licenses/timendus-GPL-3.0.txt",
+      "source": "https://github.com/Timendus/chip8-test-suite",
+      "retrievedFrom": "https://raw.githubusercontent.com/Timendus/chip8-test-suite/main/bin/ (rom + .8o corresponding source in pack/chip8-src/)",
+      "area": "input",
+      "bytes": 913,
+      "sha256": "1a5c9be7ac738cfbd25a5c38ff8fe21be7b1d1762c86884dbe50eba83ab29617",
+      "expected": {
+        "result": "runs",
+        "note": "runs to result screen headless, no fault; frame hash pinned in tests as regression evidence, not a pass claim beyond the screen recorded"
+      }
+    },
+    {
+      "id": "corebump.pack.chip8-7-beep",
+      "file": "roms/chip8-7-beep.ch8",
+      "title": "CHIP-8 test suite 7-beep",
+      "kind": "test",
+      "coreId": "corebump.chip8",
+      "author": "Tim Franssen (Timendus)",
+      "license": "GPL-3.0",
+      "licenseFile": "licenses/timendus-GPL-3.0.txt",
+      "source": "https://github.com/Timendus/chip8-test-suite",
+      "retrievedFrom": "https://raw.githubusercontent.com/Timendus/chip8-test-suite/main/bin/ (rom + .8o corresponding source in pack/chip8-src/)",
+      "area": "sound",
+      "bytes": 110,
+      "sha256": "bb8eb25fbfb7520af47d084b9e222914c308d6eec37c10435efa732894cb41c5",
+      "expected": {
+        "result": "runs",
+        "note": "runs to result screen headless, no fault; frame hash pinned in tests as regression evidence, not a pass claim beyond the screen recorded"
+      }
+    }
+  ],
+  "exclusions": [
+    {
+      "title": "Blargg game boy / nes test roms",
+      "reason": "no explicit license found in upstream distribution; freely-redistributable claims are second-hand. unclear = excluded"
+    },
+    {
+      "title": "uCity (AntonioND)",
+      "reason": "GPL-3.0-or-later + CC BY-SA assets would permit redistribution, but it is game boy color only + mbc5; this core is dmg + mbc1 and refuses it by name. incompatible, not a license exclusion"
+    },
+    {
+      "title": "Nova the Squirrel (NovaSquirrel)",
+      "reason": "author states do not involve with ai-assisted projects and may not upload/bundle; respected over the gpl/cc-by-nc-sa license terms"
+    },
+    {
+      "title": "AccuracyCoin (100thCoin)",
+      "reason": "MIT + NO CLAUDE license variant with author ai restriction; excluded rather than litigating its scope"
+    },
+    {
+      "title": "Deadeus, Dangan GB, and other itch.io freeware gb games surveyed",
+      "reason": "free download is not a redistribution license; no explicit license found"
+    },
+    {
+      "title": "SameSuite, cgb-acid2/cgb-acid-hell",
+      "reason": "color/super game boy targeted; dmg core scope. not license exclusions"
+    },
+    {
+      "title": "nes homebrew/test roms generally this round",
+      "reason": "gb first per oz ask; clean nes candidates found were excluded above, chip-8 included from the same clean-source pass"
+    }
+  ]
+}

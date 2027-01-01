@@ -48,6 +48,7 @@ export const BUNDLE_FILES = [
   'src/governance.js',
   'src/registry.js',
   'src/component.js',
+  'src/homebrew-pack.js',
   'src/shell.js',
 ];
 
@@ -110,6 +111,8 @@ globalThis.corebump = {
   CORE_REGISTRY,
   DEFAULT_ASSEMBLY_PROFILE,
   BUNDLED_FIXTURES,
+  BUNDLED_LIBRARY,
+  HOMEBREW_PACK,
   FIXTURE_ROM_BYTES,
   GAMEBOY_FIXTURE_ROM_BYTES,
   NES_FIXTURE_ROM_BYTES,

@@ -33,6 +33,7 @@ import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
 import { NES_FIXTURE_ROM_BYTES } from '../fixtures/nes-fixture-rom.js';
 import { SNES_FIXTURE_ROM_BYTES } from '../fixtures/snes-fixture-rom.js';
+import { HOMEBREW_PACK } from './homebrew-pack.js';
 
 // legacy chip-8 control-surface exports, kept for existing callers.
 // the generic shell reads the same mappings from descriptor data.
@@ -128,6 +129,12 @@ export const BUNDLED_FIXTURES = [
     bytes: SNES_FIXTURE_ROM_BYTES,
   },
 ];
+
+// bundled library: hand-authored fixtures plus the rights-clean
+// homebrew + test rom pack (pack/homebrew-pack.json carries
+// provenance, licenses, and named exclusions). the picker is data;
+// every entry names its core.
+export const BUNDLED_LIBRARY = [...BUNDLED_FIXTURES, ...HOMEBREW_PACK];
 
 export const SHELL_SAVE_LATEST_KEY = 'corebump.save.latest';
 
@@ -244,19 +251,19 @@ export function createShell(root, options = {}) {
   const status = shellElement(
     'p',
     'corebump-status',
-    `drag a ${CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions).join(' or ')} rom in, or load a bundled fixture rom.`,
+    `drag a ${CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions).join(' or ')} rom in, or load a bundled fixture, homebrew game, or test rom.`,
   );
   const controls = shellElement('div', 'corebump-controls');
   const fileInput = shellElement('input');
   fileInput.type = 'file';
   fileInput.accept = CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions).join(',');
   const fixturePicker = shellElement('select', 'corebump-fixture-picker');
-  for (const fixture of BUNDLED_FIXTURES) {
+  for (const fixture of BUNDLED_LIBRARY) {
     const option = shellElement('option', null, fixture.label);
     option.value = fixture.id;
     fixturePicker.append(option);
   }
-  const fixtureButton = shellElement('button', null, 'load fixture rom');
+  const fixtureButton = shellElement('button', null, 'load bundled rom');
   const pauseButton = shellElement('button', null, 'pause');
   const stepButton = shellElement('button', null, 'step one quantum');
   const saveButton = shellElement('button', null, 'save to local storage');
@@ -619,7 +626,7 @@ export function createShell(root, options = {}) {
   }
 
   function loadFixture(fixtureId) {
-    const fixture = BUNDLED_FIXTURES.find((entry) => entry.id === fixtureId)
+    const fixture = BUNDLED_LIBRARY.find((entry) => entry.id === fixtureId)
       ?? BUNDLED_FIXTURES[0];
     return loadRomBytes(fixture.bytes, fixture.name, fixture.coreId);
   }
