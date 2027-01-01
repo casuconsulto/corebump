@@ -86,6 +86,7 @@ export function buildManifest({
     behavioralSpecVersion: declaration.behavioralSpecVersion,
     mediaFormats: declaration.mediaFormats,
     capabilities: declaration.capabilities,
+    linkCable: declaration.linkCable ?? null,
     permissions,
     inputSubset: {
       port: declaration.inputPorts[0].id,

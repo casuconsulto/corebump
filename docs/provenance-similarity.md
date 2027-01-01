@@ -162,3 +162,41 @@ reading:
   uninfluenced".
 - repeat per first-party core before any release claim, per
   roadmap.
+
+# clean-room similarity check — link cable, slice 2
+
+run 2027-01-01, after implementation, same method and same four
+references at the same commits as the slice 1 check above
+(`b756f47`, `9b93fd1`, `542a1ac`, `3089bf8`), fetched shallow to a
+scratch directory outside this repo for automated token comparison
+only; no reference code was read by the implementer. subjects: the
+new first-party link code (`src/link.js`, 2,724 tokens) alone, and
+the whole game boy manifest component with link included
+(`src/gameboy-core.js` + `src/gameboy-state-schema.js` +
+`src/link.js`, 24,665 tokens).
+
+## results
+
+link-only subject:
+
+| reference | raw 8-gram jaccard | raw shared 8-grams | longest raw run | abstract jaccard | exact shared lines |
+|---|---|---|---|---|---|
+| chlik/GameBoy-Online | 0.0000 | 1 | 8 | 0.0186 | 0 |
+| Two9A/jsGB | 0.0000 | 0 | 7 | 0.0109 | 0 |
+| juchi/gameboy.js | 0.0001 | 3 | 8 | 0.0341 | 1 (`disconnect() {`) |
+| roblouie/gameboy-emulator | 0.0000 | 1 | 8 | 0.0417 | 0 |
+
+whole-component subject: raw jaccard 0.0001–0.0005 against three
+references (longest raw run 9–12 tokens, shared lines trivial) and
+0.0035 against roblouie/gameboy-emulator with longest raw run 76 —
+the same pulse duty-pattern hardware table accounted for in the
+slice 1 reading, unchanged by the link work. abstract jaccard
+0.038–0.084, the same machine-definition floor as slice 1.
+
+reading: the new link code shares essentially nothing textual with
+any reference (at most 3 raw 8-grams, idiom-length runs, one trivial
+method header line). no concerning matches. the standing limits
+above apply unchanged: four references are a sample, token metrics
+catch copying not influence, and the claim remains formal
+clean-room process with disclosed tooling, not provably
+uninfluenced.

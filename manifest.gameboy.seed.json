@@ -13,8 +13,8 @@
   },
   "provenance": {
     "attestations": {
-      "implementer": "built from the game boy behavioral spec and the platform spec only; spec gaps and the one spec defect found (nr10 read mask) were resolved as declared choices, not by consulting reference code",
-      "reader": "behavioral spec published reader-side at commit 9aa2bbe; its sources section states no existing implementation was consulted for that version"
+      "implementer": "built from the game boy behavioral spec, the link cable amendment (docs/gameboy-link-spec.md v1, commit 3272946), and the platform spec only; spec gaps and the one spec defect found (nr10 read mask) were resolved as declared choices, not by consulting reference code",
+      "reader": "behavioral spec published reader-side at commit 9aa2bbe and link amendment at commit 3272946; their sources sections state no existing implementation was consulted for those versions"
     },
     "behavioralSpec": {
       "commit": "9aa2bbe",
@@ -41,22 +41,23 @@
         "juchi/gameboy.js",
         "roblouie/gameboy-emulator"
       ],
-      "result": "raw 8-gram jaccard <= 0.0032 vs all four (<= 0.0002 vs three); longest raw shared token run 76, the pulse duty-pattern hardware table, 15 with duty/noise tables removed; exact shared lines trivial; no concerning matches. limits named in doc.",
+      "result": "slice 1: raw 8-gram jaccard <= 0.0032 vs all four (<= 0.0002 vs three), longest raw run 76 duty table. slice 2 link recheck 2027-01-01: link-only subject raw jaccard <= 0.0001 vs all four, longest raw run 8, one trivial shared line; whole component consistent with slice 1. no concerning matches. limits named in doc.",
       "run": "2027-01-01",
       "status": "done"
     },
     "sources": [
       "reader-side game boy (dmg) behavioral spec version 1 (commit 9aa2bbe)",
+      "reader-side game boy link cable amendment version 1 (commit 3272946)",
       "corebump platform design spec"
     ],
     "testResults": {
       "command": "node --test",
-      "tests": 77,
-      "pass": 77,
+      "tests": 99,
+      "pass": 99,
       "fail": 0,
-      "note": "counts recorded at manifest generation time for slice 1; rerun the command for current evidence"
+      "note": "counts recorded at manifest generation time for slice 2 link cable (85 baseline + 14 link tests); rerun the command for current evidence"
     }
   },
   "registryReviewState": "unreviewed",
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

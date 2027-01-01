@@ -1,10 +1,15 @@
-// game boy (dmg) core, slice 1. built from the reader-side behavioral
-// spec (version 1, commit 9aa2bbe) and the corebump platform spec
-// only, under the formal two-team clean-room process. implements
-// exactly the mandatory core subset, plus two declared optional
-// capabilities (inspection state/memory, mutator poke) that
-// first-party tooling uses through the same public api as everyone
-// else. no reference emulator code was read or fetched.
+// game boy (dmg) core, slice 1 plus the slice 2 link cable
+// capability. built from the reader-side behavioral spec (version 1,
+// commit 9aa2bbe), the reader-side link amendment
+// (docs/gameboy-link-spec.md version 1, commit 3272946), and the
+// corebump platform spec only, under the formal two-team clean-room
+// process. implements exactly the mandatory core subset, plus
+// declared optional capabilities (inspection state/memory, mutator
+// poke, link-cable endpoint with cooperative sub-quantum advance)
+// that first-party tooling uses through the same public api as
+// everyone else. no reference emulator code was read or fetched.
+// the coupling session itself lives in src/link.js; this core only
+// exposes the endpoint behavior the link spec declares.
 //
 // declared implementer choices (the spec's open choices, each also
 // declared in the manifest):
@@ -52,6 +57,7 @@ import {
   GAMEBOY_AUDIO_MAPPING_ID,
   GAMEBOY_AUDIO_SAMPLE_RATE,
   GAMEBOY_BEHAVIORAL_SPEC_VERSION,
+  GAMEBOY_LINK_SPEC_VERSION,
   GAMEBOY_QUANTUM_T_CYCLES,
   GAMEBOY_STATE_SCHEMA_VERSION,
   GAMEBOY_SYSTEM_CLOCK_HZ,
@@ -63,7 +69,23 @@ import {
 } from './gameboy-state-schema.js';
 
 export const GAMEBOY_CORE_ID = 'corebump.gameboy';
-export const GAMEBOY_CORE_VERSION = '0.1.0';
+export const GAMEBOY_CORE_VERSION = '0.2.0';
+// declared link capability (docs/gameboy-link-spec.md). the version
+// bumps whenever any observable link behavior changes, including the
+// declared both-internal and start-relative clock-phase models.
+export const GAMEBOY_LINK_CAPABILITY = {
+  id: 'link-cable',
+  version: 1,
+  specVersion: GAMEBOY_LINK_SPEC_VERSION,
+  system: 'Game Boy (DMG)',
+  endpoints: 2,
+  clockModes: 'internal 8192 pulses per second (512 t-cycles per pulse, 8 pulses per transfer) and external; no fast clock; bits most-significant first, simultaneous exchange',
+  couplingGranularity: 'pulse-event exchange in a common logical timeline; endpoints interleaved at pulse granularity, never quantum-boundary byte swap; unknown partner bits stall, never substitute',
+  snapshotParticipation: 'pair snapshots are session envelopes carrying both lone snapshots plus link state (connected, a/b assignment, clock source); lone restore continues under unconnected rules',
+  unconnectedBehavior: 'identical to slice 1 when no session is established; single-player needs no transport',
+  absences: 'no color fast clock, no infrared, no multi-drop adapter, no accessory devices (printer/camera); split simulation is a session absence declared in docs/link-cable.md',
+  declaredModels: 'both-internal contention (first armer clocks, endpoint a wins a tie), start-relative clock phase (pulses 512 t-cycles after the arming instruction ends, not divider-aligned), not-ready partner shifts in 1 bits and is untouched, mid-transfer sb writes replace the shift register, stop interaction inherited from the slice 1 declared stop model',
+};
 export const GAMEBOY_QUANTUM_HZ = GAMEBOY_SYSTEM_CLOCK_HZ / GAMEBOY_QUANTUM_T_CYCLES;
 export const GAMEBOY_VIDEO = {
   width: 160,
@@ -159,7 +181,7 @@ export function gameboyDeclaration() {
         supportedCartridgeTypes: ['0x00 rom-only', '0x01 MBC1', '0x02 MBC1+RAM', '0x03 MBC1+RAM+BATTERY'],
         absentCartridgeTypes: 'MBC2, MBC3 (including rtc), MBC5, MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, and every other controller are absent and rejected at load with a named reason',
         colorAndSuperGameBoy: 'absent; a color-only header (0x0143 = 0xc0) is rejected at load, a color-compatible cartridge runs in DMG mode',
-        linkCable: 'absent in this slice; serial registers behave as an unconnected port',
+        linkCable: 'declared capability link-cable version 1 (docs/gameboy-link-spec.md, docs/link-cable.md); uncoupled, the serial registers behave exactly as the slice 1 unconnected port',
         logoVerification: 'the logo area is not checked and no logo or boot rom bytes are embedded; execution starts at the declared post-boot state',
       },
     ],
@@ -187,10 +209,13 @@ export function gameboyDeclaration() {
         { id: 'inspection.state', apiVersion: 1, mandatory: false },
         { id: 'inspection.memory', apiVersion: 1, mandatory: false },
         { id: 'mutator.poke', apiVersion: 1, mandatory: false },
+        { id: 'link-cable', apiVersion: 1, mandatory: false },
+        { id: 'core.cooperative-advance', apiVersion: 1, mandatory: false },
       ],
       required: [],
     },
     accuracy: gameboyAccuracyDeclaration(),
+    linkCable: { ...GAMEBOY_LINK_CAPABILITY },
     quantum: {
       definition: 'one video frame: 154 scanlines of 456 t-cycles',
       hz: GAMEBOY_QUANTUM_HZ,
@@ -228,6 +253,9 @@ export function gameboyDeclaration() {
       frameSequencerDividerBit: 'counter bit 12 (bit 4 of the div byte), falling edge at 512 per second as the spec rate states; the spec wording divider bit 4 is logged as a defect for reader revision',
       nr10ReadMask: 'readable-bits mask 0x7f; the spec table value 0x80 contradicts its boot read-back table and is logged as a spec defect for reader revision',
       mutatorPoke: 'poke-memory writes through the ordinary cpu write path at a quantum boundary (blocks and register side effects apply); poke-register indices 0..7 are a f b c d e h l, f masked to its high nibble',
+      linkCable: 'capability link-cable version 1 per docs/gameboy-link-spec.md v1; coupling is a session property (src/link.js), adds no input-frame fields, and a coupled core refuses runQuantum so no endpoint can run past an unresolved pulse',
+      cooperativeAdvance: 'beginQuantum plus advanceQuantum(maxMCycles) advance a quantum in bounded m-cycle slices, pausing with pulseDue at the exact m-cycle a link clock pulse falls due; runQuantum is begin plus unbounded advance and is unchanged for uncoupled play',
+      serialClockPhase: 'start-relative declared model: pulses land 512, 1024, ..., 4096 t-cycles after the end of the arming (or clock-switching/takeover) instruction, not aligned to the divider; writing div does not shift an in-flight schedule',
     },
     determinism: {
       guaranteed: true,
@@ -351,6 +379,9 @@ export class GameboyCore {
     this.cartridge = null;
     this.pendingInputMask = 0;
     this.currentInputMask = 0;
+    this.linkCoupled = false;
+    this.linkPulseDue = false;
+    this.partialQuantum = null;
     this.state = this.freshState(new Uint8Array(0));
   }
 
@@ -384,7 +415,7 @@ export class GameboyCore {
       tima: 0,
       timerOverflowPending: false,
       timerOverflowRemainingT: 0,
-      serial: { active: false, bitsRemaining: 0, phaseT: 0 },
+      serial: { active: false, bitsRemaining: 0, phaseT: 0, clockSource: false },
       joypadPreviousLines: 0x0f,
       lastInputMask: 0,
       lcdOn: true,
@@ -469,6 +500,9 @@ export class GameboyCore {
     this.cartridge = cartridge;
     this.pendingInputMask = 0;
     this.currentInputMask = 0;
+    this.linkCoupled = false;
+    this.linkPulseDue = false;
+    this.partialQuantum = null;
     return {
       romHash,
       romSize: cartridge.romSize,
@@ -526,6 +560,9 @@ export class GameboyCore {
   }
 
   snapshot() {
+    if (this.partialQuantum !== null) {
+      throw gameboyError('snapshot-rejected', 'snapshots are quantum-boundary only; a cooperative advance is mid-quantum');
+    }
     return {
       header: {
         coreId: GAMEBOY_CORE_ID,
@@ -545,12 +582,16 @@ export class GameboyCore {
         audioSampleRate: GAMEBOY_AUDIO_SAMPLE_RATE,
         audioMapping: GAMEBOY_AUDIO_MAPPING_ID,
         snapshotPhase: 'quantum-boundary-only',
+        snapshotKind: 'lone',
       },
       state: this.getState(),
     };
   }
 
   restore(snapshot) {
+    if (this.partialQuantum !== null) {
+      throw gameboyError('restore-rejected', 'cannot restore mid-quantum; finish the cooperative advance first');
+    }
     try {
       this.validateSnapshot(snapshot);
       const decoded = decodeGameboyState(snapshot.state, this.cartridge);
@@ -563,12 +604,26 @@ export class GameboyCore {
       this.state = decoded;
       this.pendingInputMask = 0;
       this.currentInputMask = decoded.lastInputMask;
+      this.linkPulseDue = false;
+      // lone restore semantics: an internal-clock transfer that was
+      // the non-source half of a both-internal pair becomes its own
+      // clock source and completes receiving 1 bits; an external
+      // transfer stays pending. a coupled session restoring a pair
+      // snapshot re-imposes the pair clock source afterwards.
+      if (!this.linkCoupled && decoded.serial.active
+        && (decoded.io.scBits & 0x01) !== 0 && !decoded.serial.clockSource) {
+        decoded.serial.clockSource = true;
+        decoded.serial.phaseT = 0;
+      }
     } catch (error) {
       throw gameboyError('restore-rejected', error.message);
     }
   }
 
   validateSnapshot(snapshot) {
+    if (snapshot !== null && typeof snapshot === 'object' && snapshot.kind === 'link-pair') {
+      throw new Error('snapshot kind mismatch: a link-pair snapshot cannot restore as a lone machine; restore it through the link session');
+    }
     if (snapshot === null || typeof snapshot !== 'object' || snapshot.header === undefined) {
       throw new Error('snapshot must carry a header and state');
     }
@@ -590,6 +645,7 @@ export class GameboyCore {
       ['audioSampleRate', header.audioSampleRate, GAMEBOY_AUDIO_SAMPLE_RATE],
       ['audioMapping', header.audioMapping, GAMEBOY_AUDIO_MAPPING_ID],
       ['snapshotPhase', header.snapshotPhase, 'quantum-boundary-only'],
+      ['snapshotKind', header.snapshotKind, 'lone'],
     ];
     for (const [field, actual, expected] of checks) {
       if (actual !== expected) {
@@ -882,12 +938,41 @@ export class GameboyCore {
         io.sb = value;
         return;
       case 0xff02: {
+        const wasActive = state.serial.active;
+        const wasInternal = (io.scBits & 0x01) !== 0;
+        const internal = (value & 0x01) !== 0;
         io.scBits = value & 0x81;
-        if ((value & 0x80) !== 0 && (value & 0x01) !== 0) {
-          state.serial = { active: true, bitsRemaining: 8, phaseT: 0 };
+        if ((value & 0x80) === 0) {
+          // cancel: silent, no completion, no interrupt, sb keeps its
+          // partially shifted value.
+          state.serial = {
+            active: false, bitsRemaining: 0, phaseT: 0, clockSource: false,
+          };
+        } else if (!wasActive) {
+          // arm. phase starts negative by the writing instruction's
+          // remaining span so pulses land 512 t-cycles after that
+          // instruction ends (start-relative declared model); a
+          // boundary poke has no span and starts at zero.
+          state.serial = {
+            active: true,
+            bitsRemaining: 8,
+            phaseT: internal ? -4 * (this.dmaWriteDelayM ?? 0) : 0,
+            clockSource: internal,
+          };
+        } else if (internal === wasInternal) {
+          // rewrite with the same clock selection: no-op, schedule
+          // and bits-remaining preserved.
+        } else if (internal) {
+          // external to internal: become a clock source from this
+          // write, preserving bits-remaining. a coupled session may
+          // demote this endpoint if the partner already clocks.
+          state.serial.clockSource = true;
+          state.serial.phaseT = -4 * (this.dmaWriteDelayM ?? 0);
         } else {
-          // external clock never arrives, or bit 7 clear cancels.
-          state.serial = { active: false, bitsRemaining: 0, phaseT: 0 };
+          // internal to external: stop generating pulses, keep the
+          // remaining count as a waiting slave.
+          state.serial.clockSource = false;
+          state.serial.phaseT = 0;
         }
         return;
       }
@@ -1509,17 +1594,18 @@ export class GameboyCore {
       this.clockFrameSequencer();
     }
 
-    if (state.serial.active) {
+    if (state.serial.active && state.serial.clockSource) {
       state.serial.phaseT += 4;
-      while (state.serial.active && state.serial.phaseT >= 512) {
+      if (state.serial.phaseT >= 512) {
         state.serial.phaseT -= 512;
-        io.sb = ((io.sb << 1) | 1) & 0xff;
-        state.serial.bitsRemaining -= 1;
-        if (state.serial.bitsRemaining === 0) {
-          state.serial.active = false;
-          state.serial.phaseT = 0;
-          io.scBits &= ~0x80;
-          state.ifBits |= 0x08;
+        if (this.linkCoupled) {
+          // pulse due: pause the cooperative advance at this exact
+          // m-cycle. the session samples both outgoing bits, then
+          // applies the pulse to both endpoints; nothing shifts
+          // here, so no substituted bit can leak in.
+          this.linkPulseDue = true;
+        } else {
+          this.shiftSerialBit(1);
         }
       }
     }
@@ -1578,6 +1664,88 @@ export class GameboyCore {
   advanceMCycles(count, sampleSink) {
     for (let index = 0; index < count; index += 1) {
       this.advanceOneM(sampleSink);
+    }
+  }
+
+  // ---- link cable endpoint (declared capability) -------------------
+  // the session (src/link.js) owns coupling policy: who clocks when
+  // both endpoints select internal, pulse exchange, handshake pins.
+  // the core owns endpoint behavior: arming, shifting, completion.
+
+  shiftSerialBit(incomingBit) {
+    const state = this.state;
+    state.io.sb = ((state.io.sb << 1) | (incomingBit & 1)) & 0xff;
+    state.serial.bitsRemaining -= 1;
+    if (state.serial.bitsRemaining === 0) {
+      state.serial = {
+        active: false, bitsRemaining: 0, phaseT: 0, clockSource: false,
+      };
+      state.io.scBits &= ~0x80;
+      state.ifBits |= 0x08;
+      return true;
+    }
+    return false;
+  }
+
+  linkState() {
+    const state = this.state;
+    return {
+      active: state.serial.active,
+      bitsRemaining: state.serial.active ? state.serial.bitsRemaining : 0,
+      phaseT: state.serial.active && state.serial.clockSource
+        ? Math.max(0, state.serial.phaseT) : 0,
+      clockSource: state.serial.active && state.serial.clockSource,
+      internalClock: (state.io.scBits & 0x01) !== 0,
+      sb: state.io.sb,
+      sc: 0x7e | state.io.scBits,
+      coupled: this.linkCoupled,
+      pulseDue: this.linkPulseDue,
+    };
+  }
+
+  // outgoing bit for a pulse: bit 7 of sb while participating, else
+  // the declared not-ready model, a pulled-high 1 that leaves the
+  // idle endpoint's sb untouched.
+  linkOutgoingBit() {
+    return this.state.serial.active ? (this.state.io.sb >> 7) & 1 : 1;
+  }
+
+  applyLinkPulse(incomingBit) {
+    this.linkPulseDue = false;
+    if (!this.state.serial.active || this.state.fault !== null) {
+      return { participated: false, completed: false };
+    }
+    const completed = this.shiftSerialBit(incomingBit);
+    return { participated: true, completed };
+  }
+
+  // session clock-source assignment for the both-internal declared
+  // model and takeover after cancellation/completion/switch. taking
+  // over restarts the pulse schedule from the assignment instant;
+  // demotion zeroes the phase canonically.
+  setLinkClockSource(isSource) {
+    const serial = this.state.serial;
+    if (!serial.active) return;
+    if (isSource && (this.state.io.scBits & 0x01) === 0) return;
+    if (serial.clockSource === isSource) return;
+    serial.clockSource = isSource;
+    serial.phaseT = 0;
+    if (!isSource) this.linkPulseDue = false;
+  }
+
+  setLinkCoupled(coupled) {
+    this.linkCoupled = Boolean(coupled);
+    this.linkPulseDue = false;
+    if (!this.linkCoupled) {
+      // disconnect / lone continuation: an internal-clock endpoint
+      // that was not clocking becomes its own source and completes
+      // receiving 1 bits; an external endpoint stays pending.
+      const serial = this.state.serial;
+      if (serial.active && !serial.clockSource
+        && (this.state.io.scBits & 0x01) !== 0) {
+        serial.clockSource = true;
+        serial.phaseT = 0;
+      }
     }
   }
 
@@ -2071,7 +2239,7 @@ export class GameboyCore {
     }
   }
 
-  dispatchInterrupt(sampleSink) {
+  dispatchInterrupt() {
     const state = this.state;
     const pending = state.ieBits & state.ifBits;
     let bit = 0;
@@ -2081,24 +2249,22 @@ export class GameboyCore {
     state.pendingEi = false;
     this.push16(state.pc);
     state.pc = 0x40 + bit * 8;
-    this.advanceMCycles(5, sampleSink);
     return 5;
   }
 
-  // one cpu step. returns m-cycles consumed, 0 when the next step
-  // would straddle the quantum boundary and is deferred whole, or
-  // -1 on fault.
-  stepCpu(elapsedM, totalM, sampleSink) {
+  // executes one cpu step's effects and returns its m-cycle span;
+  // the quantum runner advances subsystems over that span, in slices
+  // when a link session interleaves endpoints. returns 0 when the
+  // step would straddle the quantum boundary (deferred whole), -1
+  // on fault.
+  stepCpu(elapsedM, totalM) {
     const state = this.state;
     if (state.stopped) {
-      const remaining = totalM - elapsedM;
-      this.advanceMCycles(remaining, sampleSink);
-      return remaining;
+      return totalM - elapsedM;
     }
     const pending = (state.ieBits & state.ifBits) !== 0;
     if (state.halted) {
       if (!pending) {
-        this.advanceMCycles(1, sampleSink);
         return 1;
       }
       state.halted = false;
@@ -2107,7 +2273,7 @@ export class GameboyCore {
           state.halted = true;
           return 0;
         }
-        return this.dispatchInterrupt(sampleSink);
+        return this.dispatchInterrupt();
       }
       // ime clear: resume at the instruction after halt, below.
     } else if (state.ime && pending) {
@@ -2117,10 +2283,10 @@ export class GameboyCore {
         // after halt, per the behavioral spec.
         if (elapsedM + 5 > totalM) return 0;
         state.pc = (state.pc + 1) & 0xffff;
-        return this.dispatchInterrupt(sampleSink);
+        return this.dispatchInterrupt();
       }
       if (elapsedM + 5 > totalM) return 0;
-      return this.dispatchInterrupt(sampleSink);
+      return this.dispatchInterrupt();
     }
 
     const opcodeAddress = state.pc;
@@ -2150,62 +2316,114 @@ export class GameboyCore {
       state.pendingEi = false;
     }
     this.eiJustSet = false;
-    this.advanceMCycles(duration, sampleSink);
     return duration;
   }
 
-  runQuantum() {
+  // declared cooperative advance: beginQuantum starts a quantum,
+  // advanceQuantum(maxMCycles) runs at most that many m-cycles and
+  // pauses early with pulseDue at the m-cycle a coupled link pulse
+  // falls due, and the final advance returns the emitted frame.
+  // runQuantum is begin plus unbounded advance; uncoupled behavior
+  // is exactly the slice 1 quantum.
+  beginQuantum() {
     const state = this.state;
     if (!state.loaded) {
       throw gameboyError('no-media', 'load media before running a quantum');
     }
+    if (this.partialQuantum !== null) {
+      throw gameboyError('bad-advance', 'a quantum is already in progress; advance it to completion first');
+    }
     const mask = this.pendingInputMask & 0xff;
     this.currentInputMask = mask;
     state.lastInputMask = mask;
-    const quantumIndex = state.quantumIndex;
     const totalM = GAMEBOY_QUANTUM_T_CYCLES / 4;
     const expectedSamples = Math.floor(
       (state.audio.samplePhaseNumerator
         + GAMEBOY_QUANTUM_T_CYCLES * GAMEBOY_AUDIO_SAMPLE_RATE)
         / GAMEBOY_SYSTEM_CLOCK_HZ,
     );
-    const sampleSink = [];
-
+    const partial = {
+      quantumIndex: state.quantumIndex,
+      totalM,
+      elapsedM: 0,
+      pendingAdvanceM: 0,
+      expectedSamples,
+      sampleSink: [],
+    };
     if (state.fault !== null) {
       state.audio.samplePhaseNumerator = (
         state.audio.samplePhaseNumerator
         + GAMEBOY_QUANTUM_T_CYCLES * GAMEBOY_AUDIO_SAMPLE_RATE
       ) % GAMEBOY_SYSTEM_CLOCK_HZ;
-      while (sampleSink.length < expectedSamples * 2) sampleSink.push(0, 0);
+      while (partial.sampleSink.length < expectedSamples * 2) {
+        partial.sampleSink.push(0, 0);
+      }
+      partial.elapsedM = totalM;
     } else {
       this.evaluateJoypadEdges();
       if (state.stopped && this.selectedJoypadPressed(mask)) {
         state.stopped = false;
       }
-      let elapsedM = 0;
-      while (elapsedM < totalM) {
-        const consumed = this.stepCpu(elapsedM, totalM, sampleSink);
+    }
+    this.partialQuantum = partial;
+    return partial.quantumIndex;
+  }
+
+  advanceQuantum(maxMCycles = Infinity) {
+    const state = this.state;
+    const partial = this.partialQuantum;
+    if (partial === null) {
+      throw gameboyError('bad-advance', 'beginQuantum before advanceQuantum');
+    }
+    if (!(maxMCycles > 0)) {
+      throw gameboyError('bad-advance', 'advanceQuantum needs a positive m-cycle budget');
+    }
+    let advancedM = 0;
+    while (partial.elapsedM < partial.totalM && advancedM < maxMCycles) {
+      if (partial.pendingAdvanceM === 0) {
+        const consumed = this.stepCpu(partial.elapsedM, partial.totalM);
         if (consumed < 0) {
-          const remainingM = totalM - elapsedM;
+          const remainingM = partial.totalM - partial.elapsedM;
           state.audio.samplePhaseNumerator = (
             state.audio.samplePhaseNumerator
             + remainingM * 4 * GAMEBOY_AUDIO_SAMPLE_RATE
           ) % GAMEBOY_SYSTEM_CLOCK_HZ;
-          while (sampleSink.length < expectedSamples * 2) sampleSink.push(0, 0);
+          while (partial.sampleSink.length < partial.expectedSamples * 2) {
+            partial.sampleSink.push(0, 0);
+          }
+          partial.elapsedM = partial.totalM;
           break;
         }
-        if (consumed === 0) {
-          this.advanceMCycles(totalM - elapsedM, sampleSink);
-          elapsedM = totalM;
-          break;
-        }
-        elapsedM += consumed;
+        // consumed 0: the next step straddles the boundary and is
+        // deferred whole; idle m-cycles fill the boundary.
+        partial.pendingAdvanceM = consumed === 0
+          ? partial.totalM - partial.elapsedM : consumed;
+      }
+      this.advanceOneM(partial.sampleSink);
+      partial.pendingAdvanceM -= 1;
+      partial.elapsedM += 1;
+      advancedM += 1;
+      if (this.linkPulseDue) {
+        return {
+          done: false,
+          pulseDue: true,
+          elapsedM: partial.elapsedM,
+          quantumIndex: partial.quantumIndex,
+          frame: null,
+        };
       }
     }
-
-    const samples = Float32Array.from(sampleSink);
+    if (partial.elapsedM < partial.totalM) {
+      return {
+        done: false,
+        pulseDue: false,
+        elapsedM: partial.elapsedM,
+        quantumIndex: partial.quantumIndex,
+        frame: null,
+      };
+    }
     const frame = {
-      quantumIndex,
+      quantumIndex: partial.quantumIndex,
       video: {
         width: GAMEBOY_VIDEO.width,
         height: GAMEBOY_VIDEO.height,
@@ -2216,14 +2434,33 @@ export class GameboyCore {
         sampleRate: GAMEBOY_AUDIO_SAMPLE_RATE,
         channels: 2,
         mapping: GAMEBOY_AUDIO_MAPPING_ID,
-        samples,
+        samples: Float32Array.from(partial.sampleSink),
       },
       fault: state.fault === null ? null : { ...state.fault },
       persistentDirty: state.persistentDirty,
     };
     state.quantumIndex += 1;
-    return frame;
+    this.partialQuantum = null;
+    return {
+      done: true,
+      pulseDue: false,
+      elapsedM: partial.totalM,
+      quantumIndex: frame.quantumIndex,
+      frame,
+    };
   }
+
+  runQuantum() {
+    if (this.linkCoupled) {
+      throw gameboyError(
+        'link-coupled',
+        'a coupled endpoint cannot run a whole quantum alone; step the pair through the link session so no pulse is resolved with a substituted bit',
+      );
+    }
+    this.beginQuantum();
+    return this.advanceQuantum(Infinity).frame;
+  }
+
 }
 
 const GAMEBOY_AUDIO_IO_FIELDS = {

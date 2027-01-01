@@ -149,6 +149,17 @@ export class Runtime {
   // object carrying only declared fields. the encoded frame is what
   // the event log records.
   step(frame) {
+    if (this.core.linkCoupled) {
+      throw runtimeError(
+        'link-coupled',
+        'this endpoint is coupled in a link session; step the pair through the session',
+      );
+    }
+    if (typeof this.core.beginQuantum === 'function') {
+      const begun = this.beginQuantum(frame);
+      const output = this.core.advanceQuantum(Infinity).frame;
+      return this.completeQuantum(begun, output);
+    }
     if (this.romBytes === null) {
       throw runtimeError('no-media', 'load media before stepping the runtime');
     }
@@ -161,6 +172,39 @@ export class Runtime {
     this.core.setInputs(manifest.port, values);
     const output = this.core.runQuantum();
     this.eventLog.push({ type: 'input', quantum, frame: bytesToHex(frameBytes) });
+    return output;
+  }
+
+  // cooperative quantum halves for sessions that interleave two
+  // machines inside a quantum (the link session): beginQuantum
+  // encodes and applies the input frame exactly as step does, the
+  // session advances the core in bounded slices, and completeQuantum
+  // records the same event-log entry step would have. cores without
+  // the cooperative-advance capability refuse by name.
+  beginQuantum(frame) {
+    if (this.romBytes === null) {
+      throw runtimeError('no-media', 'load media before stepping the runtime');
+    }
+    if (typeof this.core.beginQuantum !== 'function'
+      || typeof this.core.advanceQuantum !== 'function') {
+      throw runtimeError(
+        'no-cooperative-advance',
+        'this core does not declare the core.cooperative-advance capability',
+      );
+    }
+    const manifest = this.assembly.inputManifest;
+    const frameBytes = frame instanceof Uint8Array
+      ? Uint8Array.from(frame)
+      : encodeInputFrame(manifest, frame ?? {});
+    const values = decodeInputFrame(manifest, frameBytes);
+    const quantum = this.core.getState().quantumIndex;
+    this.core.setInputs(manifest.port, values);
+    this.core.beginQuantum();
+    return { quantum, frame: bytesToHex(frameBytes) };
+  }
+
+  completeQuantum(begun, output) {
+    this.eventLog.push({ type: 'input', quantum: begun.quantum, frame: begun.frame });
     return output;
   }
 

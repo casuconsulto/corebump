@@ -32,6 +32,7 @@ export const GAMEBOY_MANIFEST_CONTENT_FILES = [
   'src/accuracy.js',
   'src/gameboy-state-schema.js',
   'src/gameboy-core.js',
+  'src/link.js',
 ];
 
 export const MANIFEST_SETS = [

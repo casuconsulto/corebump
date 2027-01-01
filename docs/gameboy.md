@@ -21,8 +21,9 @@ disclosure and the coordinator similarity check (run 2027-01-01,
 
 | path | what |
 | --- | --- |
-| `src/gameboy-core.js` | dmg core: sm83 cpu, memory map, mbc1 and rom-only cartridges, timers, serial (no link partner), joypad, scanline picture processor, oam dma, four-channel audio, persistent-storage handshake, snapshot/restore, fault model |
-| `src/gameboy-state-schema.js` | universal game boy state schema v1, machine-readable (`GAMEBOY_STATE_SCHEMA`), canonical encode/decode/validate, state hash |
+| `src/gameboy-core.js` | dmg core: sm83 cpu, memory map, mbc1 and rom-only cartridges, timers, serial with declared link-cable endpoint, joypad, scanline picture processor, oam dma, four-channel audio, persistent-storage handshake, snapshot/restore, fault model |
+| `src/link.js` | link cable session: handshake pins, pulse-granular lockstep coupling of two endpoints, pair snapshots, transport paired simulation (docs/link-cable.md) |
+| `src/gameboy-state-schema.js` | universal game boy state schema v2, machine-readable (`GAMEBOY_STATE_SCHEMA`), canonical encode/decode/validate, state hash |
 | `docs/gameboy-state-schema.md` | the schema's human-readable twin |
 | `src/cores.js` | core registry descriptors: identity, input manifest, media extensions, control surfaces, creation |
 | `src/input.js` | game boy joypad subset (d-pad, a, b, start, select; eight fields, one byte) beside the chip-8 keypad |
@@ -116,25 +117,32 @@ and/or state schema:
   their own declared permissions. manifest signing is the same
   honest content-hash signature as slice zero.
 
+link cable landed in slice 2 as declared capability
+`link-cable` version 1 (core version 0.2.0, state schema v2):
+pulse-granular coupling, paired-simulation transport, pair
+snapshots; acceptance pass/partial/not-tested and limits in
+`docs/link-cable.md`. uncoupled, the serial port is exactly the
+slice 1 unconnected behavior.
+
 declared absences, rejected or inert rather than approximated:
 game boy color and super game boy (color-only headers rejected by
 name), every controller other than rom-only and mbc1 (rejected by
-name), link cable (serial registers behave as an unconnected port),
-boot rom (declared post-boot state instead, logo not verified),
-printer/infrared/rumble/tilt peripherals, within-line raster
-effects, mode 3 sprite-fetch extension, and analog audio behavior.
+name), boot rom (declared post-boot state instead, logo not
+verified), printer/infrared/rumble/tilt peripherals, within-line
+raster effects, mode 3 sprite-fetch extension, and analog audio
+behavior.
 stretch items (mbc5, atlas pack for the fixture) were not attempted;
 blockers came first and the slice stops at the blocker set.
 
 ## accuracy, honestly
 
 derived tier: `self-reported`. cpu semantics, interrupts, timers,
-serial, joypad, dma, audio registers, cartridge, snapshot-state,
-and determinism-replay are test-verified against hand-authored
+joypad, dma, audio registers, cartridge, snapshot-state, and
+determinism-replay are test-verified against hand-authored
 fixtures; cpu timing, picture rendering, picture timing, audio
-output, and boot state are self-reported under the spec's declared
-simplifications, and the weakest area wins. see `docs/accuracy.md`.
-no area claims cycle-verified.
+output, boot state, and serial (link acceptance partial, declared
+models) are self-reported, and the weakest area wins. see
+`docs/accuracy.md`. no area claims cycle-verified.
 
 ## named residue
 

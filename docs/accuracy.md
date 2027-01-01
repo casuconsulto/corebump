@@ -62,7 +62,7 @@ reader behavioral spec's accuracy table.
 | cpu-timing | self-reported | instruction m-cycle totals and the 70224 t-cycle quantum tested; sub-instruction access timing not modeled and boundary-straddling instructions defer whole with idle fill |
 | interrupts | test-verified | priority, dispatch, ei/di/reti, halt and stop wake tested |
 | timers | test-verified | rates, falling-edge increments, overflow window tested |
-| serial | test-verified | internal-clock completion and external-clock stall tested; link cable declared absent |
+| serial | self-reported | unconnected completion/stall plus link-cable capability v1 (docs/link-cable.md): acceptance 1, 2, 3, 4, 6, 7, 8, 9, 13, 15 pass; 5, 12, 14 partial; 10, 11 not tested; both-internal and clock phase are declared models, split simulation absent |
 | joypad | test-verified | group reads, interrupt edges, declared-fields-only frames tested; quantum-sampled by design |
 | picture-rendering | self-reported | per-scanline background/window/sprites/priority/10-sprite limit tested; within-line raster effects not reproduced |
 | picture-timing | self-reported | ly/mode/stat/vblank/access blocks tested; mode 3 sprite-fetch extension and sub-line stat timing approximate |
@@ -73,6 +73,12 @@ reader behavioral spec's accuracy table.
 | boot-state | self-reported | declared post-boot values tested; boot residue and chime not reproduced, logo not verified |
 | snapshot-state | test-verified | round-trip and restore-continue-by-hash tested |
 | determinism-replay | test-verified | two-run hash equality and bit-exact replay tested |
+
+the serial area dropped from test-verified to self-reported when
+the link capability landed in slice 2: claiming the capability with
+acceptance tests 10 and 11 untested and 5, 12, 14 partial is a
+partial claim, declared in the area's known-failures list rather
+than averaged away. the minimum bar (tests 2, 3, 6) passes.
 
 derived tier for slice 1: `self-reported`, because cpu-timing,
 picture-rendering, picture-timing, audio-output, and boot-state are

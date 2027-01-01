@@ -149,9 +149,13 @@ export const GAMEBOY_ACCURACY_AREAS = [
   },
   {
     id: 'serial',
-    label: 'test-verified',
-    evidence: 'tests/gameboy-core.test.mjs verifies internal-clock transfer completion (sb becomes 0xff, if bit 3 set after 4096 t-cycles) and external-clock stall with no interrupt. link cable is a declared absence in this slice.',
-    knownFailures: [],
+    label: 'self-reported',
+    evidence: 'tests/gameboy-core.test.mjs verifies unconnected internal-clock completion and external-clock stall; tests/link.test.mjs verifies link-spec acceptance tests 1 (unconnected regression), 2 (0xa5<->0x3c swap, both complete with if bit 3), 3 (interrupt exactly once per side), 4 (slave waits, no timeout), 6 (multi-byte computed-reply protocol across a quantum boundary), 7 (neither clock, then master), 8 (both internal, tie and staggered), 9 (partner not armed), 13 (pair snapshot mid-transfer plus lone-restore rules), and 15 (handshake refusal by name, absent capability declared), plus disconnect-at-boundary behavior. partial: 5 (pulse spacing and completion pulse verified, mid-transfer sb partial read not), 12 (same-selection rewrite only), 14 (local vs transport paired simulation hash equality; split simulation and latency rollback absent). not tested: 10 (cancellation compositions) and 11 (late arming composition), although both follow the same pulse rules in code. declared models, not hardware-measured: both-internal contention, start-relative clock phase, not-ready partner, mid-transfer sb writes, stop interaction.',
+    knownFailures: [
+      'link acceptance tests 10 and 11 not tested; 5, 12, and 14 only partial as named in the evidence',
+      'both-internal contention and serial clock phase are declared models, not hardware-measured',
+      'split simulation (one machine per peer) absent; paired simulation only',
+    ],
   },
   {
     id: 'joypad',

@@ -1,10 +1,12 @@
 # universal game boy (dmg) state schema
 
 schema id: `corebump.gameboy.state`
-schema version: 1
+schema version: 2
 behavioral spec version: 1 (`docs/gameboy-behavioral-spec.md`,
-reader-side, commit `9aa2bbe`)
-status: published for slice 1; the machine-readable form is
+reader-side, commit `9aa2bbe`), link spec version 1
+(`docs/gameboy-link-spec.md`, reader-side, commit `3272946`)
+status: published for slice 1, version 2 for the slice 2 link
+cable; the machine-readable form is
 `GAMEBOY_STATE_SCHEMA` in `src/gameboy-state-schema.js`, and this
 document is its human-readable twin. they version together with the
 behavioral spec.
@@ -33,6 +35,18 @@ portion of a dma transfer written at the end of a quantum.
 `mode3EndDot` carries the captured mode 3 length for the current
 line, and `windowLineCounter` may reach 144 after the last visible
 line before the frame wrap resets it.
+
+version 2 adds the link state the amendment enumerates:
+`serial.active` now means armed on either clock (agreeing with
+`SC` bit 7), `serial.bitsRemaining` runs 1–8 while active,
+`serial.phaseT` is t-cycles toward the next pulse, and
+`serial.clockSource` names the endpoint generating pulses — the
+field the two `SC` values alone cannot express in the
+both-internal case. phase is canonically zero unless this endpoint
+is the clock source. the header gains `snapshotKind: 'lone'`; a
+coupled pair snapshot is a session envelope carrying two lone
+snapshots plus link state, and restoring either kind as the other
+is a named error.
 
 ## declared encoding choices
 
@@ -83,6 +97,7 @@ restore the snapshot.
 | `timestamp` | informational only; excluded from equality and hashing, never an input to execution |
 | `audioSampleRate`, `audioMapping` | declared sample rate and mapping identifier |
 | `snapshotPhase` | `quantum-boundary-only` |
+| `snapshotKind` | `lone`; pair snapshots are session envelopes, never lone snapshots |
 
 ## snapshot body
 
@@ -109,9 +124,9 @@ in summary:
   `nr10` to `nr51`); read masks are applied on read, unused stored
   bits are canonically zero.
 - timers, serial, joypad: full 16-bit `divider`, `tima`, timer
-  overflow pending flag and remaining t-cycles, serial active flag,
-  bits remaining and bit phase, `joypadPreviousLines`,
-  `lastInputMask`.
+  overflow pending flag and remaining t-cycles, serial active flag
+  (either clock), bits remaining, bit phase, and clock-source flag,
+  `joypadPreviousLines`, `lastInputMask`.
 - picture and dma: `lcdOn`, `ly`, `dot`, `mode` (must agree with
   `ly`, `dot`, `mode3EndDot`, and `lcdOn`), `mode3EndDot`,
   `windowLineCounter`, `windowDrawnThisLine`, `statLinePrevious`,

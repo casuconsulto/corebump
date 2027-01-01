@@ -2,17 +2,18 @@
   "identity": {
     "id": "corebump.gameboy",
     "name": "corebump game boy core",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "kind": "core",
-  "version": "0.1.0",
-  "contentHash": "1ebdbc79b93041a14c821ac1de3ac320f4f0ebedca25989e045c0e0a4d7d7dc3",
+  "version": "0.2.0",
+  "contentHash": "ae58efe74878971210e81876116fdf88fcfc6c719eec39018623aba0fb39a70f",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
     "src/accuracy.js",
     "src/gameboy-state-schema.js",
-    "src/gameboy-core.js"
+    "src/gameboy-core.js",
+    "src/link.js"
   ],
   "system": "Game Boy (DMG)",
   "behavioralSpecVersion": 1,
@@ -33,7 +34,7 @@
       ],
       "absentCartridgeTypes": "MBC2, MBC3 (including rtc), MBC5, MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, and every other controller are absent and rejected at load with a named reason",
       "colorAndSuperGameBoy": "absent; a color-only header (0x0143 = 0xc0) is rejected at load, a color-compatible cartridge runs in DMG mode",
-      "linkCable": "absent in this slice; serial registers behave as an unconnected port",
+      "linkCable": "declared capability link-cable version 1 (docs/gameboy-link-spec.md, docs/link-cable.md); uncoupled, the serial registers behave exactly as the slice 1 unconnected port",
       "logoVerification": "the logo area is not checked and no logo or boot rom bytes are embedded; execution starts at the declared post-boot state"
     }
   ],
@@ -94,9 +95,32 @@
         "id": "mutator.poke",
         "apiVersion": 1,
         "mandatory": false
+      },
+      {
+        "id": "link-cable",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "core.cooperative-advance",
+        "apiVersion": 1,
+        "mandatory": false
       }
     ],
     "required": []
+  },
+  "linkCable": {
+    "id": "link-cable",
+    "version": 1,
+    "specVersion": 1,
+    "system": "Game Boy (DMG)",
+    "endpoints": 2,
+    "clockModes": "internal 8192 pulses per second (512 t-cycles per pulse, 8 pulses per transfer) and external; no fast clock; bits most-significant first, simultaneous exchange",
+    "couplingGranularity": "pulse-event exchange in a common logical timeline; endpoints interleaved at pulse granularity, never quantum-boundary byte swap; unknown partner bits stall, never substitute",
+    "snapshotParticipation": "pair snapshots are session envelopes carrying both lone snapshots plus link state (connected, a/b assignment, clock source); lone restore continues under unconnected rules",
+    "unconnectedBehavior": "identical to slice 1 when no session is established; single-player needs no transport",
+    "absences": "no color fast clock, no infrared, no multi-drop adapter, no accessory devices (printer/camera); split simulation is a session absence declared in docs/link-cable.md",
+    "declaredModels": "both-internal contention (first armer clocks, endpoint a wins a tie), start-relative clock phase (pulses 512 t-cycles after the arming instruction ends, not divider-aligned), not-ready partner shifts in 1 bits and is untouched, mid-transfer sb writes replace the shift register, stop interaction inherited from the slice 1 declared stop model"
   },
   "permissions": {
     "declared": [],
@@ -124,7 +148,7 @@
   },
   "stateSchema": {
     "id": "corebump.gameboy.state",
-    "version": 1,
+    "version": 2,
     "format": "json-base64-v1",
     "hashAlgorithm": "sha256-canonical-json-v1",
     "completeness": "complete",
@@ -188,7 +212,7 @@
     "faultModel": "invalid_opcode only; frozen machine, no partial effects, pc stays on the faulting instruction; quanta still advance the index, emit the frozen frame, and emit silent audio at the declared sample count",
     "snapshotPhase": "quantum-boundary only; mid-quantum snapshots are rejected",
     "snapshotCompleteness": "complete; no core-private extension",
-    "stateSchemaVersion": 1,
+    "stateSchemaVersion": 2,
     "errorSurface": "thrown Error with a stable code string; rejected loads and restores name their reason and do not mutate the machine",
     "audioSampleRate": 48000,
     "audioMapping": "centered-unipolar-v1: per side, when any routed dac is on, sample = ((sum of routed amplitudes / 60) * ((side volume + 1) / 8)) * 2 - 1; exactly 0 when no routed dac is on that side or power is off. vin bits ignored",
@@ -201,7 +225,10 @@
     "addSpFlagExample": "flags follow the instruction-table low-byte unsigned addition rule; the spec faults-section example (adding -1 to an sp ending in 0x00 setting both flags) contradicts that rule and is logged as a defect for reader revision",
     "frameSequencerDividerBit": "counter bit 12 (bit 4 of the div byte), falling edge at 512 per second as the spec rate states; the spec wording divider bit 4 is logged as a defect for reader revision",
     "nr10ReadMask": "readable-bits mask 0x7f; the spec table value 0x80 contradicts its boot read-back table and is logged as a spec defect for reader revision",
-    "mutatorPoke": "poke-memory writes through the ordinary cpu write path at a quantum boundary (blocks and register side effects apply); poke-register indices 0..7 are a f b c d e h l, f masked to its high nibble"
+    "mutatorPoke": "poke-memory writes through the ordinary cpu write path at a quantum boundary (blocks and register side effects apply); poke-register indices 0..7 are a f b c d e h l, f masked to its high nibble",
+    "linkCable": "capability link-cable version 1 per docs/gameboy-link-spec.md v1; coupling is a session property (src/link.js), adds no input-frame fields, and a coupled core refuses runQuantum so no endpoint can run past an unresolved pulse",
+    "cooperativeAdvance": "beginQuantum plus advanceQuantum(maxMCycles) advance a quantum in bounded m-cycle slices, pausing with pulseDue at the exact m-cycle a link clock pulse falls due; runQuantum is begin plus unbounded advance and is unchanged for uncoupled play",
+    "serialClockPhase": "start-relative declared model: pulses land 512, 1024, ..., 4096 t-cycles after the end of the arming (or clock-switching/takeover) instruction, not aligned to the divider; writing div does not shift an in-flight schedule"
   },
   "accuracy": {
     "derivationVersion": 1,
@@ -240,10 +267,14 @@
       },
       {
         "id": "serial",
-        "label": "test-verified",
-        "evidence": "tests/gameboy-core.test.mjs verifies internal-clock transfer completion (sb becomes 0xff, if bit 3 set after 4096 t-cycles) and external-clock stall with no interrupt. link cable is a declared absence in this slice.",
-        "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "label": "self-reported",
+        "evidence": "tests/gameboy-core.test.mjs verifies unconnected internal-clock completion and external-clock stall; tests/link.test.mjs verifies link-spec acceptance tests 1 (unconnected regression), 2 (0xa5<->0x3c swap, both complete with if bit 3), 3 (interrupt exactly once per side), 4 (slave waits, no timeout), 6 (multi-byte computed-reply protocol across a quantum boundary), 7 (neither clock, then master), 8 (both internal, tie and staggered), 9 (partner not armed), 13 (pair snapshot mid-transfer plus lone-restore rules), and 15 (handshake refusal by name, absent capability declared), plus disconnect-at-boundary behavior. partial: 5 (pulse spacing and completion pulse verified, mid-transfer sb partial read not), 12 (same-selection rewrite only), 14 (local vs transport paired simulation hash equality; split simulation and latency rollback absent). not tested: 10 (cancellation compositions) and 11 (late arming composition), although both follow the same pulse rules in code. declared models, not hardware-measured: both-internal contention, start-relative clock phase, not-ready partner, mid-transfer sb writes, stop interaction.",
+        "knownFailures": [
+          "link acceptance tests 10 and 11 not tested; 5, 12, and 14 only partial as named in the evidence",
+          "both-internal contention and serial clock phase are declared models, not hardware-measured",
+          "split simulation (one machine per peer) absent; paired simulation only"
+        ],
+        "effectiveLabel": "self-reported"
       },
       {
         "id": "joypad",
@@ -339,8 +370,8 @@
   },
   "provenance": {
     "attestations": {
-      "implementer": "built from the game boy behavioral spec and the platform spec only; spec gaps and the one spec defect found (nr10 read mask) were resolved as declared choices, not by consulting reference code",
-      "reader": "behavioral spec published reader-side at commit 9aa2bbe; its sources section states no existing implementation was consulted for that version"
+      "implementer": "built from the game boy behavioral spec, the link cable amendment (docs/gameboy-link-spec.md v1, commit 3272946), and the platform spec only; spec gaps and the one spec defect found (nr10 read mask) were resolved as declared choices, not by consulting reference code",
+      "reader": "behavioral spec published reader-side at commit 9aa2bbe and link amendment at commit 3272946; their sources sections state no existing implementation was consulted for those versions"
     },
     "behavioralSpec": {
       "commit": "9aa2bbe",
@@ -367,22 +398,23 @@
         "juchi/gameboy.js",
         "roblouie/gameboy-emulator"
       ],
-      "result": "raw 8-gram jaccard <= 0.0032 vs all four (<= 0.0002 vs three); longest raw shared token run 76, the pulse duty-pattern hardware table, 15 with duty/noise tables removed; exact shared lines trivial; no concerning matches. limits named in doc.",
+      "result": "slice 1: raw 8-gram jaccard <= 0.0032 vs all four (<= 0.0002 vs three), longest raw run 76 duty table. slice 2 link recheck 2027-01-01: link-only subject raw jaccard <= 0.0001 vs all four, longest raw run 8, one trivial shared line; whole component consistent with slice 1. no concerning matches. limits named in doc.",
       "run": "2027-01-01",
       "status": "done"
     },
     "sources": [
       "reader-side game boy (dmg) behavioral spec version 1 (commit 9aa2bbe)",
+      "reader-side game boy link cable amendment version 1 (commit 3272946)",
       "corebump platform design spec"
     ],
     "testResults": {
       "command": "node --test",
-      "tests": 77,
-      "pass": 77,
+      "tests": 99,
+      "pass": 99,
       "fail": 0,
-      "note": "counts recorded at manifest generation time for slice 1; rerun the command for current evidence"
+      "note": "counts recorded at manifest generation time for slice 2 link cable (85 baseline + 14 link tests); rerun the command for current evidence"
     },
-    "logHash": "75f361458b0957c7d2994932aad425da626fe1adf60f160baf7a38e636946b49"
+    "logHash": "073eff48d27756c25055392fe20fe69e1df7a94719a7cb943c9af5191b25bfaf"
   },
   "license": {
     "declared": "mpl-2.0 base + network clause + copyleft-list ratchet",
@@ -395,6 +427,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "6ec82540809496e42645bc0bf13b4c691fa12f7478c30bb42a676e5bd8003af2"
+    "value": "cdc1897148e2b1106ba663bf876af99582004d09e88b662f002cd966f4fbfbf5"
   }
 }

@@ -1,4 +1,4 @@
-// universal game boy (dmg) state schema, version 1: the reader
+// universal game boy (dmg) state schema, version 2: the reader
 // behavioral spec's complete machine state enumeration made
 // machine-readable. the human-readable twin is
 // docs/gameboy-state-schema.md; they version together with the spec.
@@ -31,10 +31,19 @@
 //   transfer written at the end of a quantum. mode3EndDot carries
 //   the captured mode 3 length for the current line, and
 //   windowLineCounter may reach 144 after the last visible line.
+// - version 2 (link cable amendment, docs/gameboy-link-spec.md v1):
+//   serial.active means armed on either clock (bit 7 set), and
+//   serial.clockSource names the endpoint generating pulses, which
+//   the two sc values alone cannot say in the both-internal case.
+//   phaseT is t-cycles elapsed toward the next pulse and is
+//   canonically 0 unless this endpoint is the clock source. the
+//   snapshot header gains snapshotKind ('lone'; a coupled pair
+//   snapshot is a session-level envelope, never a lone snapshot).
 
 import { base64ToBytes, bytesToBase64, canonicalHashHex } from './hash.js';
 
-export const GAMEBOY_STATE_SCHEMA_VERSION = 1;
+export const GAMEBOY_STATE_SCHEMA_VERSION = 2;
+export const GAMEBOY_LINK_SPEC_VERSION = 1;
 export const GAMEBOY_BEHAVIORAL_SPEC_VERSION = 1;
 export const GAMEBOY_FAULT_CODES = ['invalid_opcode'];
 export const GAMEBOY_AUDIO_SAMPLE_RATE = 48000;
@@ -46,6 +55,7 @@ export const GAMEBOY_STATE_SCHEMA = {
   id: 'corebump.gameboy.state',
   version: GAMEBOY_STATE_SCHEMA_VERSION,
   behavioralSpecVersion: GAMEBOY_BEHAVIORAL_SPEC_VERSION,
+  linkSpecVersion: GAMEBOY_LINK_SPEC_VERSION,
   encoding: 'json-base64-v1',
   hashAlgorithm: 'sha256-canonical-json-v1',
   cartridgeHashAlgorithm: 'sha256-rom-bytes-hex-v1',
@@ -61,7 +71,7 @@ export const GAMEBOY_STATE_SCHEMA = {
     'cartridgeRamSize', 'battery', 'quantumIndex', 'inputManifestHash',
     'stateSchemaVersion', 'behavioralSpecVersion', 'completeness',
     'privateExtension', 'timestamp', 'audioSampleRate', 'audioMapping',
-    'snapshotPhase',
+    'snapshotPhase', 'snapshotKind',
   ],
   stateFields: [
     { path: 'loaded', type: 'boolean' },
@@ -89,9 +99,10 @@ export const GAMEBOY_STATE_SCHEMA = {
     { path: 'tima', type: 'integer', min: 0, max: 255 },
     { path: 'timerOverflowPending', type: 'boolean' },
     { path: 'timerOverflowRemainingT', type: 'integer', min: 0, max: 4, note: 'canonically 0 when not pending' },
-    { path: 'serial.active', type: 'boolean' },
-    { path: 'serial.bitsRemaining', type: 'integer', min: 0, max: 8, note: 'canonically 0 when inactive' },
-    { path: 'serial.phaseT', type: 'integer', min: 0, max: 511, note: 'canonically 0 when inactive' },
+    { path: 'serial.active', type: 'boolean', note: 'armed on either clock; agrees with sc bit 7' },
+    { path: 'serial.bitsRemaining', type: 'integer', min: 0, max: 8, note: '1-8 while active, canonically 0 when inactive' },
+    { path: 'serial.phaseT', type: 'integer', min: 0, max: 511, note: 't-cycles toward next pulse; canonically 0 unless clockSource' },
+    { path: 'serial.clockSource', type: 'boolean', note: 'this endpoint generates pulses; only while active on internal clock' },
     { path: 'joypadPreviousLines', type: 'integer', min: 0, max: 15 },
     { path: 'lastInputMask', type: 'integer', min: 0, max: 255 },
     { path: 'lcdOn', type: 'boolean' },
@@ -216,7 +227,9 @@ export function encodeGameboyState(state) {
     serial: {
       active: state.serial.active,
       bitsRemaining: state.serial.active ? state.serial.bitsRemaining : 0,
-      phaseT: state.serial.active ? state.serial.phaseT : 0,
+      phaseT: state.serial.active && state.serial.clockSource
+        ? Math.max(0, state.serial.phaseT) : 0,
+      clockSource: state.serial.active && state.serial.clockSource,
     },
     joypadPreviousLines: state.joypadPreviousLines,
     lastInputMask: state.lastInputMask,
@@ -365,12 +378,22 @@ export function decodeGameboyState(encoded, cartridge) {
     active: gameboyRequireBoolean(serialEncoded.active, 'serial.active'),
     bitsRemaining: gameboyRequireInteger(serialEncoded.bitsRemaining, 0, 8, 'serial.bitsRemaining'),
     phaseT: gameboyRequireInteger(serialEncoded.phaseT, 0, 511, 'serial.phaseT'),
+    clockSource: gameboyRequireBoolean(serialEncoded.clockSource, 'serial.clockSource'),
   };
   if (serial.active && serial.bitsRemaining === 0) {
     throw new Error('snapshot is not canonical: serial active with zero bits remaining');
   }
-  if (!serial.active && (serial.bitsRemaining !== 0 || serial.phaseT !== 0)) {
+  if (!serial.active && (serial.bitsRemaining !== 0 || serial.phaseT !== 0 || serial.clockSource)) {
     throw new Error('snapshot is not canonical: serial fields nonzero while inactive');
+  }
+  if (serial.active !== ((io.scBits & 0x80) !== 0)) {
+    throw new Error('snapshot is not canonical: serial.active disagrees with sc bit 7');
+  }
+  if (serial.clockSource && (io.scBits & 0x01) === 0) {
+    throw new Error('snapshot is not canonical: serial clock source on external clock');
+  }
+  if (!serial.clockSource && serial.phaseT !== 0) {
+    throw new Error('snapshot is not canonical: serial phase nonzero while not clock source');
   }
 
   const lcdOn = gameboyRequireBoolean(encoded.lcdOn, 'lcdOn');

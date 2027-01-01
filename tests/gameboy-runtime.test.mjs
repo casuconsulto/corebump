@@ -293,7 +293,7 @@ test('offline bundle includes both cores and both fixtures, headless', () => {
     sandbox.corebump.DEFAULT_ASSEMBLY_PROFILE
       ? {
         coreId: 'corebump.gameboy',
-        coreVersion: '0.1.0',
+        coreVersion: '0.2.0',
         config: {},
         inputManifest: sandbox.corebump.CORE_REGISTRY[1].inputManifest,
       }
@@ -323,7 +323,7 @@ test('offline bundle includes both cores and both fixtures, headless', () => {
   assert.equal(record.coreId, 'corebump.gameboy');
   const resumed = new sandbox.corebump.Runtime({
     coreId: 'corebump.gameboy',
-    coreVersion: '0.1.0',
+    coreVersion: '0.2.0',
     config: {},
     inputManifest: sandbox.corebump.CORE_REGISTRY[1].inputManifest,
   });
