@@ -42,6 +42,34 @@ clicking a ▣ server entry in the shell library fetches its bytes
 into the client core. cores run client-side as always; the
 server never executes a game.
 
+## path is configuration, shared across environments
+
+oz, 2027-01-01: the library does not live inside a channel
+tree. one deposited shelf can serve every environment; which
+environments expose it is routing/config, not where files sit.
+
+canonical instance shape (ec2): shelf at `/srv/corebump/library`
+(outside `/srv/dev|preview|prod/...`), one
+`corebump-library.service` unit serving the catalog on
+localhost, path set by `COREBUMP_LIBRARY_DIR` in the unit with
+an optional override file `/etc/corebump/library.env`
+(uncomment `COREBUMP_LIBRARY_DIR=...` there and restart the
+unit to relocate the shelf; no code or deploy change).
+caddy routes `/api/library/*` to that unit per host:
+dev and preview hosts expose it; canonical/prod does not
+until oz promotes/configures it there — mechanism shared,
+exposure per environment is a deliberate config call.
+
+deposit target on the canonical instance:
+
+```sh
+scp -i <ec2 key> ./thing.gb ubuntu@54.204.96.124:/srv/corebump/library/
+```
+
+recursive scan, subdirectories and zips fine, catalog rescans
+per request — no restart after deposit. refresh the dev or
+preview host and the game appears as a ▣ server entry.
+
 ## rights and custody
 
 corebump ships no server roms, in the repo or the bundle.
