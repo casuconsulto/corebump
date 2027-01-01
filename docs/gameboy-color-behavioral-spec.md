@@ -1674,3 +1674,165 @@ whether the switch or the measurement broke.
   than side-channel guidance. spec version 1 is the version the
   implementer builds against; corrections bump the version and
   are recorded in the provenance log.
+
+
+## amendment 1: MBC3 and its real-time clock on the CGB core
+
+status: reader-side amendment to spec version 1, companion to
+amendment 1 of the DMG spec (`docs/gameboy-behavioral-spec.md`),
+which is the normative statement of MBC3 behavior: cartridge
+types `0x0f`–`0x13`, controller registers, ram/clock window
+select, clock register bit layouts, latch sequence, halt and
+day carry, the deterministic emulated-time clock model, the
+persistent handshake with its appended clock region, snapshot
+fields, acceptance criteria, and labeled uncertainties. this
+amendment does not restate that behavior; it states what
+changes on the CGB core and which parts of the text above it
+supersedes. where the two amendments could be read to
+conflict on controller behavior, the DMG amendment governs
+and the conflict is a spec defect to log, not implementer
+discretion.
+
+superseded in the text above, for MBC3 only:
+
+- purpose and scope: MBC3 leaves the declared real-or-absent
+  list. it is real on this core, in both machine modes, not
+  an implementer option and not absent by default. the other
+  controllers named there keep their declarations.
+- cartridge controllers: the MBC3 summary bullet under "other
+  controllers" is replaced by the DMG amendment plus the
+  deltas below. its determinism sketch (emulated-time advance,
+  declared initial clock, clock region in persistent storage,
+  named state fields) is refined, not contradicted, by the
+  DMG amendment's exact rules; where the summary was silent —
+  latch-arm disarming, write masking, phase behavior on halt
+  and on seconds writes, dirty-on-tick, byte order — the DMG
+  amendment's declared choices govern.
+- cartridge header and load validation delta: the type table
+  row for `0x0f`–`0x13` reads real, not declared. the load-
+  validation sentences conditioned on MBC3 being real ("MBC3
+  2 megabytes if real", "MBC3 codes 0–3 matching its ram
+  variants if real", clock-region persistent size "if those
+  are real") apply unconditionally, with the DMG amendment's
+  exact consistency rules: rom codes 0–6, ram codes 0–3 with
+  codes 4 and 5 rejected on MBC3 types, persistent size ram
+  plus 5 clock bytes on timer types.
+- complete machine state delta: the controller union gains
+  the MBC3 member with exactly the fields and canonical forms
+  the DMG amendment enumerates (window enabled, rom bank
+  1–127, select 0–15, live and latched clock registers,
+  sub-second phase, latch armed; clock fields canonical
+  zero/false on non-timer types). adding the member is a
+  state-schema version bump under this spec's existing rule;
+  a snapshot needing MBC3 is refused by name on a core that
+  declares it absent, per the optional-controller declaration
+  field, which now records MBC3 as real for this core.
+- the snapshot header's "initial clock configuration" field
+  is refined: it is provenance for the session/replay record,
+  excluded from state equality, the state hash, and restore
+  matching, like the timestamp. the live registers and phase
+  in the body are the whole clock state, so a snapshot
+  restores into a session whose clock was initially supplied
+  differently, and continuation is still exact. replay
+  exactness comes from recording the initial persistent bytes
+  (clock region included) with the input frames, as the DMG
+  amendment states.
+- manifest declarations: MBC3 (with clock on timer types) is
+  declared real by name, with the deterministic clock model
+  declared as the DMG amendment requires; it is no longer
+  listed among the controllers declared real-or-absent.
+  persistent storage declares the clock region size and byte
+  order for timer types.
+- accuracy areas: the cartridge area measures MBC3 alongside
+  MBC1 and MBC5, and the clock area from the DMG amendment
+  applies with the same ceiling, plus the double-speed rule
+  below. the acceptance tests gain the MBC3 criteria from the
+  DMG amendment and the CGB-specific checks below.
+
+deltas on this core, stated in full:
+
+- machine mode does not change the controller. an MBC3
+  cartridge with a DMG flag runs in compat mode with full
+  MBC3 banking and clock; with flag `0x80` or `0xc0` it runs
+  in CGB mode with the same controller behavior. the family
+  contract is unchanged: a `0xc0` MBC3 cartridge is rejected
+  by name on the DMG core and runs here; mode is selected by
+  the flag alone, never by cartridge type.
+- the clock counts dots, never cpu t-cycles. one clock second
+  is 4,194,304 dots at either cpu speed, and one quantum is
+  70,224 dots at either speed, so the tick cadence per
+  quantum is identical in normal and double speed: double
+  speed executes twice the instructions per quantum and the
+  clock does not care. an implementation that denominates
+  the phase in cpu t-cycles and forgets to halve it in double
+  speed would run the clock twice as fast there; that is the
+  specific defect this rule exists to make testable. the
+  sub-second phase field is denominated in dots, range 0 to
+  4,194,303, in both modes and both speeds.
+- dots pass, and the clock counts them, during every stall
+  this spec defines: the speed-switch stall, gdma and hdma
+  block halts, oam dma, `HALT`, and unarmed `STOP` under the
+  declared stop model. an armed `STOP` that switches speed
+  is a stall like the others; its dots count toward the
+  phase at the dot rate, unaffected by the speed being
+  switched to or from. the fault state remains the one
+  exception: no subsystem time passes, so no ticking, as the
+  DMG amendment declares.
+- vram dma reads from the cartridge window follow the window
+  read rules: a gdma or hdma source in `0xa000`–`0xbfff`
+  reads the selected ram bank, the latched clock byte
+  repeated, or `0xff` when the window is disabled or maps
+  nothing, exactly as a cpu read would, with no latch, tick,
+  or dirty side effects. the DMG amendment's dma sentence
+  covers oam dma; this extends it to vram dma sources.
+- compat-mode canonical pins do not pin the controller: MBC3
+  fields are live state in compat mode exactly as in CGB
+  mode, and a compat snapshot with a nonzero phase, an armed
+  latch, or latched different from live is canonical and
+  must round-trip. only the CGB-only fields listed in the
+  state delta are pinned in compat mode.
+- boot state is unchanged by the controller: the clock's
+  initial live and latched values, phase 0, window disabled,
+  rom bank 1, and select 0 hold in both modes, from supplied
+  persistent bytes or the all-zero default, as the DMG
+  amendment states. no CGB boot register value depends on
+  cartridge type.
+
+CGB-specific acceptance checks, in addition to the DMG
+amendment's criteria, objective and fixture-based as there:
+
+1. an MBC3 fixture with flag `0x00`, `0x80`, and `0xc0` loads
+   in compat, CGB, and CGB mode respectively, with identical
+   banking, window, latch, and clock behavior in each; the
+   `0xc0` image is the one the DMG core rejects by name.
+2. tick cadence is speed-independent: from initial seconds
+   59, the 59-quanta/60-quanta latch readings from the DMG
+   amendment's tick criterion are identical in normal speed,
+   in double speed for the whole run, and in a run that
+   switches speed mid-way, including a switch whose stall
+   crosses the tick boundary.
+3. a gdma transfer sourced from the window with a clock
+   register selected copies the latched byte repeated, with
+   the window disabled copies `0xff` bytes, and neither
+   transfer latches, ticks early, or sets the dirty signal.
+4. snapshot round-trip and restore-continue hash equality
+   for an MBC3 cartridge in compat mode and in CGB mode at
+   double speed, with phase nonzero and latched different
+   from live, continuing across a tick boundary; a snapshot
+   whose MBC3 clock fields are nonzero on a non-timer type
+   rejects without mutation in both modes.
+
+uncertainties: inherited from the DMG amendment's labeled
+list, unchanged. this amendment adds no new hardware claim:
+the dot denomination follows from the hardware clock's
+independence of cpu speed, which the summary above already
+stated, and the stall and dma rules follow from this spec's
+own timing model. where the DMG amendment declares a choice
+rather than verified hardware behavior, the same choice and
+the same accuracy ceiling apply here.
+
+provenance: as the DMG amendment's provenance subsection,
+which covers both documents. no emulator implementation was
+fetched, read, or consulted for this amendment; the existing
+corebump implementations were not read; alignment is to the
+published specs and the DMG amendment only.

@@ -1619,3 +1619,615 @@ building a minimal fixture image:
   this document rather than side-channel guidance. spec version 1
   is the version the implementer builds against; corrections bump
   the version and are recorded in the provenance log.
+
+
+## amendment 1: MBC3 and its real-time clock
+
+status: reader-side amendment to spec version 1, written from
+public hardware documentation knowledge only (see the provenance
+subsection at the end of this amendment). MBC3 is real in this
+core from this amendment on; it is not declared absent, and a
+cartridge declaring an MBC3 type must not be rejected as an
+unsupported controller or run as MBC1 or rom-only.
+
+this amendment supersedes exactly these parts of the text above,
+for MBC3 cartridges only; everything else in this spec governs
+unchanged:
+
+- purpose and scope: MBC3 (with and without its real-time clock)
+  moves from the absent list to in scope. the other controllers
+  named there stay absent.
+- the memory map row for `0xa000`–`0xbfff`: on MBC3 the window
+  can show a clock register instead of cartridge ram, per the
+  select register below.
+- cartridge header and load validation: the cartridge-type,
+  rom-size, and ram-size rows and the load-validation list gain
+  the MBC3 values and consistency rules below.
+- persistent storage: the byte count and the dirty-signal rules
+  gain the clock region below, for timer types.
+- complete machine state: the memory-and-cartridge fields and
+  the persistent dirty signal gain the MBC3 fields below. adding
+  them is a state-schema version bump; a snapshot for an MBC3
+  cartridge must carry them, and a core declaring MBC3 absent
+  must refuse such a snapshot by name rather than restore it
+  without the controller state.
+- manifest declarations and accuracy areas: the supported-type
+  list, the persistent-storage declaration, and the cartridge
+  accuracy row gain MBC3 as stated below.
+
+### cartridge types and header consistency
+
+| type | controller | clock | ram | battery |
+| --- | --- | --- | --- | --- |
+| `0x0f` | MBC3 | timer | no | yes |
+| `0x10` | MBC3 | timer | yes | yes |
+| `0x11` | MBC3 | no | no | no |
+| `0x12` | MBC3 | no | yes | no |
+| `0x13` | MBC3 | no | yes | yes |
+
+"timer" means the cartridge carries the real-time clock
+described below. timer types always carry a battery in the
+header taxonomy; there is no timer type without one, and the
+clock exists exactly on types `0x0f` and `0x10`. on types
+`0x11`–`0x13` there is no clock hardware: the clock select
+values show nothing, as specified under the window below.
+
+header consistency for MBC3, all checked at load before any
+mutation, rejection naming its reason as elsewhere in this spec:
+
+- rom size code `0x0148`: codes 0–6 accepted (32 kilobytes to
+  2 megabytes, 2 to 128 banks of 16 kilobytes), agreeing with
+  the actual image size. 2 megabytes is the MBC3 limit: the
+  7-bit rom bank register addresses at most 128 banks. codes
+  7 and 8 (4 and 8 megabytes) and the special codes
+  `0x52`–`0x54` are load rejections on MBC3, even though the
+  family header table defines them for other controllers.
+- ram size code `0x0149`: code 0 none, 1 = 2 kilobytes,
+  2 = 8 kilobytes, 3 = 32 kilobytes. 32 kilobytes (four
+  8-kilobyte banks) is the MBC3 maximum: the ram bank select
+  is two bits wide. codes 5 (64 kilobytes) and 4 (128
+  kilobytes) are real header codes, but they belong to
+  controllers with a wider ram bank select (MBC5 in the color
+  spec); on an MBC3 type they are load rejections naming the
+  unsupported ram size, never silently truncated to 32
+  kilobytes. uncertainty, labeled: community documentation
+  describes a 64-kilobyte MBC3-family variant (sometimes
+  called MBC30) in at least one commercial cartridge. that
+  variant is not in scope here; declaring it real requires a
+  reader revision specifying its wider bank select, and until
+  then a 64-kilobyte declaration on an MBC3 type rejects.
+- type/ram consistency: types `0x0f` and `0x11` require ram
+  code 0; types `0x10`, `0x12`, and `0x13` require code 1, 2,
+  or 3.
+- initial persistent bytes, if supplied, match the declared
+  persistent size exactly, including the clock region on timer
+  types (below). there is no legacy-size acceptance: a
+  ram-only byte string supplied for a timer type is the wrong
+  size and rejects; appending the clock bytes is the shell's
+  migration job, done before load, not the core's guess.
+
+### controller registers
+
+four write-only registers, selected by address range; the value
+written is what matters, not the address within the range. the
+fixed area `0x0000`–`0x3fff` always shows rom bank 0 on MBC3;
+there is no banking mode register and no way to move the fixed
+area.
+
+| write range | register | behavior |
+| --- | --- | --- |
+| `0x0000`–`0x1fff` | ram and timer enable | the `0xa000`–`0xbfff` window is enabled exactly when the low nibble of the written value is `0x0a`; any other low nibble disables it. the same enable gates cartridge ram and the clock registers. |
+| `0x2000`–`0x3fff` | rom bank | low seven bits of the written value select the rom bank shown at `0x4000`–`0x7fff`. writing zero in those bits selects bank 1: the stored bank is never zero, so bank 0 cannot be shown in the switchable area. |
+| `0x4000`–`0x5fff` | ram bank / clock register select | low four bits of the written value select what the window shows: `0x00`–`0x03` a cartridge ram bank, `0x08`–`0x0c` a clock register, anything else nothing. |
+| `0x6000`–`0x7fff` | clock latch | writing `0x00` then `0x01` latches the clock for reading; exact sequence rules below. timer types only; on other MBC3 types writes here are ignored. |
+
+bank resolution, exactly:
+
+- the stored rom bank is 1–127 (a written zero is normalized to
+  1 at write time; bits above the low seven are discarded).
+  the switchable area shows the stored bank masked modulo the
+  number of 16-kilobyte banks in the image, so on a small
+  image a large stored bank wraps, and the wrap can land on
+  bank 0 in the switchable area even though bank 0 is not
+  directly selectable. the stored value itself is not masked;
+  snapshots carry it unmasked so equal register states encode
+  equally.
+- the stored select value is the low four bits as written,
+  0–15. for ram selects the effective ram bank is the select
+  value masked modulo the number of 8-kilobyte ram banks
+  present, counting a 2-kilobyte ram as one bank: on 32
+  kilobytes selects 0–3 are the four banks, on 8 or 2
+  kilobytes every ram select shows the one bank. a 2-kilobyte
+  ram occupies `0xa000`–`0xa7ff` and is mirrored across the
+  window in 2-kilobyte repeats, the same declared choice as
+  MBC1.
+- controller register writes land regardless of the enable
+  state: disabling the window does not freeze the rom bank,
+  the select value, or the latch sequence. the enable gates
+  only the window itself.
+- power-on controller state: window disabled, rom bank 1,
+  select 0, latch disarmed, clock as supplied or defaulted
+  below, latched clock equal to the live clock, sub-second
+  phase 0. so the switchable area initially shows bank 1 and
+  the fixed area bank 0, matching a plain 32-kilobyte image.
+
+### the ram/clock window
+
+reads and writes at `0xa000`–`0xbfff` resolve by enable state,
+select value, and cartridge type, in this order:
+
+- window disabled, whatever the select value: reads return
+  `0xff`, writes are ignored. this covers the clock registers
+  as much as ram. stored ram bytes and the live clock are
+  preserved across disable/enable cycles, and the clock keeps
+  ticking while disabled (below); the enable gates access,
+  not time.
+- enabled, select `0x00`–`0x03`, ram present: the selected ram
+  bank, read and written as ordinary ram. a write that lands
+  sets the persistent dirty signal.
+- enabled, select `0x00`–`0x03`, no ram (types `0x0f`,
+  `0x11`): reads `0xff`, writes ignored. there is no ram to
+  reach and the select value does not fall through to the
+  clock.
+- enabled, select `0x08`–`0x0c`, timer type: the selected
+  clock register. the register occupies the whole window:
+  every address in `0xa000`–`0xbfff` reads the same byte and a
+  write to any of them writes the register. reads return the
+  latched value, writes go to the live register; the latch
+  section states the split exactly.
+- enabled, select `0x08`–`0x0c`, non-timer type: reads `0xff`,
+  writes ignored. no clock exists to select.
+- enabled, select `0x04`–`0x07` or `0x0d`–`0x0f`: reads
+  `0xff`, writes ignored, on every MBC3 type. these select
+  values map nothing.
+
+dma reads from the window follow the same read rules as cpu
+reads (latched clock byte, ram byte, or `0xff`) and have no
+side effects: reading never latches, never ticks, and never
+sets the dirty signal. instruction fetch from the window
+likewise reads whatever the window currently shows.
+
+### clock registers
+
+five live registers, selected by the values above. the day
+counter is nine bits, split across the last two registers.
+
+| select | register | stored bits | counting range |
+| --- | --- | --- | --- |
+| `0x08` | seconds | low 6 bits | 0–59 |
+| `0x09` | minutes | low 6 bits | 0–59 |
+| `0x0a` | hours | low 5 bits | 0–23 |
+| `0x0b` | day counter, low byte | all 8 bits | day bits 7–0 |
+| `0x0c` | day counter, high bits and control | bits 7, 6, and 0 | see below |
+
+the high register (`0x0c`, called DH in hardware documentation)
+bit layout:
+
+- bit 0: day counter bit 8, the ninth day bit. the day counter
+  value is `(bit 0 shifted left 8) or day low byte`, 0–511.
+- bit 6: halt. while set, the clock does not count (below).
+- bit 7: day carry. set by hardware when the day counter wraps
+  past 511; cleared only by software writing this register
+  with bit 7 clear. reading, latching, and further wraps do
+  not clear it.
+- bits 5–1: unused. they read as 0 and writes to them are
+  ignored.
+
+write behavior, exactly:
+
+- a write lands in the live register, never the latched copy,
+  and sets the persistent dirty signal, even if the value
+  written equals the value already there (the same rule as a
+  ram write that lands).
+- the written value is masked to the stored bits in the table:
+  seconds and minutes keep the low 6 bits, hours the low 5,
+  day low keeps all 8, DH keeps bits 7, 6, and 0. masked-off
+  bits are discarded, not stored, and read back (after a
+  latch) as 0. so writing `0xff` to seconds stores 63, and
+  writing `0xff` to DH stores `0xc1` — carry set, halt set,
+  day bit 8 set.
+- out-of-range stored values are possible through masking
+  (seconds or minutes 60–63, hours 24–31) and are not clamped
+  or rejected. how they count is specified under ticking and
+  labeled there as a declared choice.
+- writing DH sets halt, carry, and day bit 8 from the written
+  bits as one register: writing bit 7 as 1 sets the carry by
+  software action, writing it as 0 clears a hardware-set
+  carry, and likewise for halt. there is no separate clear
+  operation.
+- writing the day counter is two writes (low byte, then DH
+  bit 0) and the intermediate value is real state: a latch
+  between the two writes copies the half-written counter.
+  the core does not interlock the pair.
+- writes land whether or not the clock is halted. halting
+  first, writing the registers, then clearing halt is the
+  documented way to set the time, and this core requires no
+  particular order; a write to a running clock simply races
+  the next tick, and the ticking rules below state which
+  lands first.
+- writing the seconds register resets the sub-second phase to
+  0, so the next tick is a full emulated second after the
+  write (or after halt clears, if halted). no other register
+  write touches the phase. labeled declared choice below.
+
+### latch
+
+programs read the clock through a latched copy, so a multi-
+register read cannot tear across a tick:
+
+- writing `0x00` to `0x6000`–`0x7fff` arms the latch. writing
+  `0x01` while armed copies all five live registers into the
+  latched copy as one atomic step and disarms. that copy is
+  the only way the latched values change after load.
+- writing `0x01` while not armed does nothing. writing any
+  value other than `0x00` or `0x01` disarms without latching.
+  writing `0x00` while already armed stays armed. the full
+  written byte is compared, not just bit 0; labeled declared
+  choice below.
+- reads of clock registers return the latched copy, however
+  stale: ticks and live-register writes after a latch are
+  invisible to reads until the next latch sequence. in
+  particular, setting the time and reading it back without
+  latching reads the old latched values, by design.
+- the latch sequence works while the window is disabled and
+  while the clock is halted; neither state gates it. latching
+  does not set the persistent dirty signal, does not tick the
+  clock, and does not clear the day carry.
+- at load, before any latch sequence, the latched copy equals
+  the initial live clock (supplied or defaulted). a program
+  that reads the clock without ever latching therefore reads
+  the load-time values, frozen, until it latches. labeled
+  declared choice below.
+- on non-timer types there is no latch: writes to
+  `0x6000`–`0x7fff` are ignored and the latch state is
+  canonically disarmed in snapshots.
+
+### ticking: the deterministic clock model
+
+the hardware clock runs from its own crystal, independent of
+the cpu, and keeps time while the machine is off. this core
+models the counting, not the crystal and not the off-time:
+
+- the core never reads a wall clock. the clock advances by
+  emulated time only: one clock second per 4,194,304 dots
+  (the nominal system-clock rate from the notation section;
+  on this DMG core dots and T-cycles are the same count). a
+  sub-second phase, 0 to 4,194,303 dots, accumulates the dots
+  the machine executes; each time the accumulation reaches
+  4,194,304 it wraps by subtracting that amount and ticks the
+  live registers once. one quantum is 70,224 dots, so a tick
+  falls every 59–60 quanta and the phase remainder carries
+  across quanta exactly; nothing rounds to whole quanta or
+  whole frames.
+- phase and ticking are accounted at instruction granularity,
+  like the other subsystems: the dots an instruction consumes
+  are applied to the phase as that instruction's time passes,
+  before any controller-register write that instruction makes
+  takes effect. so a latch write in the instruction during
+  which the phase wraps copies the post-tick values, and a
+  seconds write in that instruction first lets the tick land
+  and then overwrites the seconds and resets the phase. sub-
+  instruction ordering finer than this is not modeled, the
+  same declared limit as the rest of the timing model.
+- ticking happens whenever subsystem time passes, whatever
+  the cpu is doing: running, halted in `HALT`, suspended in
+  `STOP` under this spec's declared stop model (subsystem
+  time continues there), lcd off, window disabled, any select
+  value. the one exception is the fault state: a faulted
+  machine passes no subsystem time, so its clock does not
+  tick either — a declared consequence of the frozen-machine
+  fault model, and a deviation from hardware, where the
+  crystal would keep counting.
+- halt: while DH bit 6 is set, the phase does not accumulate
+  and no tick occurs; the phase value is frozen, not cleared,
+  and counting resumes from the frozen phase when halt
+  clears. the dots of the instruction that sets halt still
+  count (time passes before the write lands, per the ordering
+  rule); the dots of the instruction that clears halt do not,
+  because the clock was halted while they passed. latching,
+  register writes, and day-carry clearing all work while
+  halted.
+- one tick, exactly: increment seconds; if the result is 60
+  or more, seconds becomes 0 and minutes increments; if
+  minutes reaches 60 or more, minutes becomes 0 and hours
+  increments; if hours reaches 24 or more, hours becomes 0
+  and the day counter increments. the day counter is nine
+  bits: incrementing 511 wraps it to 0 and sets the day carry
+  bit. a carry already set stays set through further wraps.
+  halt and carry bits are otherwise untouched by ticking.
+  the "60 or more" form also defines the out-of-range stored
+  values masking can produce: a seconds value of 60–63 lasts
+  until the next tick, which resets it to 0 and carries into
+  minutes, and likewise for minutes 60–63 and hours 24–31.
+  labeled declared choice below; in-range counting is the
+  documented hardware behavior.
+- a tick that changes any live register sets the persistent
+  dirty signal, so a shell that picks up persistent bytes
+  only on dirty still saves a clock that was never written
+  by the program. the shell decides its pickup schedule and
+  may throttle; the core does not decide when saving happens,
+  as with ram.
+- initial clock: the live registers at load come from the
+  supplied persistent bytes if the shell supplies them, else
+  all zero — seconds, minutes, hours, and day counter 0, halt
+  clear, carry clear, clock running. the phase starts at 0
+  either way, and the latched copy starts equal to the live
+  registers. the core does not seed the clock from host time
+  and does not advance it for time spent unloaded, paused, or
+  between sessions: a shell that wants real-world time to
+  have passed computes the elapsed time itself and supplies
+  updated clock bytes at load, as ordinary initial persistent
+  bytes. that supply is then part of the session's recorded
+  initial state, so replay from the same initial bytes and
+  the same input frames reproduces the same clock exactly.
+  host pacing and speed multipliers are shell concerns: run
+  quanta faster and the clock runs faster in wall time,
+  because it counts emulated time.
+- determinism statement, extended: given the same cartridge
+  image, the same initial persistent bytes (ram and clock
+  region together), the same declared configuration, and the
+  same sequence of input frames, the live and latched clock
+  registers and the phase at every quantum boundary are
+  identical across runs and across snapshot/restore. the
+  clock adds no new input to the machine.
+
+### persistent storage handshake
+
+the DMG handshake governs, with the clock region appended:
+
+- persistent size: the declared ram size, plus 5 clock bytes
+  on timer types, plus nothing on non-timer types. so type
+  `0x0f` (timer, no ram) declares 5 persistent bytes, type
+  `0x10` with 32-kilobyte ram declares 32,773, type `0x11`
+  declares none and the handshake does not apply, and types
+  `0x12`/`0x13` declare exactly their ram size, as MBC1.
+- byte order: the ram bytes first, in bank order as before,
+  then the five live clock registers in select order —
+  seconds, minutes, hours, day low, DH. the latched copy and
+  the sub-second phase are not persistent bytes. a shell
+  pickup therefore reads the live clock as of the pickup
+  moment, and a reload from picked-up bytes restarts the
+  phase at 0: up to one emulated second of phase is lost
+  across a persistent save/reload, by declaration. exact
+  continuation, phase included, is what snapshots are for.
+- canonical form: clock bytes the core hands out have unused
+  bits zero (seconds/minutes below 64, hours below 32, DH
+  only bits 7, 6, 0). clock bytes supplied at load are masked
+  to the stored bits the same way rather than rejected, so a
+  hand-edited or foreign save still loads with its in-range
+  meaning intact; wrong total size still rejects, as above.
+- dirty signal: set by a cpu write landing in cartridge ram,
+  by a cpu write landing in a live clock register, and by a
+  tick changing the live registers. not set by latching, by
+  bank/select/enable writes, by reads, or by snapshot
+  restore itself (the existing restore rule; the first tick
+  or write after a restore sets it). the signal is one
+  signal for the whole persistent byte string, ram and clock
+  together; the shell reads the whole string and clears it.
+- battery versus no battery is declared in the manifest-
+  facing cartridge description as before, and the handshake
+  is identical either way. timer types always declare a
+  battery; whether the clock bytes survive between sessions
+  is the shell's decision, exactly as with battery ram, and
+  a shell that drops them gets the all-zero default clock at
+  next load, running.
+
+### snapshot state
+
+the MBC3 fields below join the mutable machine state. ranges
+are part of the schema; out-of-range or non-canonical fields
+reject the restore without mutation, as elsewhere.
+
+| field | range / shape | notes |
+| --- | --- | --- |
+| MBC3 window enabled | boolean | |
+| MBC3 rom bank | 1 to 127 | stored unmasked, never zero |
+| MBC3 select value | 0 to 15 | low four bits as written |
+| live clock registers | seconds 0–63, minutes 0–63, hours 0–31, day low 0–255, DH bits 7/6/0 only | timer types; canonical all-zero on non-timer types |
+| latched clock registers | same ranges | timer types; canonical all-zero on non-timer types |
+| sub-second phase | 0 to 4,194,303 dots | timer types; canonical 0 on non-timer types |
+| latch armed | boolean | timer types; canonical false on non-timer types |
+
+- cartridge ram in snapshots is the declared size as before
+  (0, 2,048, 8,192, or 32,768 bytes for MBC3), full contents,
+  all banks. the clock fields above are separate from the ram
+  bytes; the persistent byte string's appended clock region
+  is a handshake format, not the snapshot encoding.
+- the snapshot header's cartridge configuration (type,
+  declared ram size) already distinguishes timer from
+  non-timer and fixes the persistent size; no separate clock
+  configuration field is required for restore, because the
+  live registers and phase in the body are the whole clock
+  state and continuation does not depend on how the clock was
+  initially supplied. the initial clock bytes belong to the
+  session/replay record, alongside the initial persistent
+  bytes generally. a header may carry them as provenance, in
+  which case they are excluded from state equality, from the
+  state hash, and from restore matching, like the timestamp.
+- canonical form: on non-timer types every clock field holds
+  its canonical zero/false value above, and a snapshot
+  violating that is rejected, not repaired. on timer types
+  the latched copy may differ from the live registers and the
+  latch may be armed; both are ordinary reachable states and
+  must round-trip, as must a halted clock, a set day carry,
+  out-of-range stored field values within the table ranges,
+  and a nonzero phase. restore-continue across a tick
+  boundary must be hash-identical to never having stopped,
+  which is the check that the phase is really carried.
+- other controllers' snapshot fields hold their canonical
+  forms on an MBC3 cartridge, and the MBC3 fields hold theirs
+  (disabled, bank 1, select 0, clock fields zero) on other
+  cartridges, following the controller-union canonicalization
+  the color spec states for its schema.
+
+### manifest and accuracy declarations
+
+in addition to the manifest list above, updated for MBC3:
+
+- supported cartridge types now include `0x0f`–`0x13` (MBC3,
+  with timer on `0x0f`/`0x10`); MBC3 is declared real, not
+  absent. the remaining controllers stay declared absent.
+- the clock model is declared by name: deterministic
+  emulated-time clock, one second per 4,194,304 dots, no wall
+  clock, no off-time passage, initial clock from supplied
+  persistent bytes or all-zero default. a shell seeding real-
+  world time does so by supplying bytes, declared in the
+  shell, never by the core reading host time.
+- persistent storage: declared size is ram size plus 5 clock
+  bytes on timer types, byte order and dirty rules as above.
+- accuracy: the cartridge area now measures MBC1 and MBC3
+  banking, ram/clock window select, enable behavior, latch
+  semantics, and the persistent handshake including the clock
+  region; a clock area measures tick period in dots, halt,
+  day wrap and carry, latch staleness, and snapshot phase
+  continuation. ceiling from this amendment: banking, select,
+  latch, halt, and carry are exact as specified; the tick
+  rate is the nominal crystal rate exactly, with real crystal
+  drift, temperature effects, and off-time passage not
+  modeled; and the declared choices in the next subsection
+  cap the clock area below hardware-verified wherever they
+  apply.
+
+### acceptance criteria
+
+objective and checkable; done means these pass with evidence,
+by hand-authored fixtures and core-level assertions, not by
+inspection of internals. fixtures follow the fixture guidance
+above (distinct marker byte per rom bank and per ram bank,
+header checksum computed, no commercial bytes).
+
+1. load matrix: each type `0x0f`–`0x13` loads with each
+   consistent ram code and rom codes 0–6; inconsistent
+   type/ram pairs, ram codes 4 and 5, rom codes 7 and 8, and
+   wrong persistent sizes (including ram-only bytes for a
+   timer type) reject by name and leave the previous machine
+   untouched.
+2. rom banking: on a 2-megabyte fixture, writing bank `0x7f`
+   shows bank `0x7f`'s marker at `0x4000` and bank 0's marker
+   at `0x0000`; writing 0 shows bank 1; on a 64-kilobyte
+   fixture, writing bank 5 wraps to bank 1 (5 modulo 4).
+3. enable: with the window disabled, ram and clock selects
+   read `0xff` and writes change nothing observable after re-
+   enabling; writing a value whose low nibble is `0x0a`
+   enables, any other low nibble disables; ram contents and
+   live clock survive disable/enable, and the clock ticks
+   while disabled.
+4. window select: on 32-kilobyte ram, selects 0–3 show four
+   distinct ram banks; selects `0x04`–`0x07` and `0x0d`–`0x0f`
+   read `0xff` and ignore writes; on a non-timer type selects
+   `0x08`–`0x0c` read `0xff`; on a timer type with no ram,
+   selects 0–3 read `0xff` while clock selects work.
+5. latch: reading the clock before any latch returns the
+   load-time values; after live registers change (by write or
+   tick), reads stay stale until a `0x00` then `0x01`
+   sequence, then return the new values; `0x01` alone does
+   not latch; `0x00`, then `0x02`, then `0x01` does not
+   latch; the sequence works while the window is disabled.
+6. tick period: with initial seconds 59 supplied, after 59
+   quanta (4,143,216 dots) a latch reads seconds 59, and
+   after one more quantum (4,213,440 dots total, past
+   4,194,304) a latch reads seconds 0 and minutes incremented
+   by one. the same counts hold with the lcd off and while
+   the cpu sits in `HALT`.
+7. halt: with halt set, 120 quanta pass with no register
+   change; clearing halt resumes counting from the frozen
+   phase, so a clock halted half a second into its phase
+   ticks half a second of dots after resuming, not a full
+   second and not immediately.
+8. day wrap and carry: supplied day 511, hours 23, minutes
+   59, seconds 59; one tick of dots later a latch reads day
+   0 with DH bit 7 set; the carry survives further ticks and
+   latches; writing DH with bit 7 clear and latching reads
+   it clear.
+9. write masking: writing `0xff` to each clock register and
+   latching reads back seconds 63, minutes 63, hours 31, day
+   low 255, DH `0xc1`; writing seconds resets the phase, so
+   the next tick lands a full 4,194,304 dots after the write.
+10. persistent handshake: declared sizes match the formula
+    for all five types; dirty is set by a ram write, by a
+    clock register write, and by a tick with no program
+    writes at all, and is not set by latching or by snapshot
+    restore; picked-up bytes are ram-then-clock in select
+    order, and reloading from them restores the live clock
+    with phase 0.
+11. snapshot: round-trip and restore-continue hash equality
+    with latched different from live, latch armed, clock
+    halted, carry set, and phase nonzero, continuing across
+    a tick boundary; a non-timer snapshot with nonzero clock
+    fields rejects without mutation.
+12. determinism: two runs from the same image, same initial
+    persistent bytes, and same input frames produce identical
+    clock registers, phase, and state hash at every quantum
+    boundary checked, including across a snapshot/restore in
+    one of them.
+
+### uncertainties and declared choices
+
+hardware behavior this amendment fixes by declaration rather
+than by verified knowledge. each is a place a hardware test
+could prove the core wrong; none affects a program that
+follows the documented protocol (enable with `0x0a`, select
+documented values, latch with `0x00` then `0x01`, write in-
+range clock values, halt before setting the time).
+
+- enable decode: only the low nibble is compared, following
+  this spec's MBC1 rule. documentation states the enabling
+  value as `0x0a`; whether the hardware compares more bits
+  is not verified here.
+- select decode: only the low four bits are stored, so
+  writing `0x18` selects the seconds register. documentation
+  gives select values as bytes `0x00`–`0x0c`; the register
+  width on hardware is not verified here.
+- latch decode: the full byte is compared, so `0x02` then
+  `0x03` does not latch and a stray value disarms. hardware
+  may decode only bit 0, in which case those sequences would
+  latch there and not here.
+- initial latched values equal the initial live clock, and
+  the initial phase is 0. hardware power-on latched values
+  and crystal phase are not documented well enough to claim;
+  both are fixed here for determinism.
+- writing seconds resets the phase, and halt freezes the
+  phase rather than clearing it. real divider behavior on
+  register writes and halt transitions is not verified here.
+- out-of-range counting (seconds/minutes 60–63, hours 24–31)
+  follows the "at or past the modulus resets and carries"
+  rule. the stored widths are documented; the counting
+  behavior of out-of-range presets is not verified here.
+- the 64-kilobyte MBC3-family variant noted under header
+  consistency is excluded, not modeled; its bank-select
+  behavior is not specified here.
+- crystal rate is taken as exactly the nominal system rate.
+  real cartridges drift; no drift, aging, or temperature
+  behavior is claimed, and no time passes while unloaded,
+  paused, or faulted, where hardware time would.
+
+### provenance of this amendment
+
+- sources: model knowledge of public hardware documentation
+  for the Game Boy cartridge controllers — the community
+  hardware reference tradition represented by Pan Docs and
+  the GBDev community documentation (MBC3 register ranges,
+  cartridge type codes, clock register select values and bit
+  layouts, latch protocol, day counter and carry, header rom
+  and ram size codes) — restated in the reader team's own
+  words, plus this spec's own timing, persistent-storage, and
+  snapshot rules, which the deterministic clock model is
+  built to fit. no web sources were consulted for this
+  amendment.
+- exclusions: no existing Game Boy emulator implementation,
+  in any language, was fetched, read, or consulted for this
+  amendment, and no code, pseudocode, comments, or code
+  structure from any implementation is reproduced. no
+  commercial cartridge image was consulted. where the
+  documentation knowledge runs out, the amendment declares a
+  fixed behavior and labels it above rather than presenting
+  a guess as hardware fact.
+- model involvement and attestation: as in the sources
+  section above, this amendment was authored by an llm
+  (Muse Spark, in the reader team role) under the two-team
+  clean-room process, with the same disclosed limits. the
+  reader team attests that the amendment describes observable
+  behavior only, that every simplification and uncertainty
+  known to the reader is declared in the text, and that
+  implementer questions will be answered as logged revisions
+  rather than side-channel guidance.
