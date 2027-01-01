@@ -200,3 +200,80 @@ above apply unchanged: four references are a sample, token metrics
 catch copying not influence, and the claim remains formal
 clean-room process with disclosed tooling, not provably
 uninfluenced.
+
+# clean-room similarity check — nes core, slice 6
+
+run 2027-01-01, after implementation, same method as the checks
+above. reference code was fetched (shallow clones) to a scratch
+directory outside this repo for automated token comparison only;
+no reference code was read by the implementer. subject:
+`src/nes-core.js` plus `src/nes-state-schema.js` (21,160 tokens
+combined; the state schema is part of the nes manifest component,
+so it is checked with the core).
+
+## references compared
+
+four public javascript nes implementations, core files each
+(tests, demos, web shells, and build config excluded):
+
+- bfirsh/jsnes (commit `14d1071`) — `src/` core including ppu,
+  papu, and the mapper files for the named mapper set (29 files,
+  53,974 tokens)
+- takahirox/nes-js (commit `4b94d92`) — `src/` (12 files,
+  30,627 tokens)
+- fredericcambon/nes (commit `8c9c06f`) — `src/core/` (21 files,
+  18,309 tokens)
+- bokuweb/flownes (commit `3603b6d`) — `src/` core excluding
+  renderer/debugger/keypad/configs (23 files, 184,207 tokens; the
+  token count is dominated by generated tables, which inflates
+  shared-ngram counts)
+
+## results
+
+| reference | raw 8-gram jaccard | raw shared 8-grams | longest raw run | abstract jaccard | exact shared lines |
+|---|---|---|---|---|---|
+| bfirsh/jsnes | 0.0026 | 161 | 25 | 0.0880 | 18 |
+| takahirox/nes-js | 0.0033 | 132 | 74 | 0.0446 | 7 |
+| fredericcambon/nes | 0.0038 | 125 | 14 | 0.0636 | 11 |
+| bokuweb/flownes | 0.0003 | 36 | 17 | 0.0667 | 8 |
+
+reading:
+
+- raw similarity is near zero against all four (jaccard at most
+  0.0038). shared 8-grams are dominated by memory-map dispatch
+  shapes (`else if (address === 0x401x)`) and register-address
+  constants the machine definition forces on any implementation
+  that names the address variable `address` or `addr`.
+- the longest raw run (74 tokens, vs takahirox/nes-js) is the
+  four-row pulse duty-sequence table, identical in any
+  implementation that writes the patterns as bit rows — a hardware
+  constant from the behavioral spec. the next longest (25 tokens,
+  vs bfirsh/jsnes) is the loopy fine-y increment formula
+  (`(v & 0x7000) !== 0x7000`, `v += 0x1000`, `v &= ~0x7000`),
+  which is the spec's declared register arithmetic written in the
+  obvious identifier. the remaining longest runs are 14-17 tokens,
+  idiom-length fragments (increment-and-mask, zeroed register
+  arrays).
+- exact shared lines are dispatch headers, trivial returns, the
+  duty-table rows, and opcode case labels; none carries
+  implementation content beyond the machine definition.
+- abstract jaccard (0.045-0.088) is the same-machine floor seen in
+  the game boy check, scaled by a bigger machine: 151 opcodes, a
+  memory map with named regions, length/duty/rate tables. longest
+  abstract runs (66-74 tokens) are those tables.
+- no concerning matches. nothing here suggests copied code or
+  carried-over structure beyond what the machine definition
+  dictates.
+
+## limits, stated plainly
+
+- four references is a sample, not the space of all nes
+  implementations. a match against an uncompared implementation
+  would not be caught by this check.
+- token metrics catch textual/structural copying, not influence.
+  the standing disclosure stands: two-team ensures process
+  separation, not memory separation; the claim remains "built
+  under formal clean-room process with disclosed tooling", not
+  "provably uninfluenced".
+- repeat per first-party core before any release claim, per
+  roadmap.

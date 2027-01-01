@@ -7,7 +7,9 @@ slice 3 tools/console landed (see docs/tools.md);
 slice 4 atlas ingestion + llm scenario landed (see docs/atlas.md,
 docs/scenario.md);
 slice 5 library/registry/governance landed (see
-docs/library-registry-governance.md).
+docs/library-registry-governance.md);
+slice 6 nes landed (194/194 tests, derived tier self-reported,
+mappers 0/1/2/3/4/7; see docs/nes.md).
 
 ## how slices work
 
@@ -197,7 +199,16 @@ depends: slices 1-4 shapes stable enough to version.
 - not in slice: payments, accounts beyond what registry
   listing needs, plugin monetization.
 
-## slice 6 — nes core
+## slice 6 — nes core (landed)
+
+landed 2027-01-01: reader spec `b4e1c75`, implementer core with
+mappers 0 nrom, 1 mmc1, 2 uxrom, 3 cnrom, 4 mmc3 (scanline irq),
+7 aorom as declared capabilities, two input ports, battery prg
+ram handshake, 194/194 tests (151 baseline + 43 nes), derived
+accuracy tier self-reported (21 areas, six test-verified).
+details, declared simplifications, and spec defects found:
+`docs/nes.md`. owed residue: real-browser eyeball. stretch (light
+gun, atlas pack, accuracy push) not attempted.
 
 depends: slice 5 not required; can parallel-track after
 slice 2 if capacity allows, roster order still nes before snes.

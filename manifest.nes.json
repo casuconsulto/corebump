@@ -1,0 +1,1004 @@
+{
+  "identity": {
+    "id": "corebump.nes",
+    "name": "corebump nes core",
+    "version": "0.1.0"
+  },
+  "kind": "core",
+  "version": "0.1.0",
+  "contentHash": "9752183a9dba8126d7642de4f3ea65eb1db48f12307cef566405bccf0b933976",
+  "contentFiles": [
+    "src/hash.js",
+    "src/input.js",
+    "src/accuracy.js",
+    "src/nes-state-schema.js",
+    "src/nes-core.js"
+  ],
+  "system": "NES (NTSC)",
+  "behavioralSpecVersion": 1,
+  "mediaFormats": [
+    {
+      "id": "ines-cartridge-image",
+      "extensions": [
+        ".nes"
+      ],
+      "format": "iNES: 16-byte header, optional 512-byte trainer, prg rom in 16 kb units, chr rom in 8 kb units (0 = 8 kb chr ram)",
+      "mapperCapabilities": [
+        {
+          "id": "mapper-0-nrom",
+          "number": 0,
+          "name": "NROM",
+          "prgBanking": "16 kb mirrored at $8000/$c000 or 32 kb straight; other sizes refused by name",
+          "chrBanking": "8 kb chr rom or ram fixed; other chr sizes refused by name",
+          "mirroring": "header horizontal/vertical/four-screen, fixed",
+          "prgRam": "only when the header declares it",
+          "irq": "none",
+          "busConflicts": "not applicable (no registers)"
+        },
+        {
+          "id": "mapper-1-mmc1",
+          "number": 1,
+          "name": "MMC1",
+          "prgBanking": "serial-loaded control/chr/prg registers; 32 kb mode or 16 kb modes with first/last bank fixed",
+          "chrBanking": "one 8 kb bank or two 4 kb banks",
+          "mirroring": "register-controlled: single-screen low/high, vertical, horizontal",
+          "prgRam": "8 kb present by declared choice; prg bank bit 4 disables it",
+          "irq": "none",
+          "busConflicts": "not applicable; consecutive-write suppression unmodeled (declared simplification)"
+        },
+        {
+          "id": "mapper-2-uxrom",
+          "number": 2,
+          "name": "UxROM",
+          "prgBanking": "16 kb bank at $8000 selected by write (full byte modulo bank count), last bank fixed at $c000",
+          "chrBanking": "8 kb chr ram fixed (chr rom mapped read-only when the header supplies it)",
+          "mirroring": "header horizontal/vertical/four-screen, fixed",
+          "prgRam": "only when the header declares it",
+          "irq": "none",
+          "busConflicts": "unmodeled by declaration; written value taken as-is"
+        },
+        {
+          "id": "mapper-3-cnrom",
+          "number": 3,
+          "name": "CNROM",
+          "prgBanking": "fixed like nrom (16 kb mirrored or 32 kb); other sizes refused by name",
+          "chrBanking": "8 kb chr bank selected by write (full byte modulo bank count)",
+          "mirroring": "header horizontal/vertical/four-screen, fixed",
+          "prgRam": "only when the header declares it",
+          "irq": "none",
+          "busConflicts": "unmodeled by declaration; written value taken as-is"
+        },
+        {
+          "id": "mapper-4-mmc3",
+          "number": 4,
+          "name": "MMC3",
+          "prgBanking": "four 8 kb windows, two prg modes (r6/r7 plus fixed second-to-last/last)",
+          "chrBanking": "two 2 kb banks (r0/r1, bit 0 ignored) plus four 1 kb banks (r2-r5), chr inversion swaps halves",
+          "mirroring": "register-controlled vertical/horizontal (inert under four-screen)",
+          "prgRam": "8 kb present by declared choice, gated by $a001 enable/write-protect",
+          "irq": "scanline counter clocked once per rendered scanline by declared model; latch/reload/enable/acknowledge registers",
+          "busConflicts": "not applicable"
+        },
+        {
+          "id": "mapper-7-aorom",
+          "number": 7,
+          "name": "AOROM",
+          "prgBanking": "32 kb bank at $8000 selected by write bits 3:0 modulo bank count",
+          "chrBanking": "8 kb chr ram fixed (chr rom mapped read-only when the header supplies it)",
+          "mirroring": "single-screen page a/b selected by write bit 4",
+          "prgRam": "only when the header declares it",
+          "irq": "none",
+          "busConflicts": "unmodeled by declaration; written value taken as-is"
+        }
+      ],
+      "supportedMappers": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        7
+      ],
+      "absentMappers": "every mapper outside {0, 1, 2, 3, 4, 7} is absent and refused at load by number (unsupported-mapper-<n>); expansion audio, fds, and coprocessors are absent",
+      "refusedHeaders": "nes 2.0 headers refused by name (nes-2.0-header); vs. system and playchoice-10 refused by name; pal-only headers refused by name (ntsc core); malformed, truncated, and trailing-bytes images refused by name",
+      "archaicHeaders": "bytes 12-15 nonzero: mapper high nibble, prg ram size, and tv fields ignored per the format cleanup rule",
+      "bankMasking": "every selected bank number is reduced modulo the number of banks of that size present"
+    }
+  ],
+  "capabilities": {
+    "provided": [
+      {
+        "id": "core.declare",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.load-media",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.set-inputs",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.run-quantum",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.emit-video-audio",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.persistent-storage-handshake",
+        "apiVersion": 1,
+        "mandatory": true,
+        "present": true
+      },
+      {
+        "id": "core.snapshot-restore",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.determinism",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "inspection.state",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "inspection.memory",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mutator.poke",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mutator.reset",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-0-nrom",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-1-mmc1",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-2-uxrom",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-3-cnrom",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-4-mmc3",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-7-aorom",
+        "apiVersion": 1,
+        "mandatory": false
+      }
+    ],
+    "required": []
+  },
+  "linkCable": null,
+  "permissions": {
+    "declared": [],
+    "observed": [],
+    "unusedDeclared": [],
+    "undeclaredUsed": [],
+    "ok": true
+  },
+  "inputSubset": {
+    "port": "controller-1",
+    "extension": null,
+    "fields": [
+      "dpad.up",
+      "dpad.down",
+      "dpad.left",
+      "dpad.right",
+      "button.a",
+      "button.b",
+      "start",
+      "select"
+    ],
+    "manifestHash": "b4e7e122e647f3ed0db35481f66b1c88f69a9ad83cbaa0bed1ee6460cc6a81fd",
+    "sampling": "one input frame per quantum carrying both ports (sixteen declared fields, two packed bytes), held constant for the quantum; controller strobe/shift operates against the held frame",
+    "frameRule": "frames encode only the declared fields, packed bits in canonical declaration order; no unused fields are carried",
+    "ports": [
+      {
+        "id": "controller-1",
+        "extension": null,
+        "fields": [
+          "dpad.up",
+          "dpad.down",
+          "dpad.left",
+          "dpad.right",
+          "button.a",
+          "button.b",
+          "start",
+          "select"
+        ],
+        "manifestHash": "b4e7e122e647f3ed0db35481f66b1c88f69a9ad83cbaa0bed1ee6460cc6a81fd",
+        "frameFieldPrefix": "port1.",
+        "sampling": "one input frame per quantum carrying both ports (sixteen declared fields, two packed bytes), held constant for the quantum; controller strobe/shift operates against the held frame"
+      },
+      {
+        "id": "controller-2",
+        "extension": null,
+        "fields": [
+          "dpad.up",
+          "dpad.down",
+          "dpad.left",
+          "dpad.right",
+          "button.a",
+          "button.b",
+          "start",
+          "select"
+        ],
+        "manifestHash": "497bc977b6c37c1836318be24913c7e6fb287be44d48a9f3a8f1896449ab1d92",
+        "frameFieldPrefix": "port2.",
+        "sampling": "one input frame per quantum carrying both ports (sixteen declared fields, two packed bytes), held constant for the quantum; controller strobe/shift operates against the held frame"
+      }
+    ],
+    "frame": {
+      "port": "controllers",
+      "fields": [
+        "port1.dpad.up",
+        "port1.dpad.down",
+        "port1.dpad.left",
+        "port1.dpad.right",
+        "port1.button.a",
+        "port1.button.b",
+        "port1.start",
+        "port1.select",
+        "port2.dpad.up",
+        "port2.dpad.down",
+        "port2.dpad.left",
+        "port2.dpad.right",
+        "port2.button.a",
+        "port2.button.b",
+        "port2.start",
+        "port2.select"
+      ],
+      "manifestHash": "ab06cfefcc32f15d8618d6aec6361018fda658875d2e59ec1becfc55cdbb72d0",
+      "encoding": "packed-bits-canonical-order-v1, two bytes: port 1 fields then port 2 fields"
+    }
+  },
+  "stateSchema": {
+    "id": "corebump.nes.state",
+    "version": 1,
+    "format": "json-base64-v1",
+    "hashAlgorithm": "sha256-canonical-bytes-v1",
+    "completeness": "complete",
+    "privateExtension": "none; header privateExtension section is present and null",
+    "snapshotPhase": "quantum-boundary-only",
+    "publishedAt": "docs/nes-state-schema.md and src/nes-state-schema.js"
+  },
+  "quantum": {
+    "definition": "one ntsc video frame: 262 scanlines of 341 dots (89342 dots; 89341 on odd frames with background rendering enabled)",
+    "hz": 60.09847552103154,
+    "dots": 89342,
+    "cpuCycles": 29780.666666666668,
+    "boundary": "carried phase: a straddling instruction/dispatch/dma halt completes whole and overshoot dots carry into the next quantum; boundary scanline/dot are snapshot state",
+    "inputSampling": "one sixteen-field input frame per quantum, held constant; a press present in no frame is never observed",
+    "resetEvent": "reset takes effect at a quantum boundary as a recorded mutator event; its 7 cycles are charged into the next quantum. power-on is construction of a fresh machine (shell recreates the instance)"
+  },
+  "video": {
+    "width": 256,
+    "height": 240,
+    "format": "palette-index-6bit-per-pixel",
+    "paletteEntries": 64,
+    "paletteRgb": [
+      [
+        41,
+        41,
+        41
+      ],
+      [
+        69,
+        69,
+        0
+      ],
+      [
+        90,
+        41,
+        0
+      ],
+      [
+        98,
+        12,
+        12
+      ],
+      [
+        90,
+        0,
+        41
+      ],
+      [
+        69,
+        0,
+        69
+      ],
+      [
+        41,
+        0,
+        90
+      ],
+      [
+        12,
+        12,
+        98
+      ],
+      [
+        0,
+        41,
+        90
+      ],
+      [
+        0,
+        69,
+        69
+      ],
+      [
+        0,
+        90,
+        41
+      ],
+      [
+        12,
+        98,
+        12
+      ],
+      [
+        41,
+        90,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        97,
+        97,
+        97
+      ],
+      [
+        135,
+        135,
+        21
+      ],
+      [
+        163,
+        97,
+        31
+      ],
+      [
+        173,
+        59,
+        59
+      ],
+      [
+        163,
+        31,
+        97
+      ],
+      [
+        135,
+        21,
+        135
+      ],
+      [
+        97,
+        31,
+        163
+      ],
+      [
+        59,
+        59,
+        173
+      ],
+      [
+        31,
+        97,
+        163
+      ],
+      [
+        21,
+        135,
+        135
+      ],
+      [
+        31,
+        163,
+        97
+      ],
+      [
+        59,
+        173,
+        59
+      ],
+      [
+        97,
+        163,
+        31
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        158,
+        158,
+        158
+      ],
+      [
+        196,
+        196,
+        82
+      ],
+      [
+        224,
+        158,
+        92
+      ],
+      [
+        234,
+        120,
+        120
+      ],
+      [
+        224,
+        92,
+        158
+      ],
+      [
+        196,
+        82,
+        196
+      ],
+      [
+        158,
+        92,
+        224
+      ],
+      [
+        120,
+        120,
+        234
+      ],
+      [
+        92,
+        158,
+        224
+      ],
+      [
+        82,
+        196,
+        196
+      ],
+      [
+        92,
+        224,
+        158
+      ],
+      [
+        120,
+        234,
+        120
+      ],
+      [
+        158,
+        224,
+        92
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        219,
+        219,
+        219
+      ],
+      [
+        247,
+        247,
+        164
+      ],
+      [
+        255,
+        219,
+        171
+      ],
+      [
+        255,
+        192,
+        192
+      ],
+      [
+        255,
+        171,
+        219
+      ],
+      [
+        247,
+        164,
+        247
+      ],
+      [
+        219,
+        171,
+        255
+      ],
+      [
+        192,
+        192,
+        255
+      ],
+      [
+        171,
+        219,
+        255
+      ],
+      [
+        164,
+        247,
+        247
+      ],
+      [
+        171,
+        255,
+        219
+      ],
+      [
+        192,
+        255,
+        192
+      ],
+      [
+        219,
+        255,
+        171
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    "paletteNote": "shell presentation approximation generated from hue/luminance steps; the core emits 6-bit palette indices and claims no master palette"
+  },
+  "audio": {
+    "sampleRate": 48000,
+    "channels": 1,
+    "mapping": "nes-nonlinear-dac-approx-unipolar-int16-v1",
+    "sampleFormat": "int16-unipolar",
+    "sampling": "point sampling of the declared nonlinear dac approximation at 48000 hz, quantized to unipolar int16 [0, 32767]; no analog filtering"
+  },
+  "persistentStorage": {
+    "present": true,
+    "handshake": "when the header battery bit is set, the core exposes the prg ram bytes (8192) plus a dirty signal; the shell owns storage, namespaces bytes by rom hash, and supplies initial bytes of exactly the declared size at load. volatile prg ram (battery bit clear) is snapshot state only and declares no persistent bytes",
+    "battery": "declared per cartridge in the load result and snapshot header",
+    "snapshotRule": "snapshots carry prg ram contents; restoring does not by itself mark persistent bytes dirty, the first subsequent cpu write that changes prg ram does",
+    "trainer": "a present trainer is loaded into prg ram at $7000-$71ff at power-on, after persistent bytes are supplied (trainer wins in its range)"
+  },
+  "quirks": null,
+  "declarations": {
+    "bootState": "declared power-on state: a=x=y=0, sp=$fd, normalized p=$24, pc from reset vector, ram/prg ram/chr ram/nametable/palette/oam zeroed (persistent bytes and trainer excepted), ppu control/mask 0, apu silent with frame counter in 4-step mode and irq inhibited, frame parity even",
+    "faultModel": "unofficial-opcode only: deterministic fault recording opcode and pc, pc does not advance, cpu execution stops, ppu/apu time free-runs to each quantum boundary; only power-on construction or a reset event clears it",
+    "snapshotPhase": "quantum-boundary only",
+    "snapshotCompleteness": "complete; no core-private extension",
+    "stateSchemaVersion": 1,
+    "errorSurface": "thrown Error with a stable code string; rejected loads and restores name their reason (cartridge refusals carry the refusal name) and do not mutate the machine",
+    "timingModel": "instruction-granular against a dot counter: bus effects land as a unit, then ppu/apu time advances by the cycle count applying scheduled events in order; scanline-granularity rendering",
+    "mappers": [
+      {
+        "id": "mapper-0-nrom",
+        "number": 0,
+        "name": "NROM",
+        "prgBanking": "16 kb mirrored at $8000/$c000 or 32 kb straight; other sizes refused by name",
+        "chrBanking": "8 kb chr rom or ram fixed; other chr sizes refused by name",
+        "mirroring": "header horizontal/vertical/four-screen, fixed",
+        "prgRam": "only when the header declares it",
+        "irq": "none",
+        "busConflicts": "not applicable (no registers)"
+      },
+      {
+        "id": "mapper-1-mmc1",
+        "number": 1,
+        "name": "MMC1",
+        "prgBanking": "serial-loaded control/chr/prg registers; 32 kb mode or 16 kb modes with first/last bank fixed",
+        "chrBanking": "one 8 kb bank or two 4 kb banks",
+        "mirroring": "register-controlled: single-screen low/high, vertical, horizontal",
+        "prgRam": "8 kb present by declared choice; prg bank bit 4 disables it",
+        "irq": "none",
+        "busConflicts": "not applicable; consecutive-write suppression unmodeled (declared simplification)"
+      },
+      {
+        "id": "mapper-2-uxrom",
+        "number": 2,
+        "name": "UxROM",
+        "prgBanking": "16 kb bank at $8000 selected by write (full byte modulo bank count), last bank fixed at $c000",
+        "chrBanking": "8 kb chr ram fixed (chr rom mapped read-only when the header supplies it)",
+        "mirroring": "header horizontal/vertical/four-screen, fixed",
+        "prgRam": "only when the header declares it",
+        "irq": "none",
+        "busConflicts": "unmodeled by declaration; written value taken as-is"
+      },
+      {
+        "id": "mapper-3-cnrom",
+        "number": 3,
+        "name": "CNROM",
+        "prgBanking": "fixed like nrom (16 kb mirrored or 32 kb); other sizes refused by name",
+        "chrBanking": "8 kb chr bank selected by write (full byte modulo bank count)",
+        "mirroring": "header horizontal/vertical/four-screen, fixed",
+        "prgRam": "only when the header declares it",
+        "irq": "none",
+        "busConflicts": "unmodeled by declaration; written value taken as-is"
+      },
+      {
+        "id": "mapper-4-mmc3",
+        "number": 4,
+        "name": "MMC3",
+        "prgBanking": "four 8 kb windows, two prg modes (r6/r7 plus fixed second-to-last/last)",
+        "chrBanking": "two 2 kb banks (r0/r1, bit 0 ignored) plus four 1 kb banks (r2-r5), chr inversion swaps halves",
+        "mirroring": "register-controlled vertical/horizontal (inert under four-screen)",
+        "prgRam": "8 kb present by declared choice, gated by $a001 enable/write-protect",
+        "irq": "scanline counter clocked once per rendered scanline by declared model; latch/reload/enable/acknowledge registers",
+        "busConflicts": "not applicable"
+      },
+      {
+        "id": "mapper-7-aorom",
+        "number": 7,
+        "name": "AOROM",
+        "prgBanking": "32 kb bank at $8000 selected by write bits 3:0 modulo bank count",
+        "chrBanking": "8 kb chr ram fixed (chr rom mapped read-only when the header supplies it)",
+        "mirroring": "single-screen page a/b selected by write bit 4",
+        "prgRam": "only when the header declares it",
+        "irq": "none",
+        "busConflicts": "unmodeled by declaration; written value taken as-is"
+      }
+    ],
+    "knownAbsences": "unofficial opcodes, pal/dendy timing, mappers outside {0, 1, 2, 3, 4, 7}, expansion audio, fds, coprocessors, zapper/light gun and specialized peripherals, four-player adapters, vs. system, playchoice-10, nes 2.0 headers, bus conflicts, open-bus reads (declared 0)",
+    "mutatorPoke": "poke-memory writes through the ordinary cpu write path at a quantum boundary (mapper/ppu/apu side effects apply); poke-register indices 0..5 are a x y sp p pc (p normalized, pc 16-bit)",
+    "specDefects": "quantum overshoot bound does not cover a straddling dma halt (carried phase + in-progress frame buffer are state); apu enable bits are state because length-load gating needs them at length 0; accuracy area count in the spec table is 21, not 20"
+  },
+  "accuracy": {
+    "derivationVersion": 1,
+    "derivationRule": "weakest-area: derived tier is the weakest effective per-area label; an area with known failures is capped at self-reported; playability is separate and never feeds the tier",
+    "areas": [
+      {
+        "id": "cpu-semantics",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs executes every official opcode at least once and checks flag corners (adc/sbc overflow, bit, cmp), addressing wraps (zero-page indexed, izx, izy pointer), the jmp indirect page bug, stack order, brk vs irq pushed b bit, and binary adc after sed, against hand-authored programs. unofficial opcodes fault deterministically by declaration and open-bus reads return 0, so the area is capped self-reported per the spec.",
+        "knownFailures": [
+          "unofficial opcodes fault instead of executing",
+          "open-bus reads return declared 0",
+          "read-modify-write performs one write, no hardware dummy write"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "cpu-timing",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs checks page-cross cycle addition for indexed loads, no addition for stores and read-modify-write, branch taken/not-taken/page-cross counts, and the 513/514-cycle oam dma halt by parity, via the cycle counter. bus effects land at instruction boundaries, not on their hardware cycle, so the area is self-reported.",
+        "knownFailures": [
+          "instruction-boundary ordering of bus effects vs ppu/apu time",
+          "dmc fetch stall is a fixed 4 cycles at an instruction boundary",
+          "oam dma source reads apply side effects before halt-cycle events"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "interrupts",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs checks nmi on vblank with enable on and off, nmi asserted by enabling during vblank, frame-counter irq with inhibit on and off and $4015 read clearing, mmc3 irq, dmc irq, nmi-over-irq priority at a boundary, and the i flag masking irq but not nmi. polling is at instruction boundaries only, so the area is self-reported.",
+        "knownFailures": [
+          "interrupt polling at instruction boundaries; no cli/sei/plp/rti one-instruction delay",
+          "no nmi hijack of brk/irq dispatch",
+          "no vblank-set race windows"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "ppu-rendering",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs asserts pixel-exact background tile/attribute/palette composition, backdrop through transparent pixels, scroll set in vblank, horizontal wrap into the adjacent nametable, vertical scroll across the 29/30-tile boundary, a mid-frame $2006 split, greyscale masking, and left-column clipping on hand-authored fixtures. rendering is scanline-granular and color emphasis is stored but not applied to emitted indices, so the area is self-reported.",
+        "knownFailures": [
+          "scanline-granularity rendering; within-line scroll/palette changes unmodeled",
+          "color emphasis stored, not applied to emitted palette indices",
+          "rendering-disabled picture is always backdrop $3f00",
+          "$2007 access during rendering does only the declared increment"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "ppu-timing",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs checks vblank set/clear scanlines, nmi timing relative to the frame, the odd-frame dot skip with background enabled and disabled, and quantum dot totals with carried phase. events apply at instruction boundaries and sprite flags set per scanline, so the area is self-reported.",
+        "knownFailures": [
+          "ppu events applied at instruction boundaries",
+          "sprite 0 hit and overflow set at scanline render, not at the hit dot"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "sprites",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs checks 8x8 and 8x16 sprites, flips, priority bit both ways, lower-index wins, 9th-sprite overflow and not-drawn, and sprite 0 hit set plus its non-set cases (x=255, left-clipped, one layer disabled, transparent overlap). the hardware overflow diagonal bug is not modeled, so the area is self-reported.",
+        "knownFailures": [
+          "sprite overflow uses the correct count, not the hardware diagonal-fetch bug",
+          "oam read/write during rendering is plain, not corrupted",
+          "sprite evaluation always starts at sprite 0 regardless of oam address (spec gap)"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "apu-channels",
+        "label": "test-verified",
+        "evidence": "tests/nes-core.test.mjs programs each channel and checks duty alternation, envelope decay, constant volume, length-counter expiry silencing, sweep up/down with the pulse1/pulse2 negate difference and sweep muting, triangle linear counter and held output level, noise lfsr spot values in both modes, dmc playback from a known sample with loop, irq at end, direct load, and $4015 read bits and clearing rules, against the behavioral spec.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "apu-timing",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs checks frame-counter quarter/half effects on envelopes and length counters, 5-step immediate clocks and no irq, and deterministic sample-block length per quantum. sequence offsets are the spec declared model values and the $4017 write reset applies immediately, so the area is self-reported.",
+        "knownFailures": [
+          "frame-counter sequence offsets are declared model values, cycle-exactness unverified (spec gap)",
+          "$4017 write reset has no 3-4 cycle hardware delay",
+          "dmc stall fixed at 4 cycles at a boundary"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "apu-output",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs checks nonzero/silent channel output under register programming, silence at the declared dc value, and deterministic 48 khz mono int16 sample blocks. mixing is the declared nonlinear approximation with point sampling and no analog filtering, so the area is self-reported by declaration.",
+        "knownFailures": [
+          "declared nonlinear dac approximation, point sampling, no high/low-pass filtering",
+          "unipolar int16 output; dc offsets pass through",
+          "ultrasonic triangle periods point-sampled and can alias"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "mapper-0-nrom",
+        "label": "test-verified",
+        "evidence": "tests/nes-core.test.mjs checks 16 kb prg mirroring, 32 kb straight mapping, fixed chr, header mirroring, and named refusal of other prg/chr sizes on hand-authored images.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "mapper-1-mmc1",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs checks serial loading including bit-7 reset mid-sequence, all prg modes, both chr modes, single-screen mirroring select, and the prg ram disable bit. consecutive-write suppression and large-prg variants are unmodeled, so the area is self-reported.",
+        "knownFailures": [
+          "mmc1 consecutive-write suppression unmodeled",
+          "large-prg variants (surom/sxrom) and boards where prg bank bit 4 is not prg-ram-disable unmodeled (spec gap)"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "mapper-2-uxrom",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs checks bank switching at $8000 with the last bank fixed at $c000 and bank masking modulo the image. bus conflicts are unmodeled, so the area is self-reported.",
+        "knownFailures": [
+          "bus conflicts unmodeled; written value taken as-is"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "mapper-3-cnrom",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs checks 8 kb chr bank switching over fixed prg and bank masking modulo the image. bus conflicts are unmodeled, so the area is self-reported.",
+        "knownFailures": [
+          "bus conflicts unmodeled; written value taken as-is"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "mapper-4-mmc3",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs checks both prg modes, chr inversion both ways with 1 kb and 2 kb banks, mirroring write, prg ram enable/protect, and irq latch counts (n, 0, reload request) with rendering on and off. the irq counter is clocked once per rendered scanline by declaration, not by a12 edges, so the area is self-reported.",
+        "knownFailures": [
+          "mmc3 irq clocked once per rendered scanline; a12 edge detail, $2007-driven edges, and low-time filter unmodeled",
+          "mmc3 irq revision differences unverified (spec gap)"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "mapper-7-aorom",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs checks 32 kb bank switching and single-screen page select. bus conflicts are unmodeled, so the area is self-reported.",
+        "knownFailures": [
+          "bus conflicts unmodeled; written value taken as-is"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "cartridge-format",
+        "label": "test-verified",
+        "evidence": "tests/nes-core.test.mjs checks header validation and every named refusal (bad magic, truncated, trailing bytes, nes 2.0, vs. system, playchoice-10, pal-only, unsupported mapper by number, oversized prg ram), archaic-header cleanup, trainer load address, battery prg ram round-trip through the persistent handshake, and volatile prg ram zeroed at power-on.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "input",
+        "label": "test-verified",
+        "evidence": "tests/nes-core.test.mjs and tests/nes-runtime.test.mjs check the full 8-button shift sequence on both ports in declared order, 1s after 8 reads, strobe-high reads returning a repeatedly, re-strobe mid-sequence, opposite directions passed through, frames carrying only the sixteen declared fields with undeclared fields refused, and extra base-pad buttons unserved. controller upper read bits are declared 0 with no four-player signature bits, per the spec simplification that keeps this area test-verified for the declared behavior.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "boot-state",
+        "label": "self-reported",
+        "evidence": "tests/nes-core.test.mjs checks declared power-on register/ram values, first frame parity, and reset preserving ram and mapper state while clearing the named registers. zeroed ram and the other declared choices are not hardware claims, and ppu register write suppression after power-on/reset is unmodeled, so the area is self-reported.",
+        "knownFailures": [
+          "power-on ram zeroed by declared choice",
+          "ppu register write suppression after power-on/reset unmodeled",
+          "apu frame counter power-on state and reset mode-bit behavior are declared choices (spec gap)",
+          "vblank flag state across reset unchanged by declared choice (spec gap)"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "snapshot-state",
+        "label": "test-verified",
+        "evidence": "tests/nes-runtime.test.mjs verifies snapshot/restore round-trip byte equality, restore-continue hash-equal against a never-stopped run, tampered and non-canonical snapshots rejected without mutation, wrong-rom-hash snapshots refused, and no unlabeled private extension in the schema.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "determinism-replay",
+        "label": "test-verified",
+        "evidence": "tests/nes-runtime.test.mjs verifies hash-identical state at every quantum across two runs of the fixture input script and bit-exact replay from rom plus input log including a mutator event and a reset event, with a wrong rom rejected.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "known-absences",
+        "label": "self-reported",
+        "evidence": "declared absences, each named and refusal/fault tested in tests/nes-core.test.mjs: unofficial opcodes (deterministic fault), pal/dendy timing, mappers outside {0, 1, 2, 3, 4, 7}, expansion audio, fds and coprocessors, zapper/light gun and other specialized peripherals, vs. system and playchoice-10, nes 2.0 headers, bus conflicts, open-bus reads. the absence list itself is a declaration, so the area is self-reported.",
+        "knownFailures": [
+          "unofficial opcodes, pal, unsupported mappers, expansion audio, specialized peripherals, and nes 2.0 are absent by declaration"
+        ],
+        "effectiveLabel": "self-reported"
+      }
+    ],
+    "derivedTier": "self-reported",
+    "playability": {
+      "label": "self-reported",
+      "evidence": "the hand-authored fixture roms in fixtures/ (one per mapper in the named set) run, draw background and sprites, sound a tone, bank, write battery prg ram, and respond to both controllers under the deterministic input script in tests, including in the offline bundle headless. real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed."
+    }
+  },
+  "determinism": {
+    "guaranteed": true,
+    "statement": "same cartridge image, same initial persistent bytes, same declared configuration, and same sequence of input frames and recorded events produce identical state at every quantum boundary, every emitted frame, and every emitted sample block, across runs and across snapshot/restore. no wall clock, no host randomness, no rendering or audio device state is an input; floating point is confined to sample quantization and never feeds machine state."
+  },
+  "provenance": {
+    "attestations": {
+      "implementer": "built from the nes behavioral spec and the platform spec only; spec gaps and defects found (accuracy area count, dma straddle overshoot bound, apu enable bits in state, sample count approximation) were resolved as declared choices in docs/nes.md, not by consulting reference code",
+      "reader": "behavioral spec published reader-side at commit b4e1c75; its sources section states no existing implementation was consulted for that version"
+    },
+    "behavioralSpec": {
+      "commit": "b4e1c75",
+      "path": "docs/nes-behavioral-spec.md",
+      "side": "reader team",
+      "version": 1
+    },
+    "exclusions": [
+      "no existing nes or emulator implementation was fetched, read, or consulted by the implementer team",
+      "no reference code, reader notes, or code structure from any implementation was used",
+      "no boot rom code or bytes exist for this system and none were embedded",
+      "no copyrighted roms; the fixture roms are hand-authored and generated by tools/make-nes-fixture.mjs"
+    ],
+    "modelInvolvement": "the implementer team is an llm agent (Muse Spark, via Muse) working under the formal two-team clean-room process. two-team ensures process separation, not memory separation; models may carry emulator code in weights. mitigations: spec-driven implementation from the two named sources only, declared choices where the specs leave implementer choice, and this disclosure. the truthful claim is built under formal clean-room process with disclosed tooling, not provably uninfluenced. similarity check run 2027-01-01, see docs/provenance-similarity.md.",
+    "platformSpec": {
+      "path": "specs/corebump.md (platform design spec, formalized 2027-01-01)"
+    },
+    "regime": "formal two-team clean-room",
+    "similarityCheck": {
+      "doc": "docs/provenance-similarity.md",
+      "references": [
+        "bfirsh/jsnes",
+        "takahirox/nes-js",
+        "fredericcambon/nes",
+        "bokuweb/flownes"
+      ],
+      "result": "raw 8-gram jaccard <= 0.0038 vs all four; longest raw run 74 duty-sequence hardware table, next 25 loopy fine-y increment formula; exact shared lines are dispatch headers, trivial returns, duty rows, opcode case labels. no concerning matches. limits named in doc.",
+      "run": "2027-01-01",
+      "status": "done"
+    },
+    "sources": [
+      "reader-side nes (ntsc) behavioral spec version 1 (commit b4e1c75)",
+      "corebump platform design spec"
+    ],
+    "testResults": {
+      "command": "node --test",
+      "fail": 0,
+      "note": "counts recorded at manifest generation time for slice 6 (151 baseline + 43 nes tests); rerun the command for current evidence",
+      "pass": 194,
+      "tests": 194
+    },
+    "logHash": "3a695a0a52d09ca9e4ce2cc3118d2dd9e499ef6c881be18dec23a20892b91e6b"
+  },
+  "license": {
+    "declared": "mpl-2.0 base + network clause + copyleft-list ratchet",
+    "note": "construction per the corebump platform spec: core code must remain an open source offering, adaptations sharealike, separate works built on top not captured, network-interaction clause applies to the core. a lawyer read is owed before license text governs a real release; see LICENSE.md."
+  },
+  "dependencies": [],
+  "registry": {
+    "reviewState": "unreviewed"
+  },
+  "signature": {
+    "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
+    "algorithm": "sha256-canonical-json-v1",
+    "value": "5db6e9bd09c6fa965cd24216479c7637640321b64e705133557ad7d6968f961e"
+  }
+}

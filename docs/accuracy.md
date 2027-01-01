@@ -90,3 +90,50 @@ rom runs, draws, sounds a tone, banks, writes cartridge ram, and
 responds to joypad input under the deterministic input script in
 tests, including in the offline bundle headless. real-browser
 drag/play/save/reopen/resume eyeball is named residue.
+
+## nes (ntsc) core areas, slice 6
+
+the machine-readable declaration is `NES_ACCURACY_AREAS` in
+`src/accuracy.js`; the shell and `manifest.nes.json` display it
+with per-area labels next to the derived tier. areas follow the
+reader behavioral spec's accuracy table, which lists 21 areas
+(the slice brief said 20; the spec table wins, declared in
+`docs/nes.md`). any area with a non-empty known-failures list is
+capped at `self-reported` by derivation rule v1.
+
+| area | label | why |
+| --- | --- | --- |
+| cpu-semantics | self-reported | every official opcode executed once, flag corners, wraps, jmp page bug tested; unofficial opcodes fault by declaration, open-bus reads 0, no dummy write |
+| cpu-timing | self-reported | page-cross/branch counts and dma 513/514 parity tested; bus effects land at instruction boundaries |
+| interrupts | self-reported | nmi/frame/mmc3/dmc irq, priority, i masking tested; boundary polling only, no delay/hijack/race windows |
+| ppu-rendering | self-reported | pixel-exact background/scroll/clipping/greyscale tested; scanline-granular, emphasis stored not applied |
+| ppu-timing | self-reported | vblank, odd-frame skip, carried phase tested; events at boundaries, sprite flags per scanline |
+| sprites | self-reported | 8x8/8x16, flips, priority, overflow, sprite-0 set/non-set tested; no diagonal overflow bug |
+| apu-channels | test-verified | duty, envelope, length, sweep incl. negate difference and muting, triangle linear/held, noise lfsr both modes, dmc playback/loop/irq/direct load, $4015 rules tested |
+| apu-timing | self-reported | quarter/half effects and 5-step behavior tested; sequence offsets are declared model values, $4017 reset immediate |
+| apu-output | self-reported | deterministic 48 khz blocks and silence dc tested; declared nonlinear approximation, point sampling, no filtering |
+| mapper-0-nrom | test-verified | 16 kb mirror, 32 kb straight, size refusals tested |
+| mapper-1-mmc1 | self-reported | serial incl. bit-7 reset, prg/chr modes, mirroring, prg ram disable tested; consecutive-write suppression and large-prg variants unmodeled |
+| mapper-2-uxrom | self-reported | bank switch, fixed last, masking tested; bus conflicts unmodeled |
+| mapper-3-cnrom | self-reported | chr bank switch, masking tested; bus conflicts unmodeled |
+| mapper-4-mmc3 | self-reported | prg modes, chr inversion, mirroring, prg ram protect, irq latch counts tested; irq clocked per scanline, not a12 |
+| mapper-7-aorom | self-reported | 32 kb bank switch and page select tested; bus conflicts unmodeled |
+| cartridge-format | test-verified | every named refusal, archaic cleanup, trainer, battery round-trip, volatile ram tested |
+| input | test-verified | both ports' shift sequences, strobe behavior, declared-fields-only frames, unserved extra buttons tested |
+| boot-state | self-reported | declared power-on/reset values tested; zeroed ram is a declared choice, write suppression unmodeled |
+| snapshot-state | test-verified | round-trip byte equality, restore-continue hash equality, tamper rejection without mutation tested |
+| determinism-replay | test-verified | two-run hash equality every quantum, replay with mutator and reset events, wrong rom rejected |
+| known-absences | self-reported | absences declared and refusal/fault tested; the list itself is a declaration |
+
+derived tier for slice 6: `self-reported`, because most areas are
+capped by the spec's own declared simplifications and the weakest
+area wins. six areas are `test-verified` (apu-channels,
+mapper-0-nrom, cartridge-format, input, snapshot-state,
+determinism-replay). no area claims `cycle-verified`.
+
+playability, separately: `self-reported`. the hand-authored
+fixture roms (one per mapper) run, draw, sound, bank, write
+battery ram, and respond to both controllers under the
+deterministic input script in tests, including in the offline
+bundle headless. real-browser drag/play/save/reopen/resume
+eyeball is named residue.
