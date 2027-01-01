@@ -110,10 +110,13 @@ test('snapshot v3 round-trip byte equality and restore-continue 60 quanta, both 
 });
 
 test('snapshot during gdma halt and speed-switch stall straddling the boundary', () => {
-  // gdma 128 blocks armed at ly 153: halt crosses the boundary.
+  // gdma 128 blocks armed at ly 152: halt crosses the boundary.
+  // (ly 153 reads back 153 for only its first 4 dots, then 0, so a
+  // 32-dot polling loop waiting on 153 is a phase lottery; 152 is a
+  // full line and the 4096-dot halt still straddles the boundary.)
   const { bytes: gdmaCode } = assembleGameboy([
     { label: 'waitLy' },
-    [0xf0, 0x44, 0xfe, 0x99],
+    [0xf0, 0x44, 0xfe, 0x98],
     { jr: 'waitLy', opcode: 0x20 },
     [0x3e, 0xc1, 0xe0, 0x51, 0x3e, 0x00, 0xe0, 0x52],
     [0x3e, 0x00, 0xe0, 0x53, 0x3e, 0x00, 0xe0, 0x54],
