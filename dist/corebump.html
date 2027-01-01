@@ -1811,6 +1811,18 @@ function createTouchKeypadState() {
   return state;
 }
 
+// bundled fixture picker (slice 0.5 stretch): rights-clean roms that
+// ship in the bundle so first run needs no rom hunt. hand-authored
+// only; no copyrighted roms, ever.
+const BUNDLED_FIXTURES = [
+  {
+    id: 'corebump.fixture.chip8',
+    name: 'fixture.ch8',
+    label: 'bundled fixture (sprite, arrow/wasd or 4/6/2/8)',
+    bytes: FIXTURE_ROM_BYTES,
+  },
+];
+
 const SHELL_SAVE_LATEST_KEY = 'corebump.save.latest';
 
 function shellSaveKey(romHash) {
@@ -1887,13 +1899,19 @@ function createShell(root, options = {}) {
   const fileInput = shellElement('input');
   fileInput.type = 'file';
   fileInput.accept = '.ch8';
+  const fixturePicker = shellElement('select', 'corebump-fixture-picker');
+  for (const fixture of BUNDLED_FIXTURES) {
+    const option = shellElement('option', null, fixture.label);
+    option.value = fixture.id;
+    fixturePicker.append(option);
+  }
   const fixtureButton = shellElement('button', null, 'load fixture rom');
   const pauseButton = shellElement('button', null, 'pause');
   const stepButton = shellElement('button', null, 'step one quantum');
   const saveButton = shellElement('button', null, 'save to local storage');
   const resumeButton = shellElement('button', null, 'resume saved session');
   const clearButton = shellElement('button', null, 'clear saved session');
-  controls.append(fileInput, fixtureButton, pauseButton, stepButton, saveButton, resumeButton, clearButton);
+  controls.append(fileInput, fixturePicker, fixtureButton, pauseButton, stepButton, saveButton, resumeButton, clearButton);
   const keyboardHint = shellElement(
     'p',
     'corebump-hint',
@@ -2096,7 +2114,11 @@ function createShell(root, options = {}) {
     return true;
   }
 
-  fixtureButton.addEventListener('click', () => loadRomBytes(FIXTURE_ROM_BYTES, 'fixture.ch8'));
+  fixtureButton.addEventListener('click', () => {
+    const fixture = BUNDLED_FIXTURES.find((entry) => entry.id === fixturePicker.value)
+      ?? BUNDLED_FIXTURES[0];
+    loadRomBytes(fixture.bytes, fixture.name);
+  });
   pauseButton.addEventListener('click', () => {
     running = !running;
     pauseButton.textContent = running ? 'pause' : 'resume';
