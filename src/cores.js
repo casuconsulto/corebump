@@ -1,0 +1,124 @@
+// core registry: the data the generic runtime, assembly profile, and
+// shell run every core from. adding a core is adding a descriptor
+// here; presentation, input, media routing, and control surfaces are
+// descriptor data, never per-system shell code paths.
+
+import {
+  CHIP8_CORE_ID,
+  CHIP8_CORE_VERSION,
+  Chip8Core,
+  chip8Declaration,
+} from './chip8-core.js';
+import {
+  GAMEBOY_CORE_ID,
+  GAMEBOY_CORE_VERSION,
+  GameboyCore,
+  gameboyDeclaration,
+} from './gameboy-core.js';
+import { CHIP8_INPUT_MANIFEST, GAMEBOY_INPUT_MANIFEST } from './input.js';
+
+const CHIP8_KEYBOARD = {
+  Digit1: 'key.1', Digit2: 'key.2', Digit3: 'key.3', Digit4: 'key.c',
+  KeyQ: 'key.4', KeyW: 'key.5', KeyE: 'key.6', KeyR: 'key.d',
+  KeyA: 'key.7', KeyS: 'key.8', KeyD: 'key.9', KeyF: 'key.e',
+  KeyZ: 'key.a', KeyX: 'key.0', KeyC: 'key.b', KeyV: 'key.f',
+};
+
+const CHIP8_TOUCH_LAYOUT = [
+  ['1', '2', '3', 'c'],
+  ['4', '5', '6', 'd'],
+  ['7', '8', '9', 'e'],
+  ['a', '0', 'b', 'f'],
+].map((row) => row.map((key) => ({ field: `key.${key}`, label: key })));
+
+const GAMEBOY_KEYBOARD = {
+  ArrowUp: 'dpad.up',
+  ArrowDown: 'dpad.down',
+  ArrowLeft: 'dpad.left',
+  ArrowRight: 'dpad.right',
+  KeyW: 'dpad.up',
+  KeyS: 'dpad.down',
+  KeyA: 'dpad.left',
+  KeyD: 'dpad.right',
+  KeyX: 'button.a',
+  KeyK: 'button.a',
+  KeyZ: 'button.b',
+  KeyJ: 'button.b',
+  Enter: 'start',
+  ShiftLeft: 'select',
+  ShiftRight: 'select',
+};
+
+const GAMEBOY_TOUCH_LAYOUT = [
+  [{ field: 'dpad.up', label: 'up' }],
+  [
+    { field: 'dpad.left', label: 'left' },
+    { field: 'dpad.right', label: 'right' },
+  ],
+  [{ field: 'dpad.down', label: 'down' }],
+  [
+    { field: 'button.b', label: 'b' },
+    { field: 'button.a', label: 'a' },
+  ],
+  [
+    { field: 'select', label: 'select' },
+    { field: 'start', label: 'start' },
+  ],
+];
+
+export const CORE_REGISTRY = [
+  {
+    id: CHIP8_CORE_ID,
+    version: CHIP8_CORE_VERSION,
+    name: 'corebump chip-8 core',
+    system: 'CHIP-8',
+    inputManifest: CHIP8_INPUT_MANIFEST,
+    mediaExtensions: ['.ch8'],
+    fixtureId: 'corebump.fixture.chip8',
+    declaration: chip8Declaration,
+    create: (config = {}) => new Chip8Core({
+      profile: config.profile ?? 'vip',
+      seed: config.seed,
+    }),
+    defaultConfig: { profile: 'vip' },
+    configFromSessionHeader: (header) => ({ profile: header.profile, seed: header.seed }),
+    controls: {
+      keyboard: CHIP8_KEYBOARD,
+      touchLayout: CHIP8_TOUCH_LAYOUT,
+      hint: 'keyboard keypad rows: 1234 / qwer / asdf / zxcv map to 123c / 456d / 789e / a0bf. fixture rom: 4/6 move x, 2/8 move y, any key counts.',
+    },
+  },
+  {
+    id: GAMEBOY_CORE_ID,
+    version: GAMEBOY_CORE_VERSION,
+    name: 'corebump game boy core',
+    system: 'Game Boy (DMG)',
+    inputManifest: GAMEBOY_INPUT_MANIFEST,
+    mediaExtensions: ['.gb', '.gbc'],
+    fixtureId: 'corebump.fixture.gameboy',
+    declaration: gameboyDeclaration,
+    create: () => new GameboyCore(),
+    defaultConfig: {},
+    configFromSessionHeader: () => ({}),
+    controls: {
+      keyboard: GAMEBOY_KEYBOARD,
+      touchLayout: GAMEBOY_TOUCH_LAYOUT,
+      hint: 'keyboard: arrows or wasd for the d-pad, x for a, z for b, enter for start, shift for select. fixture rom: right/left move the sprite, a counts presses.',
+    },
+  },
+];
+
+export function coreDescriptor(coreId) {
+  return CORE_REGISTRY.find((descriptor) => descriptor.id === coreId) ?? null;
+}
+
+export function coreDescriptorForMediaName(name) {
+  const lower = String(name ?? '').toLowerCase();
+  return CORE_REGISTRY.find(
+    (descriptor) => descriptor.mediaExtensions.some((extension) => lower.endsWith(extension)),
+  ) ?? null;
+}
+
+export function coreDescriptorForFixture(fixtureId) {
+  return CORE_REGISTRY.find((descriptor) => descriptor.fixtureId === fixtureId) ?? null;
+}

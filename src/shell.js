@@ -1,26 +1,38 @@
 // plain dom shell wrapping the runtime: canvas rendering, keyboard
-// and touch control surfaces translating into keypad frames, drag and
-// drop rom loading, localstorage save/resume, accuracy and atlas
-// inspection panels. the shell owns storage and pacing; the core and
-// runtime know nothing about the dom.
+// and touch control surfaces translating into declared input frames,
+// drag and drop rom loading, localstorage save/resume and persistent
+// storage pickup, accuracy and atlas inspection panels. the shell
+// owns storage and pacing; cores and runtime know nothing about the
+// dom.
 //
-// save/resume honesty note: chip-8 declares no persistent storage, so
-// the shell save is rom bytes + snapshot + session event log in local
-// storage, namespaced by rom hash. that is a shell library feature
-// built on the snapshot capability, not a persistent-storage
-// handshake, and it is labeled as such in the ui.
+// the shell is generic over cores: media routing by extension,
+// fixture picker, presentation (dimensions, palette, quantum rate,
+// audio channels), control surfaces (keyboard map, touch layout,
+// hint), accuracy display, and persistent-storage handling all come
+// from core descriptor and declaration data (src/cores.js). there
+// are no per-system shell code paths; a new core is a new descriptor.
+//
+// save/resume honesty note: the shell save is rom bytes + snapshot +
+// session event log in local storage, namespaced by rom hash, plus
+// the persistent-storage handshake bytes when the cartridge has ram.
+// cores without persistent storage declare that absence and the save
+// is labeled as a shell library feature built on snapshots.
 
-import { chip8AccuracyDeclaration } from './accuracy.js';
 import { FIXTURE_ATLAS_PACK, readAtlasEntryFromSnapshot, readAtlasEntryLive } from './atlas.js';
 import { DEFAULT_ASSEMBLY_PROFILE, runtimeAssemblyFromProfile } from './assembly.js';
-import { base64ToBytes, bytesToBase64 } from './hash.js';
-import { keypadMaskToValues } from './input.js';
+import {
+  CORE_REGISTRY,
+  coreDescriptor,
+  coreDescriptorForFixture,
+  coreDescriptorForMediaName,
+} from './cores.js';
+import { base64ToBytes, bytesToBase64, sha256Hex } from './hash.js';
 import { Runtime } from './runtime.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
+import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
 
-// keyboard control surface: physical rows map onto the keypad layout
-// 123c / 456d / 789e / a0bf. translation happens before the input
-// frame exists; frames carry keypad values only.
+// legacy chip-8 control-surface exports, kept for existing callers.
+// the generic shell reads the same mappings from descriptor data.
 export const KEYBOARD_CODE_TO_KEY = {
   Digit1: 0x1, Digit2: 0x2, Digit3: 0x3, Digit4: 0xc,
   KeyQ: 0x4, KeyW: 0x5, KeyE: 0x6, KeyR: 0xd,
@@ -34,9 +46,6 @@ export function keyboardCodeToKey(code) {
     : null;
 }
 
-// base pad translation: a declared subset of base pad fields maps
-// onto keypad values. unmapped base pad fields are ignored by this
-// surface and never enter a frame.
 export const BASE_PAD_TO_KEYPAD = {
   'dpad.up': 0x2,
   'dpad.down': 0x8,
@@ -58,8 +67,6 @@ export function translateBasePadToMask(basePadState) {
   return mask;
 }
 
-// touch control surface: a 4 by 4 keypad in the physical layout.
-// taps translate into the same keypad mask keyboard input produces.
 export const TOUCH_KEYPAD_LAYOUT = [
   [0x1, 0x2, 0x3, 0xc],
   [0x4, 0x5, 0x6, 0xd],
@@ -85,15 +92,23 @@ export function createTouchKeypadState() {
   return state;
 }
 
-// bundled fixture picker (slice 0.5 stretch): rights-clean roms that
-// ship in the bundle so first run needs no rom hunt. hand-authored
-// only; no copyrighted roms, ever.
+// bundled fixture picker: rights-clean roms that ship in the bundle
+// so first run needs no rom hunt. hand-authored only; no copyrighted
+// roms, ever. each fixture names its core; the picker is data.
 export const BUNDLED_FIXTURES = [
   {
     id: 'corebump.fixture.chip8',
+    coreId: 'corebump.chip8',
     name: 'fixture.ch8',
-    label: 'bundled fixture (sprite, arrow/wasd or 4/6/2/8)',
+    label: 'bundled chip-8 fixture (sprite, arrow/wasd or 4/6/2/8)',
     bytes: FIXTURE_ROM_BYTES,
+  },
+  {
+    id: 'corebump.fixture.gameboy',
+    coreId: 'corebump.gameboy',
+    name: 'fixture.gb',
+    label: 'bundled game boy fixture (banking, sprite, tone; arrows + x/z)',
+    bytes: GAMEBOY_FIXTURE_ROM_BYTES,
   },
 ];
 
@@ -103,17 +118,53 @@ export function shellSaveKey(romHash) {
   return `corebump.save.${romHash}`;
 }
 
-export function saveSessionToStorage(storage, { romBytes, romName, snapshot, session }) {
+export function shellPersistentKey(romHash) {
+  return `corebump.persistent.${romHash}`;
+}
+
+// persistent-storage handshake, shell side: bytes live in storage
+// namespaced by rom hash, separate from session saves, so a fresh
+// load of the same cartridge picks up its cartridge ram.
+export function savePersistentBytes(storage, romHash, bytes) {
+  storage.setItem(shellPersistentKey(romHash), bytesToBase64(bytes));
+}
+
+export function loadPersistentBytes(storage, romHash, expectedLength) {
+  if (!storage || expectedLength === 0) return null;
+  const text = storage.getItem(shellPersistentKey(romHash));
+  if (!text) return null;
+  try {
+    const bytes = base64ToBytes(text);
+    return bytes.length === expectedLength ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSessionToStorage(storage, {
+  romBytes, romName, snapshot, session, coreId, persistent,
+}) {
   const record = {
-    version: 1,
-    romName: romName ?? 'rom.ch8',
+    version: 2,
+    coreId: coreId ?? session.header.coreId,
+    romName: romName ?? 'rom',
     romHash: session.header.romHash,
     romBase64: bytesToBase64(romBytes),
     snapshot,
     session,
+    persistent: persistent?.present
+      ? {
+        present: true,
+        battery: Boolean(persistent.battery),
+        bytesBase64: bytesToBase64(persistent.bytes),
+      }
+      : { present: false },
   };
   storage.setItem(shellSaveKey(record.romHash), JSON.stringify(record));
   storage.setItem(SHELL_SAVE_LATEST_KEY, record.romHash);
+  if (record.persistent.present) {
+    savePersistentBytes(storage, record.romHash, persistent.bytes);
+  }
   return record;
 }
 
@@ -123,10 +174,18 @@ export function loadSessionFromStorage(storage) {
   const text = storage.getItem(shellSaveKey(romHash));
   if (!text) return null;
   const record = JSON.parse(text);
-  if (record.version !== 1 || typeof record.romBase64 !== 'string' || !record.snapshot || !record.session) {
+  if ((record.version !== 1 && record.version !== 2)
+    || typeof record.romBase64 !== 'string' || !record.snapshot || !record.session) {
     throw new Error('saved session record is malformed');
   }
-  return { ...record, romBytes: base64ToBytes(record.romBase64) };
+  return {
+    ...record,
+    coreId: record.coreId ?? record.session.header.coreId,
+    romBytes: base64ToBytes(record.romBase64),
+    persistentBytes: record.persistent?.present
+      ? base64ToBytes(record.persistent.bytesBase64)
+      : null,
+  };
 }
 
 export function clearSavedSession(storage) {
@@ -146,33 +205,31 @@ export function createShell(root, options = {}) {
   const storage = options.storage
     ?? (typeof localStorage !== 'undefined' ? localStorage : null);
   const profile = options.profile ?? DEFAULT_ASSEMBLY_PROFILE;
-  const accuracy = chip8AccuracyDeclaration();
 
+  let descriptor = CORE_REGISTRY[0];
   let runtime = null;
   let romBytes = null;
   let romName = null;
   let running = false;
-  let keyboardMask = 0;
-  const touch = createTouchKeypadState();
+  const keyboardPressed = new Set();
+  const touchPressed = new Set();
   let audioContext = null;
   let nextAudioTime = 0;
   let lastSavedSnapshot = null;
 
   root.textContent = '';
   const title = shellElement('h1', null, 'corebump');
-  const subtitle = shellElement(
-    'p',
-    'corebump-subtitle',
-    `chip-8 core, vip quirk profile, accuracy tier: ${accuracy.derivedTier} (weakest area wins; per-area labels below)`,
-  );
+  const subtitle = shellElement('p', 'corebump-subtitle');
   const canvas = shellElement('canvas', 'corebump-canvas');
-  canvas.width = 64;
-  canvas.height = 32;
-  const status = shellElement('p', 'corebump-status', 'drag a .ch8 rom in, or load the bundled fixture rom.');
+  const status = shellElement(
+    'p',
+    'corebump-status',
+    'drag a .ch8 or .gb rom in, or load a bundled fixture rom.',
+  );
   const controls = shellElement('div', 'corebump-controls');
   const fileInput = shellElement('input');
   fileInput.type = 'file';
-  fileInput.accept = '.ch8';
+  fileInput.accept = CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions).join(',');
   const fixturePicker = shellElement('select', 'corebump-fixture-picker');
   for (const fixture of BUNDLED_FIXTURES) {
     const option = shellElement('option', null, fixture.label);
@@ -186,53 +243,10 @@ export function createShell(root, options = {}) {
   const resumeButton = shellElement('button', null, 'resume saved session');
   const clearButton = shellElement('button', null, 'clear saved session');
   controls.append(fileInput, fixturePicker, fixtureButton, pauseButton, stepButton, saveButton, resumeButton, clearButton);
-  const keyboardHint = shellElement(
-    'p',
-    'corebump-hint',
-    'keyboard keypad rows: 1234 / qwer / asdf / zxcv map to 123c / 456d / 789e / a0bf. fixture rom: 4/6 move x, 2/8 move y, any key counts.',
-  );
-
+  const keyboardHint = shellElement('p', 'corebump-hint');
   const touchGrid = shellElement('div', 'corebump-touch');
-  for (const row of TOUCH_KEYPAD_LAYOUT) {
-    for (const key of row) {
-      const button = shellElement('button', 'corebump-touch-key', key.toString(16));
-      button.type = 'button';
-      const press = (event) => {
-        event.preventDefault();
-        ensureAudio();
-        touch.press(key);
-        button.classList.add('corebump-touch-down');
-      };
-      const release = (event) => {
-        event.preventDefault();
-        touch.release(key);
-        button.classList.remove('corebump-touch-down');
-      };
-      button.addEventListener('pointerdown', press);
-      button.addEventListener('pointerup', release);
-      button.addEventListener('pointerleave', release);
-      button.addEventListener('pointercancel', release);
-      touchGrid.append(button);
-    }
-  }
 
   const accuracyPanel = shellElement('section', 'corebump-panel');
-  accuracyPanel.append(shellElement('h2', null, `accuracy: derived tier ${accuracy.derivedTier}`));
-  const accuracyList = shellElement('ul');
-  for (const area of accuracy.areas) {
-    accuracyList.append(shellElement(
-      'li',
-      null,
-      `${area.id}: ${area.effectiveLabel} — ${area.evidence}`,
-    ));
-  }
-  accuracyList.append(shellElement(
-    'li',
-    null,
-    `playability (separate field): ${accuracy.playability.label} — ${accuracy.playability.evidence}`,
-  ));
-  accuracyPanel.append(accuracyList);
-
   const atlasPanel = shellElement('section', 'corebump-panel');
   atlasPanel.append(shellElement('h2', null, 'inspection atlas (fixture data pack)'));
   const atlasLive = shellElement('ul');
@@ -262,21 +276,110 @@ export function createShell(root, options = {}) {
     status.textContent = text;
   }
 
+  function declaration() {
+    return descriptor.declaration();
+  }
+
   function render(frame) {
-    context2d.fillStyle = '#101418';
-    context2d.fillRect(0, 0, 64, 32);
-    context2d.fillStyle = '#e8f0e8';
-    for (let y = 0; y < 32; y += 1) {
-      for (let x = 0; x < 64; x += 1) {
-        if (frame.video.pixels[y * 64 + x]) context2d.fillRect(x, y, 1, 1);
-      }
+    const { width, height, paletteRgb } = declaration().video;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      canvas.style.aspectRatio = `${width} / ${height}`;
     }
+    const image = context2d.createImageData(width, height);
+    for (let index = 0; index < width * height; index += 1) {
+      const shade = frame.video.pixels[index] ?? 0;
+      const [red, green, blue] = paletteRgb?.[shade] ?? [shade * 85, shade * 85, shade * 85];
+      image.data[index * 4] = red;
+      image.data[index * 4 + 1] = green;
+      image.data[index * 4 + 2] = blue;
+      image.data[index * 4 + 3] = 255;
+    }
+    context2d.putImageData(image, 0, 0);
+  }
+
+  function blankFrame() {
+    const { width, height } = declaration().video;
+    return { video: { pixels: new Uint8Array(width * height) } };
+  }
+
+  function rebuildAccuracyPanel() {
+    const accuracy = declaration().accuracy;
+    accuracyPanel.textContent = '';
+    accuracyPanel.append(shellElement(
+      'h2',
+      null,
+      `accuracy (${descriptor.system}): derived tier ${accuracy.derivedTier}`,
+    ));
+    const list = shellElement('ul');
+    for (const area of accuracy.areas) {
+      list.append(shellElement(
+        'li',
+        null,
+        `${area.id}: ${area.effectiveLabel} — ${area.evidence}`,
+      ));
+    }
+    list.append(shellElement(
+      'li',
+      null,
+      `playability (separate field): ${accuracy.playability.label} — ${accuracy.playability.evidence}`,
+    ));
+    accuracyPanel.append(list);
+  }
+
+  function rebuildTouchGrid() {
+    touchGrid.textContent = '';
+    touchPressed.clear();
+    for (const row of descriptor.controls.touchLayout) {
+      const rowElement = shellElement('div', 'corebump-touch-row');
+      for (const { field, label: buttonLabel } of row) {
+        const button = shellElement('button', 'corebump-touch-key', buttonLabel);
+        button.type = 'button';
+        const press = (event) => {
+          event.preventDefault();
+          ensureAudio();
+          touchPressed.add(field);
+          button.classList.add('corebump-touch-down');
+        };
+        const release = (event) => {
+          event.preventDefault();
+          touchPressed.delete(field);
+          button.classList.remove('corebump-touch-down');
+        };
+        button.addEventListener('pointerdown', press);
+        button.addEventListener('pointerup', release);
+        button.addEventListener('pointerleave', release);
+        button.addEventListener('pointercancel', release);
+        rowElement.append(button);
+      }
+      touchGrid.append(rowElement);
+    }
+  }
+
+  function applyDescriptor(nextDescriptor) {
+    descriptor = nextDescriptor;
+    keyboardPressed.clear();
+    const accuracy = declaration().accuracy;
+    subtitle.textContent = `${descriptor.system} core, accuracy tier: ${accuracy.derivedTier} (weakest area wins; per-area labels below). cores in this bundle: ${CORE_REGISTRY.map((entry) => `${entry.system} (${entry.declaration().accuracy.derivedTier})`).join(', ')}.`;
+    keyboardHint.textContent = descriptor.controls.hint;
+    rebuildAccuracyPanel();
+    rebuildTouchGrid();
+    render(blankFrame());
   }
 
   function updateAtlasPanel() {
     atlasLive.textContent = '';
     if (!runtime) {
       atlasLive.append(shellElement('li', null, 'no rom loaded.'));
+      return;
+    }
+    if (descriptor.id !== FIXTURE_ATLAS_PACK.coreId) {
+      atlasLive.append(shellElement(
+        'li',
+        null,
+        `no atlas data pack for ${descriptor.system} in this bundle; the bundled pack covers the chip-8 fixture.`,
+      ));
       return;
     }
     for (const entry of FIXTURE_ATLAS_PACK.entries) {
@@ -296,26 +399,45 @@ export function createShell(root, options = {}) {
   }
 
   function playAudio(frame) {
-    if (!audioContext || !frame.audio.toneActive) return;
-    const buffer = audioContext.createBuffer(1, frame.audio.samples.length, frame.audio.sampleRate);
-    buffer.copyToChannel(frame.audio.samples, 0);
+    if (!audioContext || !frame.audio?.samples?.length) return;
+    if (!frame.audio.samples.some((sample) => sample !== 0)) return;
+    const channels = frame.audio.channels ?? 1;
+    const frames = Math.floor(frame.audio.samples.length / channels);
+    const buffer = audioContext.createBuffer(channels, frames, frame.audio.sampleRate);
+    for (let channel = 0; channel < channels; channel += 1) {
+      const data = new Float32Array(frames);
+      for (let index = 0; index < frames; index += 1) {
+        data[index] = frame.audio.samples[index * channels + channel];
+      }
+      buffer.copyToChannel(data, channel);
+    }
     const source = audioContext.createBufferSource();
     source.buffer = buffer;
     source.connect(audioContext.destination);
     nextAudioTime = Math.max(nextAudioTime, audioContext.currentTime);
     source.start(nextAudioTime);
-    nextAudioTime += frame.audio.samples.length / frame.audio.sampleRate;
+    nextAudioTime += frames / frame.audio.sampleRate;
   }
 
-  function currentMask() {
-    return (keyboardMask | touch.mask) & 0xffff;
+  function currentInputValues() {
+    const values = {};
+    for (const field of descriptor.inputManifest.fields) {
+      values[field] = keyboardPressed.has(field) || touchPressed.has(field) ? 1 : 0;
+    }
+    return values;
   }
 
   function stepOnce() {
     if (!runtime) return null;
-    const frame = runtime.step(keypadMaskToValues(currentMask()));
+    const frame = runtime.step(currentInputValues());
     render(frame);
     playAudio(frame);
+    // persistent-storage pickup on the shell's schedule: every
+    // quantum, dirty cartridge ram bytes go to shell storage.
+    const handshake = runtime.pickupPersistentStorage();
+    if (handshake.present && handshake.dirty && storage) {
+      savePersistentBytes(storage, runtime.romHash, handshake.bytes);
+    }
     updateAtlasPanel();
     if (frame.fault) {
       running = false;
@@ -325,20 +447,51 @@ export function createShell(root, options = {}) {
     return frame;
   }
 
-  function loadRomBytes(bytes, name) {
+  function loadRomBytes(bytes, name, coreId) {
+    const nextDescriptor = coreId
+      ? coreDescriptor(coreId)
+      : coreDescriptorForMediaName(name);
+    if (nextDescriptor === null) {
+      setStatus(`cannot route ${name ?? 'that file'} to a core: known media extensions are ${CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions).join(', ')}.`);
+      return null;
+    }
     ensureAudio();
-    runtime = new Runtime(runtimeAssemblyFromProfile(profile));
-    const result = runtime.loadMedia(bytes);
+    const nextRuntime = new Runtime(
+      runtimeAssemblyFromProfile(profile, { coreId: nextDescriptor.id }),
+    );
+    let result;
+    try {
+      const inspected = nextRuntime.inspectMedia(bytes);
+      const persistentBytes = loadPersistentBytes(
+        storage, inspected.romHash, inspected.persistentBytesLength,
+      );
+      result = nextRuntime.loadMedia(bytes, {
+        persistentBytes: persistentBytes ?? undefined,
+      });
+    } catch (error) {
+      // a rejected load leaves the previous machine untouched.
+      setStatus(`load rejected for ${name ?? 'rom'}: ${error.message}`);
+      return null;
+    }
+    runtime = nextRuntime;
     romBytes = Uint8Array.from(bytes);
-    romName = name ?? 'rom.ch8';
+    romName = name ?? `rom${nextDescriptor.mediaExtensions[0]}`;
+    applyDescriptor(nextDescriptor);
     running = true;
     pauseButton.textContent = 'pause';
-    render({
-      video: { pixels: new Uint8Array(2048) },
-    });
     updateAtlasPanel();
-    setStatus(`loaded ${romName} (${result.romSize} bytes, rom hash ${result.romHash.slice(0, 12)}…). playing.`);
+    const titleNote = result.cartridge?.title ? ` "${result.cartridge.title}"` : '';
+    const persistentNote = result.persistentBytesLength
+      ? ` cartridge ram ${result.persistentBytesLength} bytes${result.cartridge.battery ? ' with battery' : ''}; persistent bytes are shell-owned.`
+      : '';
+    setStatus(`loaded ${romName}${titleNote} on the ${nextDescriptor.system} core (${result.romSize} bytes, rom hash ${result.romHash.slice(0, 12)}…).${persistentNote} playing.`);
     return result;
+  }
+
+  function loadFixture(fixtureId) {
+    const fixture = BUNDLED_FIXTURES.find((entry) => entry.id === fixtureId)
+      ?? BUNDLED_FIXTURES[0];
+    return loadRomBytes(fixture.bytes, fixture.name, fixture.coreId);
   }
 
   function save() {
@@ -350,16 +503,26 @@ export function createShell(root, options = {}) {
       setStatus('local storage is unavailable in this browser context.');
       return null;
     }
+    const handshake = runtime.pickupPersistentStorage();
     const snapshot = runtime.snapshot();
     const session = runtime.exportSession();
-    const record = saveSessionToStorage(storage, { romBytes, romName, snapshot, session });
-    lastSavedSnapshot = snapshot;
-    const savedValues = FIXTURE_ATLAS_PACK.entries.map((entry) => {
-      const reading = readAtlasEntryFromSnapshot(snapshot, entry);
-      return `${entry.label}: machine = ${reading.machineValue}, ${entry.stateSchemaPath} = ${reading.stateSchemaValue}`;
+    const record = saveSessionToStorage(storage, {
+      romBytes,
+      romName,
+      snapshot,
+      session,
+      coreId: descriptor.id,
+      persistent: handshake,
     });
-    atlasSaved.textContent = `snapshot values at quantum ${snapshot.header.quantumIndex}: ${savedValues.join('; ')}`;
-    setStatus(`saved ${romName} at quantum ${snapshot.header.quantumIndex} to local storage (rom + snapshot + event log; chip-8 itself has no persistent storage). close and reopen this file, then resume.`);
+    lastSavedSnapshot = snapshot;
+    if (descriptor.id === FIXTURE_ATLAS_PACK.coreId) {
+      const savedValues = FIXTURE_ATLAS_PACK.entries.map((entry) => {
+        const reading = readAtlasEntryFromSnapshot(snapshot, entry);
+        return `${entry.label}: machine = ${reading.machineValue}, ${entry.stateSchemaPath} = ${reading.stateSchemaValue}`;
+      });
+      atlasSaved.textContent = `snapshot values at quantum ${snapshot.header.quantumIndex}: ${savedValues.join('; ')}`;
+    }
+    setStatus(`saved ${romName} at quantum ${snapshot.header.quantumIndex} to local storage (rom + snapshot + event log${handshake.present ? ' + cartridge ram bytes' : '; this core declares no persistent storage'}). close and reopen this file, then resume.`);
     return record;
   }
 
@@ -373,26 +536,46 @@ export function createShell(root, options = {}) {
       setStatus('no saved session in local storage.');
       return false;
     }
+    const nextDescriptor = coreDescriptor(record.coreId)
+      ?? coreDescriptorForFixture(record.romName)
+      ?? CORE_REGISTRY[0];
     ensureAudio();
-    runtime = new Runtime(runtimeAssemblyFromProfile(profile, record.session.header.seed));
-    runtime.loadMedia(record.romBytes);
-    runtime.restore(record.snapshot);
-    runtime.importEventLog(record.session.events);
+    const nextRuntime = new Runtime(runtimeAssemblyFromProfile(profile, {
+      coreId: nextDescriptor.id,
+      seed: record.session.header.seed,
+    }));
+    try {
+      const inspected = nextRuntime.inspectMedia(record.romBytes);
+      const persistentBytes = record.persistentBytes
+        ?? loadPersistentBytes(storage, inspected.romHash, inspected.persistentBytesLength);
+      nextRuntime.loadMedia(record.romBytes, {
+        persistentBytes: persistentBytes ?? undefined,
+      });
+      nextRuntime.restore(record.snapshot);
+    } catch (error) {
+      setStatus(`saved session could not be resumed: ${error.message}`);
+      return false;
+    }
+    // the snapshot is authoritative for cartridge ram; the session
+    // header keeps the original initial persistent bytes so replay
+    // from rom + header + events stays bit-exact.
+    nextRuntime.initialPersistentBytes = record.session.header.initialPersistentBytes
+      ? base64ToBytes(record.session.header.initialPersistentBytes)
+      : null;
+    nextRuntime.importEventLog(record.session.events);
+    runtime = nextRuntime;
     romBytes = record.romBytes;
     romName = record.romName;
     lastSavedSnapshot = record.snapshot;
+    applyDescriptor(nextDescriptor);
     running = true;
     pauseButton.textContent = 'pause';
     updateAtlasPanel();
-    setStatus(`resumed ${romName} at quantum ${record.snapshot.header.quantumIndex} from local storage.`);
+    setStatus(`resumed ${romName} on the ${nextDescriptor.system} core at quantum ${record.snapshot.header.quantumIndex} from local storage.`);
     return true;
   }
 
-  fixtureButton.addEventListener('click', () => {
-    const fixture = BUNDLED_FIXTURES.find((entry) => entry.id === fixturePicker.value)
-      ?? BUNDLED_FIXTURES[0];
-    loadRomBytes(fixture.bytes, fixture.name);
-  });
+  fixtureButton.addEventListener('click', () => loadFixture(fixturePicker.value));
   pauseButton.addEventListener('click', () => {
     running = !running;
     pauseButton.textContent = running ? 'pause' : 'resume';
@@ -421,15 +604,16 @@ export function createShell(root, options = {}) {
     loadRomBytes(new Uint8Array(await file.arrayBuffer()), file.name);
   });
   window.addEventListener('keydown', (event) => {
-    const key = keyboardCodeToKey(event.code);
-    if (key === null || event.repeat) return;
+    const field = descriptor.controls.keyboard[event.code];
+    if (field === undefined || event.repeat) return;
+    if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
     ensureAudio();
-    keyboardMask |= 1 << key;
+    keyboardPressed.add(field);
   });
   window.addEventListener('keyup', (event) => {
-    const key = keyboardCodeToKey(event.code);
-    if (key === null) return;
-    keyboardMask &= ~(1 << key);
+    const field = descriptor.controls.keyboard[event.code];
+    if (field === undefined) return;
+    keyboardPressed.delete(field);
   });
 
   let lastTimestamp = null;
@@ -439,8 +623,9 @@ export function createShell(root, options = {}) {
     accumulator += Math.min(timestamp - lastTimestamp, 250);
     lastTimestamp = timestamp;
     if (running && runtime) {
-      let quanta = Math.floor(accumulator / (1000 / 60));
-      accumulator -= quanta * (1000 / 60);
+      const quantumMs = 1000 / declaration().quantum.hz;
+      let quanta = Math.floor(accumulator / quantumMs);
+      accumulator -= quanta * quantumMs;
       quanta = Math.min(quanta, 5);
       for (let index = 0; index < quanta; index += 1) stepOnce();
     } else {
@@ -450,6 +635,7 @@ export function createShell(root, options = {}) {
   }
   requestAnimationFrame(animationFrame);
 
+  applyDescriptor(descriptor);
   updateAtlasPanel();
   // offline resume path: a saved session from a previous visit is
   // resumed on open so save, close, reopen, resume is one flow.
@@ -463,6 +649,7 @@ export function createShell(root, options = {}) {
 
   return {
     loadRomBytes,
+    loadFixture,
     save,
     resume,
     stepOnce,
@@ -471,6 +658,9 @@ export function createShell(root, options = {}) {
     },
     getRuntime() {
       return runtime;
+    },
+    getDescriptor() {
+      return descriptor;
     },
     getLastSavedSnapshot() {
       return lastSavedSnapshot;

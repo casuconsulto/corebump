@@ -127,7 +127,7 @@ export function chip8Declaration() {
       timers: 'delay and sound timers tick once at quantum end',
       inputSampling: 'one input frame per quantum',
     },
-    video: { width: 64, height: 32, format: 'monochrome-1bit-per-pixel' },
+    video: { width: 64, height: 32, format: 'monochrome-1bit-per-pixel', shades: 2, paletteRgb: [[16, 20, 24], [232, 240, 232]] },
     audio: { ...CHIP8_AUDIO, tone: 'active for a quantum exactly when the sound timer is above zero after execution and the machine is not faulted' },
     persistentStorage: {
       present: false,
@@ -220,6 +220,29 @@ export class Chip8Core {
 
   declaration() {
     return chip8Declaration();
+  }
+
+  sessionHeaderFields() {
+    return {
+      profile: this.profile,
+      seed: this.seed,
+      instructionBudget: this.instructionBudget,
+    };
+  }
+
+  inspectMedia(bytes) {
+    if (!(bytes instanceof Uint8Array)
+      || bytes.length < 1 || bytes.length > CHIP8_MAX_PROGRAM_SIZE) {
+      throw coreError(
+        'load-rejected',
+        `program image must be 1 to ${CHIP8_MAX_PROGRAM_SIZE} bytes, got ${bytes?.length ?? 'non-bytes'}`,
+      );
+    }
+    return {
+      romHash: sha256Hex(bytes),
+      romSize: bytes.length,
+      persistentBytesLength: 0,
+    };
   }
 
   loadMedia(bytes) {

@@ -411,6 +411,14 @@ export class GameboyCore {
     return gameboyDeclaration();
   }
 
+  sessionHeaderFields() {
+    return {
+      cartridgeType: this.cartridge === null ? null : this.cartridge.type,
+      cartridgeRamSize: this.cartridge === null ? 0 : this.cartridge.ramSize,
+      battery: this.cartridge === null ? false : this.cartridge.battery,
+    };
+  }
+
   inspectMedia(bytes) {
     const cartridge = inspectGameboyCartridge(bytes);
     return {

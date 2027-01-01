@@ -19,6 +19,7 @@ export const FIXTURE_ATLAS_PACK = {
   id: 'corebump.atlas.fixture',
   version: 1,
   kind: 'data-pack',
+  coreId: 'corebump.chip8',
   romId: FIXTURE_ROM_ID,
   romHash: sha256Hex(FIXTURE_ROM_BYTES),
   provenance: {

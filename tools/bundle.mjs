@@ -22,8 +22,12 @@ export const BUNDLE_FILES = [
   'src/accuracy.js',
   'src/state-schema.js',
   'src/chip8-core.js',
+  'src/gameboy-state-schema.js',
+  'src/gameboy-core.js',
+  'src/cores.js',
   'src/runtime.js',
   'fixtures/fixture-rom.js',
+  'fixtures/gameboy-fixture-rom.js',
   'src/atlas.js',
   'src/assembly.js',
   'src/shell.js',
@@ -50,12 +54,21 @@ export function buildBundleText(rootDir) {
 // ----- bundle boot -----
 globalThis.corebump = {
   Chip8Core,
+  GameboyCore,
   Runtime,
   createShell,
   chip8Declaration,
+  gameboyDeclaration,
+  CORE_REGISTRY,
   DEFAULT_ASSEMBLY_PROFILE,
+  BUNDLED_FIXTURES,
   FIXTURE_ROM_BYTES,
+  GAMEBOY_FIXTURE_ROM_BYTES,
   FIXTURE_ATLAS_PACK,
+  saveSessionToStorage,
+  loadSessionFromStorage,
+  savePersistentBytes,
+  loadPersistentBytes,
 };
 if (typeof document !== 'undefined') {
   const corebumpRoot = document.getElementById('corebump-root');
@@ -71,13 +84,14 @@ if (typeof document !== 'undefined') {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>corebump — chip-8 slice zero</title>
+<title>corebump — chip-8 and game boy</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 1rem; background: #161a1f; color: #e8f0e8; }
   .corebump-canvas { width: min(92vw, 640px); aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; border: 2px solid #e8f0e8; }
   .corebump-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
-  .corebump-touch { display: grid; grid-template-columns: repeat(4, 3.5rem); gap: 0.4rem; margin: 0.75rem 0; }
-  .corebump-touch-key { height: 3.5rem; font-size: 1.25rem; touch-action: none; }
+  .corebump-touch { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.75rem 0; }
+  .corebump-touch-row { display: flex; gap: 0.4rem; }
+  .corebump-touch-key { min-width: 3.5rem; height: 3.5rem; padding: 0 0.75rem; font-size: 1.1rem; touch-action: none; }
   .corebump-touch-down { outline: 3px solid #e8f0e8; }
   .corebump-panel { max-width: 60rem; }
   button { cursor: pointer; }

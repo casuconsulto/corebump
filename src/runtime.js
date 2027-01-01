@@ -3,19 +3,27 @@
 // runtime a resolved assembly directly; the library/registry layer is
 // a convenient resolver, never a gatekeeper.
 //
+// the runtime is generic over cores: the assembly names a core from
+// the registry (src/cores.js) and everything else — input subset,
+// media validation, persistent-storage handshake, snapshot shape,
+// session header fields — comes from that core's descriptor and
+// declaration data. there are no per-system code paths here.
+//
 // session truth is the append-only event log: input frames and
 // mutator actions, in order, each stamped with the quantum index at
 // which it applies. snapshots are checkpoints, not the record.
-// replay is rom + session header + event log, bit-exact.
+// replay is rom + session header (including initial persistent
+// bytes) + event log, bit-exact.
 
-import { CHIP8_CORE_ID, CHIP8_CORE_VERSION, Chip8Core } from './chip8-core.js';
-import { bytesToHex, hexToBytes, sha256Hex } from './hash.js';
+import { CORE_REGISTRY, coreDescriptor } from './cores.js';
 import {
-  CHIP8_INPUT_MANIFEST,
-  decodeInputFrame,
-  encodeInputFrame,
-} from './input.js';
-import { BEHAVIORAL_SPEC_VERSION, STATE_SCHEMA_VERSION } from './state-schema.js';
+  base64ToBytes,
+  bytesToBase64,
+  bytesToHex,
+  hexToBytes,
+  sha256Hex,
+} from './hash.js';
+import { decodeInputFrame, encodeInputFrame } from './input.js';
 
 export const RUNTIME_API_VERSION = 1;
 
@@ -26,57 +34,100 @@ function runtimeError(code, message) {
 }
 
 // resolved assembly shape:
-// { coreId, coreVersion, profile, seed, inputManifest }
-// the input manifest declares the consumed subset; frames are encoded
-// from it and carry no unused fields.
+// { coreId, coreVersion, config, inputManifest }
+// config carries core-specific session configuration (chip-8 quirk
+// profile and random seed; game boy needs none). legacy assemblies
+// may pass profile/seed at the top level. the input manifest declares
+// the consumed subset; frames are encoded from it and carry no
+// unused fields.
 export class Runtime {
   constructor(assembly) {
     if (assembly === null || typeof assembly !== 'object') {
       throw runtimeError('bad-assembly', 'runtime needs a resolved assembly object');
     }
-    if (assembly.coreId !== CHIP8_CORE_ID) {
+    const descriptor = coreDescriptor(assembly.coreId);
+    if (descriptor === null) {
       throw runtimeError('bad-assembly', `unknown core in assembly: ${assembly.coreId}`);
     }
-    if (assembly.coreVersion !== CHIP8_CORE_VERSION) {
+    if (assembly.coreVersion !== descriptor.version) {
       throw runtimeError(
         'bad-assembly',
-        `assembly pins core version ${assembly.coreVersion}, runtime carries ${CHIP8_CORE_VERSION}`,
+        `assembly pins core version ${assembly.coreVersion}, runtime carries ${descriptor.version}`,
       );
     }
+    const config = assembly.config ?? {
+      profile: assembly.profile,
+      seed: assembly.seed,
+    };
+    this.descriptor = descriptor;
     this.assembly = {
       coreId: assembly.coreId,
       coreVersion: assembly.coreVersion,
-      profile: assembly.profile ?? 'vip',
-      seed: assembly.seed,
-      inputManifest: assembly.inputManifest ?? CHIP8_INPUT_MANIFEST,
+      config,
+      profile: config.profile,
+      seed: config.seed,
+      inputManifest: assembly.inputManifest ?? descriptor.inputManifest,
     };
-    if (this.assembly.inputManifest.hash !== CHIP8_INPUT_MANIFEST.hash) {
+    if (this.assembly.inputManifest.hash !== descriptor.inputManifest.hash) {
       throw runtimeError('bad-assembly', 'assembly input manifest does not match the core declared subset');
     }
-    this.core = new Chip8Core({ profile: this.assembly.profile, seed: this.assembly.seed });
+    this.core = descriptor.create(config);
     this.eventLog = [];
     this.romBytes = null;
     this.romHash = null;
+    this.initialPersistentBytes = null;
   }
 
   declaration() {
     return this.core.declaration();
   }
 
-  loadMedia(bytes) {
-    const result = this.core.loadMedia(bytes);
+  inspectMedia(bytes) {
+    return this.core.inspectMedia(bytes);
+  }
+
+  loadMedia(bytes, options = {}) {
+    const result = this.core.loadMedia(bytes, options);
     this.romBytes = Uint8Array.from(bytes);
     this.romHash = result.romHash;
+    this.initialPersistentBytes = options.persistentBytes
+      ? Uint8Array.from(options.persistentBytes)
+      : null;
     this.eventLog = [];
     return result;
   }
 
+  persistentStorageHandshake() {
+    return this.core.persistentStorageHandshake();
+  }
+
+  clearPersistentDirty() {
+    if (typeof this.core.clearPersistentDirty === 'function') {
+      this.core.clearPersistentDirty();
+    }
+  }
+
+  // shell pickup of persistent bytes: returns the handshake and, when
+  // bytes were dirty, clears the signal as a recorded event so replay
+  // of a shell session stays bit-exact (the dirty bit is machine
+  // state, so clearing it is session truth, not a side effect).
+  pickupPersistentStorage() {
+    const handshake = this.persistentStorageHandshake();
+    if (handshake.present && handshake.dirty) {
+      const quantum = this.core.getState().quantumIndex;
+      this.clearPersistentDirty();
+      this.eventLog.push({ type: 'persistent-pickup', quantum });
+    }
+    return handshake;
+  }
+
   sessionHeader() {
+    const declaration = this.declaration();
     return {
       coreId: this.assembly.coreId,
       coreVersion: this.assembly.coreVersion,
-      profile: this.assembly.profile,
-      seed: this.core.seed,
+      ...(typeof this.core.sessionHeaderFields === 'function'
+        ? this.core.sessionHeaderFields() : {}),
       romHash: this.romHash,
       romSize: this.romBytes === null ? 0 : this.romBytes.length,
       inputManifestHash: this.assembly.inputManifest.hash,
@@ -86,9 +137,11 @@ export class Runtime {
         fields: [...this.assembly.inputManifest.fields],
         encoding: this.assembly.inputManifest.encoding,
       },
-      stateSchemaVersion: STATE_SCHEMA_VERSION,
-      behavioralSpecVersion: BEHAVIORAL_SPEC_VERSION,
-      instructionBudget: this.core.instructionBudget,
+      stateSchemaVersion: declaration.declarations.stateSchemaVersion,
+      behavioralSpecVersion: declaration.behavioralSpecVersion,
+      initialPersistentBytes: this.initialPersistentBytes === null
+        ? null
+        : bytesToBase64(this.initialPersistentBytes),
     };
   }
 
@@ -113,12 +166,13 @@ export class Runtime {
 
   // mutator actions apply at the current quantum boundary and are
   // recorded in the event log, so replay and netplay honesty survives
-  // poking. supported actions: poke-register, poke-memory.
+  // poking. supported actions: poke-register, poke-memory, for cores
+  // that declare the mutator capability.
   applyMutator(action) {
     const quantum = this.core.getState().quantumIndex;
-    if (action.type === 'poke-register') {
+    if (action.type === 'poke-register' && typeof this.core.pokeRegister === 'function') {
       this.core.pokeRegister(action.index, action.value);
-    } else if (action.type === 'poke-memory') {
+    } else if (action.type === 'poke-memory' && typeof this.core.pokeMemory === 'function') {
       this.core.pokeMemory(action.address, action.value);
     } else {
       throw runtimeError('bad-mutator', `unknown mutator action: ${action.type}`);
@@ -167,17 +221,24 @@ export class Runtime {
     if (sha256Hex(rom) !== header.romHash) {
       throw runtimeError('replay-rejected', 'rom hash does not match the session header');
     }
+    const descriptor = coreDescriptor(header.coreId);
+    if (descriptor === null) {
+      throw runtimeError('replay-rejected', `unknown core in session header: ${header.coreId}`);
+    }
+    if (header.inputManifestHash !== descriptor.inputManifest.hash) {
+      throw runtimeError('replay-rejected', 'input manifest hash does not match the declared subset');
+    }
     const runtime = new Runtime({
       coreId: header.coreId,
       coreVersion: header.coreVersion,
-      profile: header.profile,
-      seed: header.seed,
-      inputManifest: CHIP8_INPUT_MANIFEST,
+      config: descriptor.configFromSessionHeader(header),
+      inputManifest: descriptor.inputManifest,
     });
-    if (header.inputManifestHash !== CHIP8_INPUT_MANIFEST.hash) {
-      throw runtimeError('replay-rejected', 'input manifest hash does not match the declared subset');
-    }
-    runtime.loadMedia(rom);
+    runtime.loadMedia(rom, {
+      persistentBytes: header.initialPersistentBytes
+        ? base64ToBytes(header.initialPersistentBytes)
+        : undefined,
+    });
     const hashes = [];
     for (const event of events) {
       const currentQuantum = runtime.core.getState().quantumIndex;
@@ -192,6 +253,8 @@ export class Runtime {
         hashes.push(runtime.stateHash());
       } else if (event.type === 'mutator') {
         runtime.applyMutator(event.action);
+      } else if (event.type === 'persistent-pickup') {
+        runtime.pickupPersistentStorage();
       } else {
         throw runtimeError('replay-rejected', `unknown event type: ${event.type}`);
       }
@@ -200,12 +263,26 @@ export class Runtime {
   }
 }
 
-export function defaultRuntimeAssembly(seed) {
+export function runtimeAssemblyForCore(coreId, config = {}) {
+  const descriptor = coreDescriptor(coreId);
+  if (descriptor === null) {
+    throw runtimeError('bad-assembly', `unknown core: ${coreId}`);
+  }
   return {
-    coreId: CHIP8_CORE_ID,
-    coreVersion: CHIP8_CORE_VERSION,
-    profile: 'vip',
+    coreId: descriptor.id,
+    coreVersion: descriptor.version,
+    config: { ...descriptor.defaultConfig, ...config },
+    inputManifest: descriptor.inputManifest,
+  };
+}
+
+// slice zero default: the chip-8 assembly. kept so existing callers
+// and saved sessions resolve exactly as before.
+export function defaultRuntimeAssembly(seed) {
+  const assembly = runtimeAssemblyForCore(CORE_REGISTRY[0].id, { seed });
+  return {
+    ...assembly,
+    profile: assembly.config.profile,
     seed,
-    inputManifest: CHIP8_INPUT_MANIFEST,
   };
 }
