@@ -50,6 +50,7 @@ export const BUNDLE_FILES = [
   'src/component.js',
   'src/homebrew-pack.js',
   'src/zip-ingest.js',
+  'src/analyzer.js',
   'src/shell.js',
 ];
 
@@ -118,6 +119,10 @@ globalThis.corebump = {
   listZipEntries,
   looksLikeZip,
   ZIP_INGEST_LIMITS,
+  analyzeRom,
+  validateAnalyzerReport,
+  renderAnalyzerReportText,
+  ANALYZER_CORE_IDS,
   FIXTURE_ROM_BYTES,
   GAMEBOY_FIXTURE_ROM_BYTES,
   NES_FIXTURE_ROM_BYTES,

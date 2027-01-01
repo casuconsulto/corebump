@@ -21,6 +21,17 @@
 // entries + evidence; importable into the layer stack, where the
 // unverified -> verified path still gates bundled).
 
+// custody amendment (oz, 2027-01-01): analysis crosses as a
+// structured report, not bytes. two fallthroughs, both explicit
+// and logged: script-to-bytes (the client sends a script, the
+// runner executes it locally against the rom, only capped results
+// return) and bytes-to-client (named range + reason, per-request
+// cap, session budget, whole-rom refused). default is still no
+// bytes; unrequested bytes are refused exactly as before.
+
+import { createContext, runInContext } from 'node:vm';
+
+import { analyzeRom } from './analyzer.js';
 import {
   createAtlasLayer,
   differentialWatch,
@@ -33,7 +44,14 @@ import { sha256Hex } from './hash.js';
 import { Runtime, runtimeAssemblyForCore } from './runtime.js';
 import { normalizeScenario, parseScenarioPlain, runScenario } from './scenario.js';
 
-export const RUNNER_BRIDGE_API_VERSION = 1;
+export const RUNNER_BRIDGE_API_VERSION = 2;
+
+// custody fallthrough caps (oz amendment): targeted ranges are
+// debugging, bulk is distribution. the numbers are the line.
+export const BYTES_PER_REQUEST_CAP = 4096;
+export const BYTES_SESSION_BUDGET = 65536;
+export const SCRIPT_OUTPUT_CAP = 65536;
+export const SCRIPT_TIMEOUT_MS = 2000;
 
 function runnerError(code, message) {
   const error = new Error(message);
@@ -53,10 +71,14 @@ const FORBIDDEN_PAYLOAD_KEYS = new Set([
 // legal; suites are text with spaces/newlines, not base64 runs.
 const BASE64_BLOB = /[A-Za-z0-9+/]{256,}={0,2}/;
 
-export function assertCustodyClean(message, direction = 'message') {
-  const walk = (value, path) => {
+export function assertCustodyClean(message, direction = 'message', options = {}) {
+  const walk = (value, path, key = null) => {
     if (value === null || value === undefined) return;
     if (typeof value === 'string') {
+      // a run-script body is code travelling in, not a byte payload
+      // travelling out; it is exempt from the base64 scan and its
+      // output is scanned instead.
+      if (options.allowScript && key === 'script') return;
       if (BASE64_BLOB.test(value)) {
         throw runnerError(
           'custody-violation',
@@ -72,11 +94,14 @@ export function assertCustodyClean(message, direction = 'message') {
       );
     }
     if (Array.isArray(value)) {
-      // a long array of byte-valued numbers is a payload too.
-      if (value.length > 512 && value.every((item) => Number.isInteger(item) && item >= 0 && item <= 255)) {
+      // a long array of byte-valued numbers is a payload too. the
+      // one exception is a granted bytes reply: explicit request,
+      // capped range, logged — see requestBytes.
+      const granted = options.allowGrantedBytes && path === `${direction}.bytes`;
+      if (!granted && value.length > 512 && value.every((item) => Number.isInteger(item) && item >= 0 && item <= 255)) {
         throw runnerError(
           'custody-violation',
-          `${direction} carries a byte array at ${path}; rom/state bytes never cross the runner bridge`,
+          `${direction} carries a byte array at ${path}; rom/state bytes never cross the runner bridge unrequested`,
         );
       }
       value.forEach((item, index) => walk(item, `${path}[${index}]`));
@@ -90,7 +115,7 @@ export function assertCustodyClean(message, direction = 'message') {
             `${direction} carries forbidden payload key "${key}" at ${path}; rom/state bytes never cross the runner bridge (snapshot ids are the labeled exception)`,
           );
         }
-        walk(child, `${path}.${key}`);
+        walk(child, `${path}.${key}`, key);
       }
     }
   };
@@ -129,6 +154,8 @@ export class AtlasRunner {
     this.evidence = new Map(); // canonical id -> verification evidence
     this.snapshots = new Map(); // snapshot id -> snapshot (runner-local)
     this.snapshotCounter = 0;
+    this.custodyLog = []; // analyze / run-script / request-bytes, in order
+    this.bytesGrantedTotal = 0;
     // validate the media loads on this core before any session.
     const probe = this.makeRuntime();
     probe.loadMedia(this.romBytes);
@@ -150,7 +177,7 @@ export class AtlasRunner {
 
   // one protocol message in, one custody-clean reply out.
   handle(message) {
-    assertCustodyClean(message, 'request');
+    assertCustodyClean(message, 'request', { allowScript: message?.type === 'run-script' });
     if (!message || typeof message.type !== 'string') {
       throw runnerError('bad-message', 'runner message needs a type');
     }
@@ -162,12 +189,17 @@ export class AtlasRunner {
       case 'snapshot': reply = this.snapshot(message); break;
       case 'propose-label': reply = this.proposeLabel(message); break;
       case 'verify': reply = this.verify(message); break;
+      case 'analyze': reply = this.analyze(); break;
+      case 'run-script': reply = this.runScript(message); break;
+      case 'request-bytes': reply = this.requestBytes(message); break;
       case 'export': reply = this.exportPack(); break;
       case 'close': reply = this.close(); break;
       default:
         throw runnerError('bad-message', `unknown runner message type: ${message.type}`);
     }
-    return assertCustodyClean(reply, 'reply');
+    return assertCustodyClean(reply, 'reply', {
+      allowGrantedBytes: reply?.type === 'bytes-granted',
+    });
   }
 
   requireOpen() {
@@ -297,6 +329,111 @@ export class AtlasRunner {
     return { type: 'verification', entryId, evidence, status: promoted.verification.status };
   }
 
+  // static analysis: the structured report crosses, bytes do not.
+  analyze() {
+    this.requireOpen();
+    const report = analyzeRom(this.coreId, this.romBytes);
+    this.custodyLog.push({ kind: 'analyze', coreId: this.coreId, romHash: this.romHash });
+    return { type: 'analyzer-report', report };
+  }
+
+  // script-to-bytes: the client's script executes here, against
+  // the rom, and only its capped, scanned result returns. the
+  // script is a function body; `rom` (Uint8Array copy), `report`
+  // (analyzer report, when the core has one), and `log(...)` are
+  // bound. no fs/network/process/require globals are bound.
+  // honest limit: node vm in-process is a convenience boundary,
+  // not a security boundary against a hostile script; the pairing
+  // token is who may ask, the output cap + scan is what may leave.
+  runScript({ script, reason = '' }) {
+    this.requireOpen();
+    if (typeof script !== 'string' || script.trim() === '') {
+      throw runnerError('bad-script', 'run-script needs a non-empty script body');
+    }
+    let report = null;
+    try {
+      report = analyzeRom(this.coreId, this.romBytes);
+    } catch {
+      report = null; // core without analyzer: script still runs
+    }
+    const logLines = [];
+    const context = createContext({
+      rom: Uint8Array.from(this.romBytes),
+      report,
+      log: (...args) => {
+        if (logLines.length < 64) logLines.push(args.map(String).join(' ').slice(0, 512));
+      },
+    });
+    let result;
+    try {
+      result = runInContext(
+        `(function () { 'use strict';\n${script}\n})()`,
+        context,
+        { timeout: SCRIPT_TIMEOUT_MS },
+      );
+    } catch (error) {
+      this.custodyLog.push({ kind: 'run-script', reason, outcome: `error: ${error.message}` });
+      throw runnerError('script-error', `script failed locally: ${error.message}`);
+    }
+    const serialized = JSON.stringify(result ?? null);
+    if (serialized.length > SCRIPT_OUTPUT_CAP) {
+      this.custodyLog.push({ kind: 'run-script', reason, outcome: 'refused: output over cap' });
+      throw runnerError(
+        'custody-violation',
+        `script result is ${serialized.length} bytes serialized, over the ${SCRIPT_OUTPUT_CAP} cap; bulk bytes do not leave through script results`,
+      );
+    }
+    // encoding scan: base64 blobs and byte arrays in the result
+    // are smuggling, whatever the script intended.
+    assertCustodyClean({ result: result ?? null }, 'script-result');
+    this.custodyLog.push({
+      kind: 'run-script', reason, outcome: 'ok', resultBytes: serialized.length,
+    });
+    return { type: 'script-result', result: result ?? null, log: logLines };
+  }
+
+  // bytes-to-client fallthrough: explicit named range + reason,
+  // per-request cap, session budget, whole-rom refused, logged.
+  requestBytes({ offset, length, reason }) {
+    this.requireOpen();
+    if (typeof reason !== 'string' || reason.trim() === '') {
+      throw runnerError('bad-bytes-request', 'request-bytes needs a named reason');
+    }
+    if (!Number.isInteger(offset) || !Number.isInteger(length) || offset < 0 || length <= 0) {
+      throw runnerError('bad-bytes-request', 'request-bytes needs integer offset >= 0 and length > 0');
+    }
+    if (length >= this.romBytes.length) {
+      throw runnerError('custody-violation', 'whole-rom request refused; targeted ranges only');
+    }
+    if (length > BYTES_PER_REQUEST_CAP) {
+      throw runnerError(
+        'custody-violation',
+        `request of ${length} bytes over per-request cap ${BYTES_PER_REQUEST_CAP}; ask for a targeted range or send a script`,
+      );
+    }
+    if (offset + length > this.romBytes.length) {
+      throw runnerError('bad-bytes-request', `range ${offset}+${length} past end of rom (${this.romBytes.length})`);
+    }
+    if (this.bytesGrantedTotal + length > BYTES_SESSION_BUDGET) {
+      throw runnerError(
+        'custody-violation',
+        `session bytes budget ${BYTES_SESSION_BUDGET} exhausted (${this.bytesGrantedTotal} granted); send a script instead`,
+      );
+    }
+    this.bytesGrantedTotal += length;
+    const grant = {
+      offset, length, reason,
+      sessionGrantedTotal: this.bytesGrantedTotal,
+      sessionBudget: BYTES_SESSION_BUDGET,
+    };
+    this.custodyLog.push({ kind: 'request-bytes', ...grant });
+    return {
+      type: 'bytes-granted',
+      grant,
+      bytes: [...this.romBytes.slice(offset, offset + length)],
+    };
+  }
+
   exportPack() {
     this.requireOpen();
     return {
@@ -308,6 +445,8 @@ export class AtlasRunner {
         romHash: this.romHash,
         entries: [...this.entries.values()],
         evidence: Object.fromEntries(this.evidence),
+        custodyLog: this.custodyLog,
+        bytesGrantedTotal: this.bytesGrantedTotal,
       },
     };
   }
@@ -318,9 +457,11 @@ export class AtlasRunner {
 // identity by hash, which the user reads off their own runner.
 export function createRunnerClient(transport) {
   const send = async (message) => {
-    assertCustodyClean(message, 'request');
+    assertCustodyClean(message, 'request', { allowScript: message?.type === 'run-script' });
     const reply = await transport(message);
-    return assertCustodyClean(reply, 'reply');
+    return assertCustodyClean(reply, 'reply', {
+      allowGrantedBytes: reply?.type === 'bytes-granted',
+    });
   };
   return {
     open: (coreId, romHash) => send({ type: 'open', coreId, romHash }),
@@ -331,6 +472,9 @@ export function createRunnerClient(transport) {
     snapshot: (script, label) => send({ type: 'snapshot', script, label }),
     proposeLabel: (entry) => send({ type: 'propose-label', entry }),
     verify: (request) => send({ type: 'verify', ...request }),
+    analyze: () => send({ type: 'analyze' }),
+    runScript: (script, reason = '') => send({ type: 'run-script', script, reason }),
+    requestBytes: (offset, length, reason) => send({ type: 'request-bytes', offset, length, reason }),
     exportPack: () => send({ type: 'export' }),
     close: () => send({ type: 'close' }),
   };

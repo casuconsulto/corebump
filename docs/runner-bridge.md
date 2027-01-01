@@ -27,6 +27,27 @@ the runner bridge is how, without the rom ever moving.
   keyed by rom hash plus evidence. the runner never uploads,
   serves, or exports the game.
 
+## custody amendment (oz, 2027-01-01)
+
+analysis crosses as a structured report (`docs/analyzer.md`),
+not bytes. bytes are a fallthrough the client must explicitly
+request, two ways, both logged in the export `custodyLog`:
+
+- `analyze` returns the static analyzer report (identity /
+  structure / code with xref + call graphs / strings /
+  unknowns, claims tagged observed/inferred).
+- `run-script` (primary fallthrough): client script executes
+  runner-locally against the rom; only the capped (64 kb),
+  encoding-scanned result returns. no fs/network/process
+  globals bound; 2 s timeout; node vm is a convenience boundary,
+  not a security boundary — labeled as such.
+- `request-bytes`: named range + reason required, 4096-byte
+  per-request cap, 65536-byte session budget, whole-rom
+  refused. granted replies are the one labeled exception to the
+  byte-array refusal.
+
+default unchanged: unrequested bytes refused both directions.
+
 ## running it
 
 ```
@@ -52,7 +73,10 @@ websocket text frames on `/ws`.
 | `snapshot` | input script, label | snapshot id + quantum + state hash |
 | `propose-label` | entry fields | entry landed unverified, `llm-label` provenance, proposal-only |
 | `verify` | entry id, observe/poke scripts + values | observe+poke evidence executed locally, earned status |
-| `export` | — | atlas export pack: entries + evidence, rom hash pin |
+| `analyze` | — | static analyzer report json (gb/nes v1) |
+| `run-script` | script body, reason | capped scanned result + log lines; bytes stay |
+| `request-bytes` | offset, length, reason | granted range + grant record; caps/budget enforced |
+| `export` | — | atlas export pack: entries + evidence + custody log, rom hash pin |
 | `close` | — | closed |
 
 client helper: `createRunnerClient(transport)` in

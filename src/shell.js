@@ -35,6 +35,7 @@ import { NES_FIXTURE_ROM_BYTES } from '../fixtures/nes-fixture-rom.js';
 import { SNES_FIXTURE_ROM_BYTES } from '../fixtures/snes-fixture-rom.js';
 import { HOMEBREW_PACK } from './homebrew-pack.js';
 import { ingestZip, looksLikeZip } from './zip-ingest.js';
+import { ANALYZER_CORE_IDS, analyzeRom, renderAnalyzerReportText } from './analyzer.js';
 
 // legacy chip-8 control-surface exports, kept for existing callers.
 // the generic shell reads the same mappings from descriptor data.
@@ -275,7 +276,8 @@ export function createShell(root, options = {}) {
   const saveButton = shellElement('button', null, 'save to local storage');
   const resumeButton = shellElement('button', null, 'resume saved session');
   const clearButton = shellElement('button', null, 'clear saved session');
-  controls.append(fileInput, fixturePicker, fixtureButton, zipPicker, zipButton, pauseButton, stepButton, saveButton, resumeButton, clearButton);
+  const analyzeButton = shellElement('button', null, 'analyze loaded rom');
+  controls.append(fileInput, fixturePicker, fixtureButton, zipPicker, zipButton, pauseButton, stepButton, saveButton, resumeButton, clearButton, analyzeButton);
   const keyboardHint = shellElement('p', 'corebump-hint');
   const touchGrid = shellElement('div', 'corebump-touch');
 
@@ -285,6 +287,17 @@ export function createShell(root, options = {}) {
   const atlasLive = shellElement('ul');
   const atlasSaved = shellElement('p', null, 'snapshot values: none saved yet this visit.');
   atlasPanel.append(atlasLive, atlasSaved);
+
+  // static analyzer panel: structured report for the loaded rom
+  // (identity/structure/code incl. xref + call graphs/strings/
+  // unknowns), same json the runner bridge carries to an llm.
+  const analyzerPanel = shellElement('section', 'corebump-panel corebump-analyzer');
+  analyzerPanel.append(shellElement('h2', null, 'static analyzer (rom report)'));
+  const analyzerOutput = shellElement(
+    'pre', 'corebump-console-output',
+    `load a rom and press "analyze loaded rom". v1 covers ${ANALYZER_CORE_IDS.join(', ')}.`,
+  );
+  analyzerPanel.append(analyzerOutput);
 
   const assemblyPanel = shellElement('section', 'corebump-panel');
   assemblyPanel.append(shellElement(
@@ -318,7 +331,7 @@ export function createShell(root, options = {}) {
   const registryList = shellElement('ul', 'corebump-registry');
   consolePanel.append(consoleOutput, consoleInput, consoleRun, consoleExport, consoleLogs, registryList);
 
-  root.append(title, subtitle, canvas, status, controls, keyboardHint, touchGrid, accuracyPanel, atlasPanel, consolePanel, assemblyPanel);
+  root.append(title, subtitle, canvas, status, controls, keyboardHint, touchGrid, accuracyPanel, atlasPanel, analyzerPanel, consolePanel, assemblyPanel);
   const context2d = canvas.getContext('2d');
   const renderCache = { image: null, width: 0, height: 0 };
 
@@ -827,6 +840,18 @@ export function createShell(root, options = {}) {
   clearButton.addEventListener('click', () => {
     if (storage) clearSavedSession(storage);
     setStatus('saved session cleared.');
+  });
+  analyzeButton.addEventListener('click', () => {
+    if (!romBytes) {
+      analyzerOutput.textContent = 'no rom loaded: load one first, then analyze.';
+      return;
+    }
+    try {
+      const report = analyzeRom(descriptor.id, romBytes);
+      analyzerOutput.textContent = renderAnalyzerReportText(report);
+    } catch (error) {
+      analyzerOutput.textContent = `analyzer: ${error.message}`;
+    }
   });
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
