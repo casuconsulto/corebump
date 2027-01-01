@@ -5,7 +5,9 @@ casuconsulto/specs `corebump.md`. slice zero landed `a0722e3`; slice 1 game boy 
 slice 2 netplay + link cable landed `eb1a8b3` (99/99 tests);
 slice 3 tools/console landed (see docs/tools.md);
 slice 4 atlas ingestion + llm scenario landed (see docs/atlas.md,
-docs/scenario.md).
+docs/scenario.md);
+slice 5 library/registry/governance landed (see
+docs/library-registry-governance.md).
 
 ## how slices work
 
