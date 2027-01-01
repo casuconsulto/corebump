@@ -209,7 +209,7 @@
       "bytes": 32768,
       "sha256": "43d7331b6914d59b6692ad9ea2db18741c80d1b666c1386003f63b64a2488bf3",
       "expected": {
-        "result": "fail",
+        "result": "pass",
         "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
       }
     },
@@ -247,7 +247,7 @@
       "bytes": 32768,
       "sha256": "39fd496590b444dbc85fa74bcf3f4d4e1da02c6479cb90b9c528971828c9ebad",
       "expected": {
-        "result": "fail",
+        "result": "pass",
         "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
       }
     },
@@ -266,7 +266,7 @@
       "bytes": 32768,
       "sha256": "d3516dd6a1c5e50fae0cbdfb84a368a03612974b37aaf1648aa5e8b705ff7a3e",
       "expected": {
-        "result": "fail",
+        "result": "pass",
         "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
       }
     },
@@ -285,7 +285,7 @@
       "bytes": 32768,
       "sha256": "93d45e0ba554fcb66b8612e34b9c7dcd2a7a4683fef291481a0242ba25ce26d4",
       "expected": {
-        "result": "fail",
+        "result": "pass",
         "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
       }
     },
@@ -304,7 +304,7 @@
       "bytes": 32768,
       "sha256": "85fd265448e8362adc60daf6f1c891abe5fe53f3ee095eff8ef1c08fb4d59ab8",
       "expected": {
-        "result": "fail",
+        "result": "pass",
         "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
       }
     },
@@ -342,7 +342,7 @@
       "bytes": 32768,
       "sha256": "01aa82657e1b4cc8dfa8b2b45ad248de240eab1330a847389453a794c30b2591",
       "expected": {
-        "result": "fail",
+        "result": "pass",
         "note": "pass protocol: registers b,c,d,e,h,l = 3,5,8,13,21,34 at ld b,b breakpoint; checked after 600 quanta"
       }
     },
@@ -362,7 +362,7 @@
       "sha256": "52151476d16b04654123e64bd2c22702571c529761d9c9bc2f485ca2538fc035",
       "expected": {
         "result": "fail",
-        "note": "within-line raster effect; frame differs from author dmg_blob reference, as declared in picture-rendering known failures",
+        "note": "within-line raster effect; mode-3 tail re-render reproduces palette/window splits but frame still differs from author dmg_blob reference, as declared in picture-rendering known failures",
         "referenceFrameSha256": "2cbb31ec5be7d37bd66638444f7d3234fc7a7cb04e51551333265ebdb90d87f9"
       }
     },
@@ -382,7 +382,7 @@
       "sha256": "c8c8b26d5c9659f30e037a1a9f8d8f9d8f57db0a97730bbab536fb95e11da9df",
       "expected": {
         "result": "fail",
-        "note": "within-line raster effect; frame differs from author dmg_blob reference, as declared in picture-rendering known failures",
+        "note": "within-line raster effect; mode-3 tail re-render reproduces palette/window splits but frame still differs from author dmg_blob reference, as declared in picture-rendering known failures",
         "referenceFrameSha256": "549453763d5312b267761ee532f698976c356ab6ed2c543d839c499ce95da5e3"
       }
     },

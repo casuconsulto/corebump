@@ -132,8 +132,8 @@ export const GAMEBOY_ACCURACY_AREAS = [
   {
     id: 'cpu-timing',
     label: 'self-reported',
-    evidence: 'per-instruction m-cycle totals and the 70224 t-cycle quantum are tested in tests/gameboy-core.test.mjs. sub-instruction access timing is not modeled: reads and writes are visible at instruction granularity, and an instruction that would straddle the quantum boundary is deferred whole to the next quantum with idle m-cycles filling the boundary, so cpu timing as a whole is self-reported.',
-    knownFailures: ['sub-instruction bus timing not modeled', 'quantum-boundary straddle inserts up to 5 idle m-cycles', 'mooneye acceptance add_sp_e_timing and call_timing fail (tests/homebrew-pack.test.mjs)'],
+    evidence: 'per-instruction m-cycle totals and the 70224 t-cycle quantum are tested in tests/gameboy-core.test.mjs. operand bytes resolve as of the fetch span and instruction effects land in the final m-cycle; mooneye acceptance add_sp_e_timing and call_timing pass in tests/homebrew-pack.test.mjs. exact per-access bus-cycle placement within the span is not modeled, and an instruction that would straddle the quantum boundary is deferred whole to the next quantum with idle m-cycles filling the boundary, so cpu timing as a whole is self-reported.',
+    knownFailures: ['exact sub-instruction bus-cycle placement not modeled', 'quantum-boundary straddle inserts up to 5 idle m-cycles'],
   },
   {
     id: 'interrupts',
@@ -144,8 +144,8 @@ export const GAMEBOY_ACCURACY_AREAS = [
   {
     id: 'timers',
     label: 'test-verified',
-    evidence: 'tests/gameboy-core.test.mjs verifies divider rate, all four tima rates, falling-edge increments on div and tac writes, and the overflow reload window including tima write cancellation. mooneye acceptance timer/div_write passes; timer/tima_write_reloading fails, which caps this area at self-reported until the reload-window write behavior matches hardware.',
-    knownFailures: ['mooneye acceptance timer/tima_write_reloading fails (tests/homebrew-pack.test.mjs)'],
+    evidence: 'tests/gameboy-core.test.mjs verifies divider rate, all four tima rates, falling-edge increments on div and tac writes, and the overflow reload window: a tima write in cycle a cancels reload and interrupt, in cycle b it is ignored. mooneye acceptance timer/div_write and timer/tima_write_reloading pass in tests/homebrew-pack.test.mjs.',
+    knownFailures: [],
   },
   {
     id: 'serial',
@@ -166,19 +166,19 @@ export const GAMEBOY_ACCURACY_AREAS = [
   {
     id: 'picture-rendering',
     label: 'self-reported',
-    evidence: 'tests/gameboy-core.test.mjs verifies per-scanline background, window, sprite priority, palettes, 8x16 sprites, flips, and the 10-sprite-per-line limit on hand-authored fixtures. within-line raster effects are not reproduced: a scanline is fixed at mode 3 start, so the area is self-reported. dmg-acid2 renders pixel-perfect against the author reference image; mealybug m3_bgp_change and m3_window_timing fail against their dmg_blob references, as the within-line declaration predicts (tests/homebrew-pack.test.mjs).',
-    knownFailures: ['within-line raster effects not reproduced', 'mealybug tearoom m3_bgp_change and m3_window_timing fail reference comparison'],
+    evidence: 'tests/gameboy-core.test.mjs verifies per-scanline background, window, sprite priority, palettes, 8x16 sprites, flips, and the 10-sprite-per-line limit on hand-authored fixtures. a picture register write during mode 3 re-renders the not-yet-output tail of the line, reproducing palette and window splits; fetcher-exact within-line behavior is not modeled, so the area is self-reported. dmg-acid2 renders pixel-perfect against the author reference image; mealybug m3_bgp_change and m3_window_timing still differ from their dmg_blob references (tests/homebrew-pack.test.mjs).',
+    knownFailures: ['fetcher-exact within-line raster effects not reproduced', 'mealybug tearoom m3_bgp_change and m3_window_timing fail reference comparison'],
   },
   {
     id: 'picture-timing',
     label: 'self-reported',
-    evidence: 'tests/gameboy-core.test.mjs verifies ly progression, mode sequence, vblank and stat interrupts, coincidence, lcd off/on, and vram/oam access blocks. mode 3 length omits sprite-fetch extension and sub-line stat assertion timing is approximate, so the area is self-reported.',
-    knownFailures: ['mode 3 sprite-fetch extension not modeled', 'sub-line stat timing approximate', 'mooneye acceptance ppu/intr_2_mode0_timing and ppu/stat_lyc_onoff fail (tests/homebrew-pack.test.mjs)'],
+    evidence: 'tests/gameboy-core.test.mjs verifies ly progression, mode sequence, vblank and stat interrupts, coincidence, lcd off/on, and vram/oam access blocks; mooneye acceptance ppu/intr_2_mode0_timing and ppu/stat_lyc_onoff pass in tests/homebrew-pack.test.mjs. mode 3 length omits sprite-fetch extension and sub-line stat assertion timing is approximate, so the area is self-reported.',
+    knownFailures: ['mode 3 sprite-fetch extension not modeled', 'sub-line stat timing approximate'],
   },
   {
     id: 'dma',
     label: 'test-verified',
-    evidence: 'tests/gameboy-core.test.mjs verifies transfer contents from rom and work ram, 160 m-cycle duration, cpu contention outside high ram, and restart on rewrite. startup delay and bus-conflict read values are the spec declared simplifications. mooneye acceptance oam_dma_timing passes in tests/homebrew-pack.test.mjs.',
+    evidence: 'tests/gameboy-core.test.mjs verifies transfer contents from rom and work ram, 160 m-cycle duration, and restart on rewrite. the transfer starts two m-cycles after the write; cpu reads on the source bus return the byte being transferred and oam reads return ff while it runs. mooneye acceptance oam_dma_timing, add_sp_e_timing, and call_timing pass in tests/homebrew-pack.test.mjs.',
     knownFailures: [],
   },
   {
@@ -202,8 +202,8 @@ export const GAMEBOY_ACCURACY_AREAS = [
   {
     id: 'boot-state',
     label: 'self-reported',
-    evidence: 'tests/gameboy-core.test.mjs verifies the declared post-boot register and io read-back values at 0x0100. boot rom code, logo scroll, vram/wave residue, and the boot chime are declared not reproduced, so the area is self-reported.',
-    knownFailures: ['boot residue and boot chime not reproduced', 'logo area not verified by design', 'mooneye acceptance boot_hwio-dmgABCmgb fails; boot_regs-dmgABC passes (tests/homebrew-pack.test.mjs)'],
+    evidence: 'tests/gameboy-core.test.mjs verifies the declared post-boot register and io read-back values at 0x0100; mooneye acceptance boot_regs-dmgABC and boot_hwio-dmgABCmgb pass in tests/homebrew-pack.test.mjs. boot rom code, logo scroll, vram/wave residue, and the boot chime are declared not reproduced, so the area is self-reported.',
+    knownFailures: ['boot residue and boot chime not reproduced', 'logo area not verified by design'],
   },
   {
     id: 'snapshot-state',

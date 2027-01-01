@@ -48,14 +48,18 @@ m3_window_timing (matt currie, mit); timendus chip-8 test suite
 
 - dmg-acid2: **pass**, pixel-perfect against the author reference
   image shade hash.
-- mooneye subset: **8 pass / 6 fail**. pass: bits/reg_f,
-  instr/daa, ei_timing, intr_timing, halt_ime1_timing,
-  timer/div_write, oam_dma_timing, boot_regs-dmgABC. fail:
-  timer/tima_write_reloading, ppu/intr_2_mode0_timing,
-  ppu/stat_lyc_onoff, add_sp_e_timing, call_timing,
-  boot_hwio-dmgABCmgb.
-- mealybug: **0/2**, both fail reference comparison, as the
-  declared within-line raster simplification predicts.
+- mooneye subset: **14 pass / 0 fail** (2027-01-01 accuracy
+  push: instruction effects land in the final m-cycle with
+  operands resolved at fetch, dma bus conflicts modeled,
+  timer reload cycle a/b write behavior, latched stat
+  coincidence across lcd off/on, boot divider 0xabcc with
+  channel 1 left active by the boot chime).
+- mealybug: **0/2** against the reference hashes. a picture
+  register write during mode 3 now re-renders the
+  not-yet-output tail of the line, so palette and window
+  splits appear at the write position; fetcher-exact
+  within-line behavior is still not modeled and both frames
+  differ from the dmg_blob references.
 - chip-8 suite: runs to result screens, no faults, frame hashes
   pinned as regression evidence.
 - games: libbet and 2048 run and respond to input headless.
@@ -76,13 +80,13 @@ test-verified with real-rom evidence added, mapper-2/3 stay
 self-reported (bus conflicts unmodeled), derived nes tier stays
 self-reported.
 
-results feed `src/accuracy.js`: timers drops from test-verified to
-self-reported on the tima_write_reloading failure; cpu-timing,
-picture-rendering, picture-timing, and boot-state known-failure
-lists name their mooneye/mealybug failures; cpu-semantics,
-interrupts, and dma evidence gains the passing roms. derived tiers
-recompute from the declarations: game boy stays self-reported
-(weakest area), chip-8 stays self-reported. no tier inflation.
+results feed `src/accuracy.js`: timers returns to test-verified
+with no known failures; cpu-timing, picture-timing, and
+boot-state known-failure lists no longer name mooneye failures;
+picture-rendering still names the mealybug reference failures.
+derived tiers recompute from the declarations: game boy stays
+self-reported (weakest area), chip-8 stays self-reported. no
+tier inflation.
 
 ## exclusions, named
 

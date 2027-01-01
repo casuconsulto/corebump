@@ -70,7 +70,7 @@ export const GAMEBOY_COLOR_STATE_SCHEMA = {
     { path: 'divider', type: 'integer', min: 0, max: 65535 },
     { path: 'tima', type: 'integer', min: 0, max: 255 },
     { path: 'timerOverflowPending', type: 'boolean' },
-    { path: 'timerOverflowRemainingT', type: 'integer', min: 0, max: 4, note: 'cpu t-cycles; canonically 0 when not pending' },
+    { path: 'timerOverflowRemainingT', type: 'integer', min: 0, max: 8, note: 'cpu t-cycles; canonically 0 when not pending' },
     { path: 'serial', type: 'object', note: 'phaseDots denominated in dots at either speed and clock select; canonically 0 unless clockSource' },
     { path: 'joypadPreviousLines', type: 'integer', min: 0, max: 15 },
     { path: 'lastInputMask', type: 'integer', min: 0, max: 255 },
@@ -82,6 +82,8 @@ export const GAMEBOY_COLOR_STATE_SCHEMA = {
     { path: 'windowLineCounter', type: 'integer', min: 0, max: 144 },
     { path: 'windowDrawnThisLine', type: 'boolean' },
     { path: 'statLinePrevious', type: 'boolean' },
+    { path: 'statCoincidence', type: 'boolean', note: 'latched while lcd off' },
+    { path: 'lcdStartup', type: 'boolean', note: 'first line after lcd enable reports mode 0 for 80 dots' },
     { path: 'framePixels', type: 'pixels', width: 160, height: 144, encoding: 'base64-bgr555-le', length: 46080 },
     { path: 'dma', type: 'object', note: 'oam dma as schema v2' },
     { path: 'audio', type: 'object', note: 'as schema v2; sample phase against the dot clock' },
@@ -204,6 +206,8 @@ export function encodeGameboyColorState(state, cartridge) {
     windowLineCounter: state.windowLineCounter,
     windowDrawnThisLine: state.windowDrawnThisLine,
     statLinePrevious: state.statLinePrevious,
+    statCoincidence: state.statCoincidence,
+    lcdStartup: state.lcdStartup,
     framePixels: bytesToBase64(packGameboyColorFramePixels(state.framePixels)),
     dma: {
       active: state.dma.active,
@@ -365,7 +369,7 @@ export function decodeGameboyColorState(encoded, cartridge) {
 
   const timerOverflowPending = requireBoolean(encoded.timerOverflowPending, 'timerOverflowPending');
   const timerOverflowRemainingT = requireInteger(
-    encoded.timerOverflowRemainingT, 0, 4, 'timerOverflowRemainingT',
+    encoded.timerOverflowRemainingT, 0, 8, 'timerOverflowRemainingT',
   );
   if (timerOverflowPending === (timerOverflowRemainingT === 0)) {
     canonicalFail('timer overflow pending/delay combination');
@@ -392,7 +396,7 @@ export function decodeGameboyColorState(encoded, cartridge) {
   const ppuMode = requireInteger(encoded.mode, 0, 3, 'mode');
   const mode3EndDot = requireInteger(encoded.mode3EndDot, 252, 259, 'mode3EndDot');
   if (!lcdOn && ly !== 0) canonicalFail('ly nonzero while lcd off');
-  if (ppuMode !== gameboyModeForState({ lcdOn, ly, dot, mode3EndDot })) {
+  if (ppuMode !== gameboyModeForState({ lcdOn, ly, dot, mode3EndDot, lcdStartup: requireBoolean(encoded.lcdStartup, 'lcdStartup') })) {
     canonicalFail('mode disagrees with ly, dot, and lcd state');
   }
 
@@ -583,6 +587,8 @@ export function decodeGameboyColorState(encoded, cartridge) {
     windowLineCounter: requireInteger(encoded.windowLineCounter, 0, 144, 'windowLineCounter'),
     windowDrawnThisLine: requireBoolean(encoded.windowDrawnThisLine, 'windowDrawnThisLine'),
     statLinePrevious: requireBoolean(encoded.statLinePrevious, 'statLinePrevious'),
+    statCoincidence: requireBoolean(encoded.statCoincidence, 'statCoincidence'),
+    lcdStartup: requireBoolean(encoded.lcdStartup, 'lcdStartup'),
     framePixels: unpackGameboyColorFramePixels(
       requireBytes(encoded.framePixels, 46080, 'framePixels'),
     ),

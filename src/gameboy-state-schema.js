@@ -98,7 +98,7 @@ export const GAMEBOY_STATE_SCHEMA = {
     { path: 'divider', type: 'integer', min: 0, max: 65535, note: 'full counter, not just div' },
     { path: 'tima', type: 'integer', min: 0, max: 255 },
     { path: 'timerOverflowPending', type: 'boolean' },
-    { path: 'timerOverflowRemainingT', type: 'integer', min: 0, max: 4, note: 'canonically 0 when not pending' },
+    { path: 'timerOverflowRemainingT', type: 'integer', min: 0, max: 8, note: 'canonically 0 when not pending' },
     { path: 'serial.active', type: 'boolean', note: 'armed on either clock; agrees with sc bit 7' },
     { path: 'serial.bitsRemaining', type: 'integer', min: 0, max: 8, note: '1-8 while active, canonically 0 when inactive' },
     { path: 'serial.phaseT', type: 'integer', min: 0, max: 511, note: 't-cycles toward next pulse; canonically 0 unless clockSource' },
@@ -113,6 +113,8 @@ export const GAMEBOY_STATE_SCHEMA = {
     { path: 'windowLineCounter', type: 'integer', min: 0, max: 144 },
     { path: 'windowDrawnThisLine', type: 'boolean' },
     { path: 'statLinePrevious', type: 'boolean' },
+    { path: 'statCoincidence', type: 'boolean', note: 'latched while lcd off' },
+    { path: 'lcdStartup', type: 'boolean', note: 'first line after lcd enable reports mode 0 for 80 dots' },
     { path: 'framePixels', type: 'pixels', width: 160, height: 144, encoding: 'base64-packed-2bit-row-major-msb-first', length: 5760 },
     { path: 'dma.active', type: 'boolean' },
     { path: 'dma.sourceBase', type: 'integer', min: 0, max: 255 },
@@ -175,10 +177,10 @@ export function gameboyChannelDacOn(io, channelIndex) {
   return (io.nr42 & 0xf8) !== 0;
 }
 
-export function gameboyModeForState({ lcdOn, ly, dot, mode3EndDot }) {
+export function gameboyModeForState({ lcdOn, ly, dot, mode3EndDot, lcdStartup }) {
   if (!lcdOn) return 0;
   if (ly >= 144) return 1;
-  if (dot < 80) return 2;
+  if (dot < 80) return lcdStartup ? 0 : 2;
   if (dot < mode3EndDot) return 3;
   return 0;
 }
@@ -241,6 +243,8 @@ export function encodeGameboyState(state) {
     windowLineCounter: state.windowLineCounter,
     windowDrawnThisLine: state.windowDrawnThisLine,
     statLinePrevious: state.statLinePrevious,
+    statCoincidence: state.statCoincidence,
+    lcdStartup: state.lcdStartup,
     framePixels: bytesToBase64(packGameboyFramePixels(state.framePixels)),
     dma: {
       active: state.dma.active,
@@ -364,7 +368,7 @@ export function decodeGameboyState(encoded, cartridge) {
     encoded.timerOverflowPending, 'timerOverflowPending',
   );
   const timerOverflowRemainingT = gameboyRequireInteger(
-    encoded.timerOverflowRemainingT, 0, 4, 'timerOverflowRemainingT',
+    encoded.timerOverflowRemainingT, 0, 8, 'timerOverflowRemainingT',
   );
   if (timerOverflowPending && timerOverflowRemainingT === 0) {
     throw new Error('snapshot is not canonical: timer overflow pending with zero delay');
@@ -404,7 +408,7 @@ export function decodeGameboyState(encoded, cartridge) {
   if (!lcdOn && ly !== 0) {
     throw new Error('snapshot is not canonical: ly nonzero while lcd off');
   }
-  if (mode !== gameboyModeForState({ lcdOn, ly, dot, mode3EndDot })) {
+  if (mode !== gameboyModeForState({ lcdOn, ly, dot, mode3EndDot, lcdStartup: gameboyRequireBoolean(encoded.lcdStartup, 'lcdStartup') })) {
     throw new Error('snapshot is not canonical: mode disagrees with ly, dot, and lcd state');
   }
 
@@ -516,6 +520,8 @@ export function decodeGameboyState(encoded, cartridge) {
     windowLineCounter: gameboyRequireInteger(encoded.windowLineCounter, 0, 144, 'windowLineCounter'),
     windowDrawnThisLine: gameboyRequireBoolean(encoded.windowDrawnThisLine, 'windowDrawnThisLine'),
     statLinePrevious: gameboyRequireBoolean(encoded.statLinePrevious, 'statLinePrevious'),
+    statCoincidence: gameboyRequireBoolean(encoded.statCoincidence, 'statCoincidence'),
+    lcdStartup: gameboyRequireBoolean(encoded.lcdStartup, 'lcdStartup'),
     framePixels: unpackGameboyFramePixels(gameboyRequireBytes(encoded.framePixels, 5760, 'framePixels')),
     dma,
     audio: {

@@ -92,7 +92,7 @@ test('boot state matches the declared post-boot table', () => {
     0xff16: 0x3f, 0xff17: 0x00, 0xff18: 0xff, 0xff19: 0xbf,
     0xff1a: 0x7f, 0xff1b: 0xff, 0xff1c: 0x9f, 0xff1d: 0xff, 0xff1e: 0xbf,
     0xff20: 0xff, 0xff21: 0x00, 0xff22: 0x00, 0xff23: 0xbf,
-    0xff24: 0x77, 0xff25: 0xf3, 0xff26: 0xf0,
+    0xff24: 0x77, 0xff25: 0xf3, 0xff26: 0xf1,
     0xff40: 0x91, 0xff41: 0x86, 0xff42: 0x00, 0xff43: 0x00,
     0xff44: 0x00, 0xff45: 0x00, 0xff46: 0xff, 0xff47: 0xfc,
     0xff48: 0xff, 0xff49: 0xff, 0xff4a: 0x00, 0xff4b: 0x00,
@@ -329,24 +329,33 @@ test('timers: rates, falling edges, overflow window', () => {
   ]);
   assert.equal(wramByte(tacEdge, 0xc000), 11);
 
-  // overflow window: pending reload is cancelled by a tima write,
-  // and otherwise reloads from tma and raises if bit 2.
-  const overflowCore = (code) => {
+  // overflow window: a tima write in cycle a (two m-cycles of
+  // reload remaining) cancels the reload and the interrupt; a
+  // write in cycle b (one m-cycle remaining) is ignored and
+  // tima takes tma. mooneye tima_write_reloading pins both.
+  const overflowCore = (code, remainingT = 8, run = true) => {
     const core = coreWithCode(code);
     const snapshot = core.snapshot();
     snapshot.state.pc = 0x0150;
     snapshot.state.tima = 0;
     snapshot.state.io.tma = 0x42;
     snapshot.state.timerOverflowPending = true;
-    snapshot.state.timerOverflowRemainingT = 4;
+    snapshot.state.timerOverflowRemainingT = remainingT;
     snapshot.state.ifBits = 0;
     core.restore(snapshot);
-    runQuanta(core, [0]);
+    if (run) runQuanta(core, [0]);
     return core;
   };
-  const cancelled = overflowCore([0xe0, 0x05]); // ldh (tima), a (a = 1)
+  const cancelled = overflowCore([], 8, false);
+  cancelled.writeMemory(0xff05, 1);
+  runQuanta(cancelled, [0]);
   assert.equal(cancelled.getState().tima, 1);
   assert.equal(cancelled.getState().ifBits & 0x04, 0);
+  const ignored = overflowCore([], 4, false);
+  ignored.writeMemory(0xff05, 1);
+  runQuanta(ignored, [0]);
+  assert.equal(ignored.getState().tima, 0x42);
+  assert.equal(ignored.getState().ifBits & 0x04, 0x04);
   const reloaded = overflowCore([]);
   assert.equal(reloaded.getState().tima, 0x42);
   assert.equal(reloaded.getState().ifBits & 0x04, 0x04);

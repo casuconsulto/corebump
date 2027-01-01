@@ -124,7 +124,7 @@ test('mooneye acceptance subset: recorded pass/fail per rom', () => {
       `${entry.id} regs ${regs.join(',')} vs recorded ${entry.expected.result}`);
     if (pass) passes += 1;
   }
-  assert.equal(passes, 8, 'mooneye subset is 8 pass / 6 fail as declared');
+  assert.equal(passes, 14, 'mooneye subset is 14 pass / 0 fail as declared');
 });
 
 test('acid2 pixel-perfect, mealybug within-line failures recorded', () => {

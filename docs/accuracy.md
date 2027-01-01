@@ -59,14 +59,14 @@ reader behavioral spec's accuracy table.
 | area | label | why |
 | --- | --- | --- |
 | cpu-semantics | test-verified | flag corners, cb operations, halt bug, ei delay, invalid-opcode fault on hand-authored fixtures; spot coverage, not an exhaustive conformance rom |
-| cpu-timing | self-reported | instruction m-cycle totals and the 70224 t-cycle quantum tested; sub-instruction access timing not modeled and boundary-straddling instructions defer whole with idle fill |
+| cpu-timing | self-reported | instruction m-cycle totals and the 70224 t-cycle quantum tested; operands resolve at fetch and effects land in the final m-cycle (mooneye add_sp/call timing pass); exact bus-cycle placement not modeled and boundary-straddling instructions defer whole with idle fill |
 | interrupts | test-verified | priority, dispatch, ei/di/reti, halt and stop wake tested |
-| timers | test-verified | rates, falling-edge increments, overflow window tested |
+| timers | test-verified | rates, falling-edge increments, overflow reload cycle a/b write behavior tested; mooneye div_write and tima_write_reloading pass |
 | serial | self-reported | unconnected completion/stall plus link-cable capability v1 (docs/link-cable.md): acceptance 1, 2, 3, 4, 6, 7, 8, 9, 13, 15 pass; 5, 12, 14 partial; 10, 11 not tested; both-internal and clock phase are declared models, split simulation absent |
 | joypad | test-verified | group reads, interrupt edges, declared-fields-only frames tested; quantum-sampled by design |
-| picture-rendering | self-reported | per-scanline background/window/sprites/priority/10-sprite limit tested; within-line raster effects not reproduced |
+| picture-rendering | self-reported | per-scanline background/window/sprites/priority/10-sprite limit tested; mode-3 register writes re-render the line tail (palette/window splits), fetcher-exact within-line behavior not modeled, mealybug references still differ |
 | picture-timing | self-reported | ly/mode/stat/vblank/access blocks tested; mode 3 sprite-fetch extension and sub-line stat timing approximate |
-| dma | test-verified | contents, duration, contention, restart tested |
+| dma | test-verified | contents, duration, two-cycle startup, source-bus conflict reads, oam ff reads, restart tested; mooneye oam_dma_timing passes |
 | audio-registers | test-verified | read masks, power/dac/nr52, length/envelope/sweep schedules tested |
 | audio-output | self-reported | tone frequency, duty fraction, panning, volume, silence tested; behavioral point sampling, not sample-exact analog, no dc/high-pass |
 | cartridge | test-verified | mbc1 modes, unreachable banks, masking, ram banks, persistent handshake, named rejections tested |

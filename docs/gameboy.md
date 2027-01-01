@@ -128,8 +128,8 @@ declared absences, rejected or inert rather than approximated:
 game boy color and super game boy (color-only headers rejected by
 name), every controller other than rom-only and mbc1 (rejected by
 name), boot rom (declared post-boot state instead, logo not
-verified), printer/infrared/rumble/tilt peripherals, within-line
-raster effects, mode 3 sprite-fetch extension, and analog audio
+verified), printer/infrared/rumble/tilt peripherals, fetcher-exact
+within-line raster effects, mode 3 sprite-fetch extension, and analog audio
 behavior.
 stretch items (mbc5, atlas pack for the fixture) were not attempted;
 blockers came first and the slice stops at the blocker set.

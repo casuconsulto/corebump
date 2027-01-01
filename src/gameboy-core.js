@@ -577,6 +577,7 @@ export class GameboyCore {
     this.linkCoupled = false;
     this.linkPulseDue = false;
     this.partialQuantum = null;
+    this.prefetchedOperands = null;
     this.state = this.freshState(new Uint8Array(0));
   }
 
@@ -638,13 +639,13 @@ export class GameboyCore {
         joypadSelect: 0x00, sb: 0x00, scBits: 0x00, tma: 0x00, tac: 0x00,
         lcdc: 0x91, statEnable: 0x00, scy: 0x00, scx: 0x00, lyc: 0x00,
         bgp: 0xfc, obp0: 0xff, obp1: 0xff, wy: 0x00, wx: 0x00, dmaLast: 0xff,
-        nr10: 0x00, nr11: 0xbf, nr12: 0xf3, nr13: 0x00, nr14: 0x00,
+        nr10: 0x00, nr11: 0xbf, nr12: 0xf3, nr13: 0x83, nr14: 0x07,
         nr21: 0x3f, nr22: 0x00, nr23: 0x00, nr24: 0x00,
         nr30: 0x00, nr31: 0x00, nr32: 0x00, nr33: 0x00, nr34: 0x00,
         nr41: 0x3f, nr42: 0x00, nr43: 0x00, nr44: 0x00,
         nr50: 0x77, nr51: 0xf3,
       },
-      divider: color ? 0x1e00 : 0xab00,
+      divider: color ? 0x1e00 : 0xabcc,
       tima: 0,
       timerOverflowPending: false,
       timerOverflowRemainingT: 0,
@@ -659,15 +660,19 @@ export class GameboyCore {
       windowLineCounter: 0,
       windowDrawnThisLine: false,
       statLinePrevious: false,
+      statCoincidence: true,
+      lcdStartup: false,
       framePixels: color ? new Uint16Array(160 * 144) : new Uint8Array(160 * 144),
       dma: { active: false, sourceBase: 0xff, nextIndex: 0, startDelayM: 0 },
       audio: {
         power: true,
         frameSequencerStep: 0,
         waveRam: new Uint8Array(16),
+        // the boot chime leaves channel 1 active, decaying from
+        // full volume; nr52 reads f1 at cartridge entry.
         ch1: {
-          active: false, dutyPosition: 0, timerCountdownT: 0, lengthCounter: 1,
-          envelopeVolume: 0, envelopeTimer: 0, sweepShadowFrequency: 0,
+          active: true, dutyPosition: 0, timerCountdownT: 0, lengthCounter: 1,
+          envelopeVolume: 0, envelopeTimer: 0, sweepShadowFrequency: 0x783,
           sweepTimer: 0, sweepEnabled: false, sweepNegateUsed: false,
         },
         ch2: {
@@ -1029,13 +1034,46 @@ export class GameboyCore {
     return bank * 4096 + (address - 0xd000);
   }
 
-  // cpu-path read. dmaSource reads bypass the vram/oam access blocks
-  // and dma contention, per the spec's declared dma simplification.
-  readMemoryAt(address, dmaSource) {
+  // bus assignment for oam dma conflicts. dmg: external bus carries
+  // rom, cartridge ram, wram and its echo; video bus carries vram
+  // and oam; internal bus carries io, hram and ie. cgb moves wram
+  // (and echo) to its own bus.
+  busOf(address) {
+    if (address >= 0x8000 && address < 0xa000) return 'video';
+    if (address >= 0xfe00 && address < 0xff00) return 'video';
+    if (address >= 0xff00) return 'internal';
+    if (address >= 0xc000 && this.isCgbMode) return 'wram';
+    return 'external';
+  }
+
+  // a running transfer (past its two start m-cycles) conflicts
+  // with cpu accesses on the source bus; oam reads return ff for
+  // the whole running transfer regardless of source.
+  dmaConflict(address, cycleOffset = 0) {
+    const dma = this.state.dma;
+    if (!dma.active || dma.startDelayM > cycleOffset) return false;
+    if (dma.nextIndex + cycleOffset >= 160) return false;
+    if (address >= 0xfe00 && address < 0xfea0) return true;
+    return this.busOf(address) === this.busOf(dma.sourceBase << 8);
+  }
+
+  dmaSourceByte(cycleOffset = 0) {
+    const dma = this.state.dma;
+    if (dma.sourceBase >= 0xe0 && this.isCgbMode) return 0xff;
+    let source = (dma.sourceBase << 8)
+      | Math.min(159, dma.nextIndex + cycleOffset);
+    if (source >= 0xe000 && source < 0xfe00) source -= 0x2000;
+    return this.readMemoryAt(source, true);
+  }
+
+  // cpu-path read. dmaSource reads bypass the vram/oam access
+  // blocks. a cpu read on the dma source bus returns the byte the
+  // transfer is reading this m-cycle; an oam read returns ff.
+  readMemoryAt(address, dmaSource, dmaCycleOffset = 0) {
     const state = this.state;
-    if (!dmaSource && state.dma.active
-      && !(address >= 0xff80 && address <= 0xfffe) && address !== 0xffff) {
-      return 0xff;
+    if (!dmaSource && this.dmaConflict(address, dmaCycleOffset)) {
+      if (address >= 0xfe00 && address < 0xfea0) return 0xff;
+      return this.dmaSourceByte(dmaCycleOffset);
     }
     if (address < 0x4000) {
       return this.romBytes[this.romBankFixed() * 16384 + address];
@@ -1066,9 +1104,7 @@ export class GameboyCore {
   writeMemory(address, value) {
     const state = this.state;
     value &= 0xff;
-    if (state.dma.active
-      && !(address >= 0xff80 && address <= 0xfffe)
-      && address !== 0xffff && address !== 0xff46) {
+    if (address !== 0xff46 && this.dmaConflict(address)) {
       return;
     }
     if (address < 0x8000) {
@@ -1186,25 +1222,41 @@ export class GameboyCore {
 
   // ---- picture status line ----------------------------------------
 
+  // ly reports 0 a few dots into line 153, while the ppu is
+  // still in vblank; the coincidence comparison uses the
+  // reported value, so lyc=0 matches early in line 153.
+  reportedLy() {
+    const state = this.state;
+    if (state.ly === 153 && state.dot >= 4) return 0;
+    return state.ly;
+  }
+
   statLineLevel() {
     const state = this.state;
     const enable = state.io.statEnable;
-    const coincidence = state.ly === state.io.lyc;
     if (!state.lcdOn) {
-      // while the lcd is off only the coincidence condition can hold
-      // the stat line; picture timing generates no mode conditions.
-      return Boolean(coincidence && (enable & 0x40));
+      // mode conditions stop with the lcd, but the latched
+      // coincidence condition can hold the line while it is off,
+      // so turning the lcd back on with a match already latched
+      // produces no rising edge.
+      return Boolean(state.statCoincidence && (enable & 0x40));
     }
     return Boolean(
       (state.mode === 0 && (enable & 0x08))
-      || (state.mode === 1 && (enable & 0x10))
+      || (state.mode === 1 && (enable & 0x30))
       || (state.mode === 2 && (enable & 0x20))
-      || (coincidence && (enable & 0x40)),
+      || (state.statCoincidence && (enable & 0x40)),
     );
   }
 
   evaluateStatLine() {
     const state = this.state;
+    if (state.lcdOn) {
+      // the coincidence flag is latched while the lcd is off:
+      // it keeps the value it had when the lcd turned off,
+      // whatever lyc is written afterwards.
+      state.statCoincidence = this.reportedLy() === state.io.lyc;
+    }
     const level = this.statLineLevel();
     if (level && !state.statLinePrevious) {
       state.ifBits |= 0x02;
@@ -1303,12 +1355,12 @@ export class GameboyCore {
       case 0xff0f: return 0xe0 | state.ifBits;
       case 0xff40: return io.lcdc;
       case 0xff41: {
-        const coincidence = state.ly === io.lyc ? 0x04 : 0x00;
+        const coincidence = state.statCoincidence ? 0x04 : 0x00;
         return 0x80 | io.statEnable | coincidence | state.mode;
       }
       case 0xff42: return io.scy;
       case 0xff43: return io.scx;
-      case 0xff44: return state.ly;
+      case 0xff44: return this.reportedLy();
       case 0xff45: return io.lyc;
       case 0xff46: return io.dmaLast;
       case 0xff47: return io.bgp;
@@ -1451,14 +1503,14 @@ export class GameboyCore {
             active: false, bitsRemaining: 0, phaseT: 0, clockSource: false,
           };
         } else if (!wasActive) {
-          // arm. phase starts negative by the writing instruction's
-          // remaining span so pulses land 512 t-cycles after that
-          // instruction ends (start-relative declared model); a
-          // boundary poke has no span and starts at zero.
+          // arm. the write lands in the writing instruction's
+          // last m-cycle; phase starts one m-cycle negative so
+          // the first pulse lands 512 t-cycles after that
+          // instruction ends (start-relative declared model).
           state.serial = {
             active: true,
             bitsRemaining: 8,
-            phaseT: internal ? -this.dotsPerM() * (this.dmaWriteDelayM ?? 0) : 0,
+            phaseT: internal && this.executingInstruction ? -this.dotsPerM() : 0,
             clockSource: internal,
           };
         } else if (internal === wasInternal) {
@@ -1469,7 +1521,7 @@ export class GameboyCore {
           // write, preserving bits-remaining. a coupled session may
           // demote this endpoint if the partner already clocks.
           state.serial.clockSource = true;
-          state.serial.phaseT = -this.dotsPerM() * (this.dmaWriteDelayM ?? 0);
+          state.serial.phaseT = this.executingInstruction ? -this.dotsPerM() : 0;
         } else {
           // internal to external: stop generating pulses, keep the
           // remaining count as a waiting slave.
@@ -1482,10 +1534,20 @@ export class GameboyCore {
         this.resetDivider();
         return;
       case 0xff05:
-        state.tima = value;
-        if (state.timerOverflowPending) {
+        // the overflow edge lands in advanceOneM, so at write
+        // time a pending overflow with more than one m-cycle
+        // remaining is cycle A (tima reads 00): the write acts
+        // as if the overflow never happened, cancelling the
+        // reload and the interrupt. one m-cycle remaining is
+        // cycle B, the reload cycle: the write is ignored and
+        // tima takes tma as the cycle advances.
+        if (state.timerOverflowPending
+          && state.timerOverflowRemainingT > 4) {
+          state.tima = value;
           state.timerOverflowPending = false;
           state.timerOverflowRemainingT = 0;
+        } else if (!state.timerOverflowPending) {
+          state.tima = value;
         }
         return;
       case 0xff06:
@@ -1502,13 +1564,23 @@ export class GameboyCore {
         return;
       case 0xff40:
         this.writeLcdc(value);
+        this.rerenderMode3Tail();
         return;
       case 0xff41:
+        if (!this.isColor && state.lcdOn
+          && (state.mode !== 3 || state.statCoincidence)) {
+          // dmg stat write quirk: the write behaves as if ff
+          // were written for one m-cycle, then the written
+          // value; a rising edge in between requests the
+          // interrupt. absent on gbc, including dmg mode.
+          io.statEnable = 0x78;
+          this.evaluateStatLine();
+        }
         io.statEnable = value & 0x78;
         this.evaluateStatLine();
         return;
-      case 0xff42: io.scy = value; return;
-      case 0xff43: io.scx = value; return;
+      case 0xff42: io.scy = value; this.rerenderMode3Tail(); return;
+      case 0xff43: io.scx = value; this.rerenderMode3Tail(); return;
       case 0xff44: return;
       case 0xff45:
         io.lyc = value;
@@ -1520,17 +1592,17 @@ export class GameboyCore {
           active: true,
           sourceBase: value,
           nextIndex: 0,
-          // the transfer starts with the m-cycle after the writing
-          // instruction completes; runQuantum stamps the writing
-          // instruction duration here via dmaWriteDelayM.
-          startDelayM: this.dmaWriteDelayM ?? 0,
+          // the write lands in the writing instruction's last
+          // m-cycle (m-cycle 0 of the transfer); nothing moves
+          // in m-cycle 1 and the first byte moves in m-cycle 2.
+          startDelayM: 2,
         };
         return;
-      case 0xff47: io.bgp = value; return;
-      case 0xff48: io.obp0 = value; return;
-      case 0xff49: io.obp1 = value; return;
-      case 0xff4a: io.wy = value; return;
-      case 0xff4b: io.wx = value; return;
+      case 0xff47: if (io.bgp !== value) { io.bgp = value; this.recolorMode3Tail(); } return;
+      case 0xff48: if (io.obp0 !== value) { io.obp0 = value; this.recolorMode3Tail(); } return;
+      case 0xff49: if (io.obp1 !== value) { io.obp1 = value; this.recolorMode3Tail(); } return;
+      case 0xff4a: io.wy = value; this.rerenderMode3Tail(); return;
+      case 0xff4b: io.wx = value; this.rerenderMode3Tail(); return;
       case 0xff26:
         this.writeAudioPower(value);
         return;
@@ -1543,6 +1615,66 @@ export class GameboyCore {
     const audioField = GAMEBOY_AUDIO_IO_FIELDS[address];
     if (audioField !== undefined) {
       this.writeAudioRegister(audioField, value);
+    }
+  }
+
+  // a picture register write during mode 3 affects the pixels
+  // not yet output: pixel x leaves the ppu at dot
+  // 92 + (scx mod 8) + x, captured in mode3EndDot at line
+  // start. re-render the tail of the line with the new
+  // register values; earlier pixels keep what they were
+  // output with.
+  mode3TailFromX() {
+    const state = this.state;
+    if (!state.lcdOn || state.mode !== 3 || state.ly >= 144) return 160;
+    const firstPixelDot = state.mode3EndDot - 160;
+    return Math.max(0, Math.min(160, state.dot - firstPixelDot));
+  }
+
+  rerenderMode3Tail() {
+    const fromX = this.mode3TailFromX();
+    if (fromX < 160) this.renderScanline(fromX);
+  }
+
+  // palette-only writes recolor the tail from the line's cached
+  // bg colors and sprite winners; the underlying pixels do not
+  // change, only the shade mapping applied at output.
+  recolorMode3Tail() {
+    const state = this.state;
+    const io = state.io;
+    const fromX = this.mode3TailFromX();
+    if (fromX >= 160 || this.renderBgColors === undefined) return;
+    const ly = state.ly;
+    const cgbMode = this.isColor && state.cgb.mode === 'cgb';
+    const bgEnabled = cgbMode || (io.lcdc & 0x01) !== 0;
+    for (let x = fromX; x < 160; x += 1) {
+      const color = this.renderBgColors[x];
+      if (!this.isColor) {
+        state.framePixels[ly * 160 + x] = bgEnabled
+          ? (io.bgp >> (color * 2)) & 3 : 0;
+      } else if (!bgEnabled) {
+        state.framePixels[ly * 160 + x] = 0x7fff;
+      } else if (!cgbMode) {
+        const shade = (io.bgp >> (color * 2)) & 3;
+        state.framePixels[ly * 160 + x] = this.paletteColor(false, 0, shade);
+      }
+      // cgb-mode bg pixels come from palette ram, not bgp; only
+      // the sprite layer below can change on a palette write.
+      const winner = this.renderWinners[x];
+      if (winner === -1 || (io.lcdc & 0x02) === 0) continue;
+      const attributes = winner & 0xff;
+      const spriteColor = (winner >> 8) & 3;
+      if (!this.isColor) {
+        if ((attributes & 0x80) !== 0 && color !== 0) continue;
+        const palette = (attributes & 0x10) !== 0 ? io.obp1 : io.obp0;
+        state.framePixels[ly * 160 + x] = (palette >> (spriteColor * 2)) & 3;
+      } else if (!cgbMode) {
+        if (bgEnabled && (attributes & 0x80) !== 0 && color !== 0) continue;
+        const palette = (attributes & 0x10) !== 0 ? io.obp1 : io.obp0;
+        const shade = (palette >> (spriteColor * 2)) & 3;
+        const assigned = (attributes & 0x10) !== 0 ? 1 : 0;
+        state.framePixels[ly * 160 + x] = this.paletteColor(true, assigned, shade);
+      }
     }
   }
 
@@ -1560,6 +1692,9 @@ export class GameboyCore {
     } else if (!wasOn && state.lcdOn) {
       state.ly = 0;
       state.dot = 0;
+      // the first line after lcd enable reports mode 0 for its
+      // first 80 dots instead of oam scan.
+      state.lcdStartup = true;
       state.mode3EndDot = 252 + (state.io.scx & 7);
       state.windowLineCounter = 0;
       state.windowDrawnThisLine = false;
@@ -1582,7 +1717,7 @@ export class GameboyCore {
     if (state.tima === 0xff) {
       state.tima = 0;
       state.timerOverflowPending = true;
-      state.timerOverflowRemainingT = 4;
+      state.timerOverflowRemainingT = 8;
     } else {
       state.tima += 1;
     }
@@ -1623,7 +1758,7 @@ export class GameboyCore {
   // oam-order sprite priority with the lcdc bit 0 priority table;
   // compat mode is the dmg composition with shades mapped through
   // the assigned grayscale palettes and white forced when bg off.
-  renderScanlineColor() {
+  renderScanlineColor(fromX = 0) {
     const state = this.state;
     const io = state.io;
     const ly = state.ly;
@@ -1643,9 +1778,9 @@ export class GameboyCore {
     }
     const bgColors = this.renderBgColors;
     const bgPrio = this.renderBgPrio;
-    let windowDrawn = false;
+    let windowDrawn = fromX > 0 && windowActive && windowStartX < 160;
 
-    for (let x = 0; x < 160; x += 1) {
+    for (let x = fromX; x < 160; x += 1) {
       let color = 0;
       let attribute = 0;
       if (bgEnabled) {
@@ -1693,7 +1828,7 @@ export class GameboyCore {
         state.framePixels[ly * 160 + x] = this.paletteColor(false, 0, shade);
       }
     }
-    state.windowDrawnThisLine = windowDrawn;
+    state.windowDrawnThisLine = fromX > 0 ? (state.windowDrawnThisLine || windowDrawn) : windowDrawn;
 
     if ((io.lcdc & 0x02) === 0) return;
     const spriteHeight = (io.lcdc & 0x04) !== 0 ? 16 : 8;
@@ -1738,7 +1873,7 @@ export class GameboyCore {
         }
       }
     }
-    for (let x = 0; x < 160; x += 1) {
+    for (let x = fromX; x < 160; x += 1) {
       const winner = winners[x];
       if (winner === -1) continue;
       const attributes = winner & 0xff;
@@ -1759,9 +1894,9 @@ export class GameboyCore {
     }
   }
 
-  renderScanline() {
+  renderScanline(fromX = 0) {
     if (this.isColor) {
-      this.renderScanlineColor();
+      this.renderScanlineColor(fromX);
       return;
     }
     const state = this.state;
@@ -1780,9 +1915,9 @@ export class GameboyCore {
       this.renderWinners = new Int32Array(160);
     }
     const bgColors = this.renderBgColors;
-    let windowDrawn = false;
+    let windowDrawn = fromX > 0 && windowActive && windowStartX < 160;
 
-    for (let x = 0; x < 160; x += 1) {
+    for (let x = fromX; x < 160; x += 1) {
       let color = 0;
       if (bgEnabled) {
         let mapBase;
@@ -1810,7 +1945,7 @@ export class GameboyCore {
         ? (io.bgp >> (color * 2)) & 3
         : 0;
     }
-    state.windowDrawnThisLine = windowDrawn;
+    state.windowDrawnThisLine = fromX > 0 ? (state.windowDrawnThisLine || windowDrawn) : windowDrawn;
 
     if ((io.lcdc & 0x02) === 0) return;
     const spriteHeight = (io.lcdc & 0x04) !== 0 ? 16 : 8;
@@ -1854,7 +1989,7 @@ export class GameboyCore {
         }
       }
     }
-    for (let x = 0; x < 160; x += 1) {
+    for (let x = fromX; x < 160; x += 1) {
       const winner = winners[x];
       if (winner === -1) continue;
       const attributes = winner & 0xff;
@@ -2304,8 +2439,7 @@ export class GameboyCore {
       if (state.dma.startDelayM > 0) {
         state.dma.startDelayM -= 1;
       } else {
-        const source = (state.dma.sourceBase << 8) | state.dma.nextIndex;
-        state.oam[state.dma.nextIndex] = this.readMemoryAt(source, true);
+        state.oam[state.dma.nextIndex] = this.dmaSourceByte();
         state.dma.nextIndex += 1;
         if (state.dma.nextIndex >= 160) {
           state.dma.active = false;
@@ -2352,6 +2486,7 @@ export class GameboyCore {
           state.windowDrawnThisLine = false;
         }
         state.ly += 1;
+        state.lcdStartup = false;
         if (state.ly === 144) state.ifBits |= 0x01;
         if (state.ly > 153) {
           state.ly = 0;
@@ -2359,7 +2494,10 @@ export class GameboyCore {
         }
       }
       this.refreshMode();
-      if (state.mode !== oldMode || state.ly !== oldLy) this.evaluateStatLine();
+      if (state.mode !== oldMode || state.ly !== oldLy
+        || (oldLy === 153 && oldDot < 4 && state.dot >= 4)) {
+        this.evaluateStatLine();
+      }
     } else {
       state.dot = (state.dot + dots) % 456;
     }
@@ -2545,6 +2683,11 @@ export class GameboyCore {
 
   fetchByte() {
     const state = this.state;
+    if (this.prefetchedOperands !== null
+      && this.prefetchedOperands.length > 0) {
+      state.pc = (state.pc + 1) & 0xffff;
+      return this.prefetchedOperands.shift();
+    }
     const value = this.readMemoryAt(state.pc, false);
     state.pc = (state.pc + 1) & 0xffff;
     return value;
@@ -2598,6 +2741,17 @@ export class GameboyCore {
       lowSum > 0xff,
     );
     return (state.sp + signed) & 0xffff;
+  }
+
+  instructionLengthBytes(opcode) {
+    if ((opcode & 0xcf) === 0x01) return 3;
+    if ([0x08, 0xc2, 0xc3, 0xc4, 0xca, 0xcc, 0xcd, 0xd2, 0xd4,
+      0xda, 0xdc, 0xea, 0xfa].includes(opcode)) return 3;
+    if ((opcode & 0xc7) === 0x06) return 2;
+    if ((opcode & 0xe7) === 0x20) return 2;
+    if ((opcode & 0xc7) === 0xc6) return 2;
+    if ([0x10, 0x18, 0xcb, 0xe0, 0xe8, 0xf0, 0xf8].includes(opcode)) return 2;
+    return 1;
   }
 
   instructionDurationM(opcode, cbByte) {
@@ -3021,7 +3175,7 @@ export class GameboyCore {
           state.halted = true;
           return { durationM: 0, dotsPerM, kind: 'idle' };
         }
-        return cpu(this.dispatchInterrupt());
+        return { ...cpu(5), execute: () => this.dispatchInterrupt() };
       }
       // ime clear: resume at the instruction after halt, below.
     } else if (state.ime && pending) {
@@ -3031,12 +3185,12 @@ export class GameboyCore {
           return { durationM: 0, dotsPerM, kind: 'idle' };
         }
         state.pc = (state.pc + 1) & 0xffff;
-        return cpu(this.dispatchInterrupt());
+        return { ...cpu(5), execute: () => this.dispatchInterrupt() };
       }
       if (elapsedDots + 5 * dotsPerM > totalDots) {
         return { durationM: 0, dotsPerM, kind: 'idle' };
       }
-      return cpu(this.dispatchInterrupt());
+      return { ...cpu(5), execute: () => this.dispatchInterrupt() };
     }
 
     const opcodeAddress = state.pc;
@@ -3052,21 +3206,42 @@ export class GameboyCore {
       return { durationM: 0, dotsPerM, kind: 'idle' };
     }
 
-    if (state.haltBugFetchPending) {
-      state.haltBugFetchPending = false;
-    } else {
-      state.pc = (state.pc + 1) & 0xffff;
+    // fetch and decode happen at the instruction's first m-cycle;
+    // operand bytes are read then too, so a dma bus conflict or
+    // mode block on the operand address resolves as of the fetch
+    // span, not the final cycle. its effects (register writes,
+    // memory reads and writes, io writes) land in its last
+    // m-cycle, where hardware performs the final bus access.
+    // advanceQuantum runs execute just before advancing that
+    // last m-cycle, so a write timestamps at the cycle the bus
+    // carries it, not the fetch cycle.
+    const operandBase = state.haltBugFetchPending
+      ? opcodeAddress : (opcodeAddress + 1) & 0xffff;
+    const operands = [];
+    for (let index = 1; index < this.instructionLengthBytes(opcode); index += 1) {
+      operands.push(this.readMemoryAt(
+        (operandBase + index - 1) & 0xffff, false, index,
+      ));
     }
-    this.eiJustSet = false;
-    this.dmaWriteDelayM = duration;
-    this.executeInstruction(opcode);
-    this.dmaWriteDelayM = null;
-    if (state.pendingEi && !this.eiJustSet) {
-      state.ime = true;
-      state.pendingEi = false;
-    }
-    this.eiJustSet = false;
-    return cpu(duration);
+    const execute = () => {
+      if (state.haltBugFetchPending) {
+        state.haltBugFetchPending = false;
+      } else {
+        state.pc = (state.pc + 1) & 0xffff;
+      }
+      this.eiJustSet = false;
+      this.prefetchedOperands = operands;
+      this.executingInstruction = true;
+      this.executeInstruction(opcode);
+      this.executingInstruction = false;
+      this.prefetchedOperands = null;
+      if (state.pendingEi && !this.eiJustSet) {
+        state.ime = true;
+        state.pendingEi = false;
+      }
+      this.eiJustSet = false;
+    };
+    return { ...cpu(duration), execute };
   }
 
   // declared cooperative advance: beginQuantum starts a quantum,
@@ -3100,6 +3275,7 @@ export class GameboyCore {
       pendingAdvanceM: 0,
       pendingDotsPerM: 4,
       pendingKind: 'idle',
+      pendingExecute: null,
       expectedSamples,
       sampleSink: [],
     };
@@ -3155,6 +3331,12 @@ export class GameboyCore {
           : step.durationM;
         partial.pendingDotsPerM = step.dotsPerM;
         partial.pendingKind = step.kind;
+        partial.pendingExecute = step.execute ?? null;
+      }
+      if (partial.pendingAdvanceM === 1 && partial.pendingExecute !== null) {
+        const execute = partial.pendingExecute;
+        partial.pendingExecute = null;
+        execute();
       }
       const dots = Math.min(
         partial.pendingDotsPerM,
