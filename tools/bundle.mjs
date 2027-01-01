@@ -29,6 +29,8 @@ export const BUNDLE_FILES = [
   'src/nes-core.js',
   'src/snes-state-schema.js',
   'src/snes-core.js',
+  'src/gba-state-schema.js',
+  'src/gba-core.js',
   'src/cores.js',
   'src/runtime.js',
   'src/netplay.js',
@@ -38,6 +40,7 @@ export const BUNDLE_FILES = [
   'fixtures/gameboy-color-fixture-rom.js',
   'fixtures/nes-fixture-rom.js',
   'fixtures/snes-fixture-rom.js',
+  'fixtures/gba-fixture-rom.js',
   'src/atlas.js',
   'src/atlas-layers.js',
   'src/assembly.js',
@@ -87,6 +90,7 @@ globalThis.corebump = {
   GameboyCore,
   NesCore,
   SnesCore,
+  GbaCore,
   Runtime,
   NetplaySession,
   LinkSession,
@@ -124,6 +128,7 @@ globalThis.corebump = {
   gameboyColorDeclaration,
   nesDeclaration,
   snesDeclaration,
+  gbaDeclaration,
   CORE_REGISTRY,
   DEFAULT_ASSEMBLY_PROFILE,
   BUNDLED_FIXTURES,
@@ -166,6 +171,7 @@ globalThis.corebump = {
   GAMEBOY_COLOR_FIXTURE_ROM_BYTES,
   NES_FIXTURE_ROM_BYTES,
   SNES_FIXTURE_ROM_BYTES,
+  GBA_FIXTURE_ROM_BYTES,
   NES_MAPPER_FIXTURE_BYTES,
   FIXTURE_ATLAS_PACK,
   saveSessionToStorage,
@@ -212,7 +218,7 @@ if (typeof document !== 'undefined') {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>corebump — chip-8, game boy, game boy color, nes, and snes</title>
+<title>corebump — chip-8, game boy, game boy color, nes, snes, and gba</title>
 <style>
   *, *::before, *::after { box-sizing: border-box; }
   html, body { max-width: 100%; overflow-x: clip; }

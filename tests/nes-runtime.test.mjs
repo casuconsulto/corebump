@@ -283,9 +283,9 @@ test('persistent handshake: shell-owned storage save, reopen, resume', () => {
 });
 
 test('registry, assembly, and fixture picker carry nes as descriptor data', () => {
-  assert.equal(DEFAULT_ASSEMBLY_PROFILE.version, 6);
+  assert.equal(DEFAULT_ASSEMBLY_PROFILE.version, 7);
   const coreIds = DEFAULT_ASSEMBLY_PROFILE.cores.map((core) => core.id);
-  assert.deepEqual(coreIds, ['corebump.chip8', 'corebump.gameboy', 'corebump.gameboy-color', 'corebump.nes', 'corebump.snes']);
+  assert.deepEqual(coreIds, ['corebump.chip8', 'corebump.gameboy', 'corebump.gameboy-color', 'corebump.nes', 'corebump.snes', 'corebump.gba']);
   const componentIds = DEFAULT_ASSEMBLY_PROFILE.components.map((component) => component.id);
   assert.ok(componentIds.includes('corebump.nes'));
   assert.ok(componentIds.includes('corebump.fixture.nes'));
@@ -293,7 +293,7 @@ test('registry, assembly, and fixture picker carry nes as descriptor data', () =
     coreId: 'corebump.nes',
   });
   assert.equal(assembly.coreId, 'corebump.nes');
-  assert.equal(BUNDLED_FIXTURES.length, 5);
+  assert.equal(BUNDLED_FIXTURES.length, 6);
   const byCore = Object.fromEntries(BUNDLED_FIXTURES.map((fixture) => [fixture.coreId, fixture]));
   assert.equal(byCore['corebump.nes'].name, 'fixture.nes');
   assert.deepEqual([...byCore['corebump.nes'].bytes], [...NES_FIXTURE_ROM_BYTES]);
@@ -301,7 +301,7 @@ test('registry, assembly, and fixture picker carry nes as descriptor data', () =
 
 test('nes manifest: fields, two ports, mappers, accuracy caps, permissions, provenance', () => {
   const generated = generateManifests(rootDir);
-  assert.equal(generated.length, 5);
+  assert.equal(generated.length, 6);
   const { manifest } = generated.find((entry) => entry.path === 'manifest.nes.json');
   const committed = JSON.parse(readFileSync(join(rootDir, 'manifest.nes.json'), 'utf8'));
   assert.deepEqual(committed, manifest);
@@ -359,8 +359,8 @@ test('offline bundle includes all four cores and fixtures, headless, no regressi
   vm.createContext(sandbox);
   vm.runInContext(scriptMatch[1], sandbox);
   assert.equal(typeof sandbox.corebump.NesCore, 'function');
-  assert.equal(sandbox.corebump.CORE_REGISTRY.length, 5);
-  assert.equal(sandbox.corebump.BUNDLED_FIXTURES.length, 5);
+  assert.equal(sandbox.corebump.CORE_REGISTRY.length, 6);
+  assert.equal(sandbox.corebump.BUNDLED_FIXTURES.length, 6);
   assert.deepEqual(
     [...sandbox.corebump.NES_FIXTURE_ROM_BYTES],
     [...NES_FIXTURE_ROM_BYTES],

@@ -307,8 +307,8 @@ test('offline bundle: gbc fixture save/reopen/resume bit-exact headless', () => 
   const sandbox = {};
   vm.createContext(sandbox);
   vm.runInContext(scriptMatch[1], sandbox);
-  assert.equal(sandbox.corebump.CORE_REGISTRY.length, 5);
-  assert.equal(sandbox.corebump.BUNDLED_FIXTURES.length, 5);
+  assert.equal(sandbox.corebump.CORE_REGISTRY.length, 6);
+  assert.equal(sandbox.corebump.BUNDLED_FIXTURES.length, 6);
 
   const descriptor = sandbox.corebump.CORE_REGISTRY
     .find((entry) => entry.id === 'corebump.gameboy-color');

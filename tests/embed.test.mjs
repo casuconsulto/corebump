@@ -59,15 +59,15 @@ test('runtime public, library optional: resolved assembly runs with no library a
 
 test('assembly manifest canonical; attrs and registry id are sugar expanding to pinned manifest', () => {
   const library = new CorebumpLibrary();
-  const viaId = library.resolve('corebump.default.v6.corebump.chip8');
-  assert.equal(viaId.manifest.id, 'corebump.default.v6.corebump.chip8');
+  const viaId = library.resolve('corebump.default.v7.corebump.chip8');
+  assert.equal(viaId.manifest.id, 'corebump.default.v7.corebump.chip8');
   assert.match(viaId.manifestHash, /^[0-9a-f]{64}$/);
-  const viaAttrs = library.resolve({ assembly: 'corebump.default.v6.corebump.chip8' });
+  const viaAttrs = library.resolve({ assembly: 'corebump.default.v7.corebump.chip8' });
   assert.equal(viaAttrs.manifestHash, viaId.manifestHash);
   const coreAttrs = assemblyManifestFromAttrs({ core: 'corebump.gameboy' });
   assert.equal(coreAttrs.core.id, 'corebump.gameboy');
   assert.throws(
-    () => assemblyManifestFromAttrs({ assembly: 'corebump.default.v6.corebump.chip8' }),
+    () => assemblyManifestFromAttrs({ assembly: 'corebump.default.v7.corebump.chip8' }),
     /registry id; resolving it needs a library/,
   );
   assert.throws(() => library.pinnedManifest('nope'), /no assembly registered/);
@@ -81,7 +81,7 @@ test('assembly manifest canonical; attrs and registry id are sugar expanding to 
 test('default profile: all core plugins shipped+included+enabled, reproducible, forkable', () => {
   const manifest = defaultAssemblyManifest();
   const cores = manifest.components.filter((component) => component.kind === 'core');
-  assert.deepEqual(cores.map((c) => c.id).sort(), ['corebump.chip8', 'corebump.gameboy', 'corebump.gameboy-color', 'corebump.nes', 'corebump.snes']);
+  assert.deepEqual(cores.map((c) => c.id).sort(), ['corebump.chip8', 'corebump.gameboy', 'corebump.gameboy-color', 'corebump.gba', 'corebump.nes', 'corebump.snes']);
   for (const component of manifest.components) {
     assert.equal(component.shipped && component.included && component.enabled, true, component.id);
   }

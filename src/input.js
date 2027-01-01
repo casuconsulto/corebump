@@ -382,3 +382,71 @@ export function snesMasksToFrameValues(masks) {
   });
   return values;
 }
+
+// the gba core consumes exactly ten buttons: d-pad, a, b, l, r,
+// start, select (reader spec section 7). the roadmap's eight-button
+// base pad subset: dpad, a/b, l/r, start/select served; face.3-face.8,
+// sticks, triggers, and home are unserved. translation by name happens
+// before a frame exists, so replay carries only these ten fields in
+// two packed bytes.
+export const GBA_FIELDS = [
+  'dpad.up', 'dpad.down', 'dpad.left', 'dpad.right',
+  'button.a', 'button.b', 'bumper.l', 'bumper.r', 'start', 'select',
+];
+
+export const GBA_INPUT_MANIFEST = createInputManifest({
+  port: 'joypad',
+  extension: null,
+  fields: GBA_FIELDS,
+});
+
+export const GBA_BASE_PAD_TO_JOYPAD = {
+  'dpad.up': 'dpad.up',
+  'dpad.down': 'dpad.down',
+  'dpad.left': 'dpad.left',
+  'dpad.right': 'dpad.right',
+  'face.1': 'button.a',
+  'face.2': 'button.b',
+  'bumper.left': 'bumper.l',
+  'bumper.right': 'bumper.r',
+  start: 'start',
+  select: 'select',
+};
+
+export function translateBasePadToGbaValues(basePadState) {
+  const values = {};
+  for (const field of GBA_FIELDS) values[field] = 0;
+  for (const [baseField, joypadField] of Object.entries(GBA_BASE_PAD_TO_JOYPAD)) {
+    if (basePadState[baseField]) values[joypadField] = 1;
+  }
+  return values;
+}
+
+// KEYINPUT bit order (reader spec section 7): a, b, select, start,
+// right, left, up, down, r, l. a mask packs pressed=1 in that order;
+// the core inverts for the active-low register.
+export const GBA_KEYINPUT_ORDER = [
+  'button.a', 'button.b', 'select', 'start',
+  'dpad.right', 'dpad.left', 'dpad.up', 'dpad.down',
+  'bumper.r', 'bumper.l',
+];
+
+export function gbaValuesToMask(values) {
+  const declared = new Set(GBA_FIELDS);
+  let mask = 0;
+  for (const [field, value] of Object.entries(values)) {
+    if (!declared.has(field)) {
+      throw new Error(`undeclared input field in frame: ${field}`);
+    }
+    if (value) mask |= 1 << GBA_KEYINPUT_ORDER.indexOf(field);
+  }
+  return mask;
+}
+
+export function gbaMaskToValues(mask) {
+  const values = {};
+  GBA_KEYINPUT_ORDER.forEach((field, bit) => {
+    values[field] = (mask >> bit) & 1;
+  });
+  return values;
+}

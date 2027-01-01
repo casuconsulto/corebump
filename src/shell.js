@@ -35,6 +35,7 @@ import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
 import { GAMEBOY_COLOR_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-color-fixture-rom.js';
 import { NES_FIXTURE_ROM_BYTES } from '../fixtures/nes-fixture-rom.js';
 import { SNES_FIXTURE_ROM_BYTES } from '../fixtures/snes-fixture-rom.js';
+import { GBA_FIXTURE_ROM_BYTES } from '../fixtures/gba-fixture-rom.js';
 import { HOMEBREW_PACK } from './homebrew-pack.js';
 import { ingestZip, looksLikeZip } from './zip-ingest.js';
 import {
@@ -174,6 +175,13 @@ export const BUNDLED_FIXTURES = [
     name: 'fixture.sfc',
     label: 'bundled snes fixture (mode 1 scene, sprite, dsp tone, battery sram; arrows + x/z/c/v)',
     bytes: SNES_FIXTURE_ROM_BYTES,
+  },
+  {
+    id: 'corebump.fixture.gba',
+    coreId: 'corebump.gba',
+    name: 'fixture.gba',
+    label: 'bundled gba fixture (arm + thumb, mode 0 scene, sprite, psg + direct sound, sram; arrows + x/z/q/e)',
+    bytes: GBA_FIXTURE_ROM_BYTES,
   },
 ];
 

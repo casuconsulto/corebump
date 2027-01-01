@@ -20,7 +20,7 @@ import { RUNTIME_API_VERSION } from './runtime.js';
 
 export const DEFAULT_ASSEMBLY_PROFILE = {
   id: 'corebump.default',
-  version: 6,
+  version: 7,
   kind: 'assembly-profile',
   core: {
     id: CHIP8_CORE_ID,
@@ -216,6 +216,16 @@ export const DEFAULT_ASSEMBLY_PROFILE = {
     },
     {
       id: 'corebump.fixture.snes',
+      kind: 'media',
+      version: 1,
+      permissions: [],
+      shipped: true,
+      included: true,
+      enabled: true,
+      note: 'hand-authored fixture rom, rights clean, bundled so the offline file plays before any rom is dragged in',
+    },
+    {
+      id: 'corebump.fixture.gba',
       kind: 'media',
       version: 1,
       permissions: [],

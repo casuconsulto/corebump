@@ -680,3 +680,136 @@ export const SNES_PLAYABILITY = {
 export function snesAccuracyDeclaration() {
   return accuracyDeclarationFromAreas(SNES_ACCURACY_AREAS, SNES_PLAYABILITY);
 }
+
+// per-area declaration for the gba core, areas following the reader
+// behavioral spec (docs/gba-behavioral-spec.md sections 14-15, 17).
+// labels follow the house rule: an area whose behavior is a declared
+// simplification of hardware stays self-reported however well the
+// declared model is tested, and knownFailures names the simplification
+// so the derivation cap is mechanical. derived tier: self-reported.
+export const GBA_ACCURACY_AREAS = [
+  {
+    id: 'arm-semantics', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs executes hand-authored arm programs covering data-processing opcodes, shift edge cases (amount 0/32/>32, rrx, register-shift pc+12), flag outcomes, multiply and long multiply, load/store unaligned rotation and signed forms, ldm/stm including empty list and base-in-list, bx interworking, and all fifteen condition codes with failed-condition no-op.',
+    knownFailures: ['multiply c flag pinned to 0 (spec section 17 uncertain)', 'base-in-list stm stored value follows the spec baseline rule, fine detail uncertain', 'spsr read in usr/sys returns cpsr (declared benign)', 'invalid mode writes are masked to sys (declared benign)', 'msr t-bit writes masked out (declared simplification)'],
+  },
+  {
+    id: 'thumb-semantics', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs executes hand-authored thumb programs covering immediate ops, alu register ops, hi-register bx, pc-relative literal load, push/pop, and the two-halfword bl intermediate lr state; remaining format groups are implemented from the spec tables without dedicated vectors.',
+    knownFailures: ['thumb undefined encodings fault the machine (declared fatal trap, no bios handler)'],
+  },
+  {
+    id: 'cpu-timing', label: 'self-reported',
+    evidence: 'quantum cycle accounting is exercised indirectly: fixture and program tests run whole 280896-cycle quanta with halt pacing, vblank irq timing, and dma/timer completion inside the declared cost model. no cycle-exact timing vectors.',
+    knownFailures: ['no game pak prefetch buffer; waitstate timing only (spec section 15)', 'multiply early-termination timing not modeled; fixed worst case', 'unit-granular bus effects: an instruction straddling the quantum boundary lands its effects before the boundary and carries cycle debt', 'exact per-access sequential/nonsequential classification is the declared model'],
+  },
+  {
+    id: 'exceptions-interrupts', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs checks swi hle return, undefined-instruction fault, irq entry through the hle dispatcher (sys mode handler, irq stack, bx lr return, register restore), ie/if/ime gating, ack-by-write-1, halt wake including ime=0, and keypad irq any/all conditions.',
+    knownFailures: ['irq dispatcher stack layout is the declared model, not byte-identical bios layout', 'fiq never driven (no hardware source); vector exists in the state model only', 'prefetch/data aborts never fire (no mmu)'],
+  },
+  {
+    id: 'memory-map', label: 'test-verified',
+    evidence: 'tests/gba-core.test.mjs checks ewram mirroring, vram fold mirror, palette and vram byte-write duplication, oam byte-write ignore, and bios region reads from cartridge code.',
+    knownFailures: [],
+  },
+  {
+    id: 'ppu-modes-0-2', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs renders known scenes pixel-exact for mode 0 text background, mode 1 affine identity, and mode 2 affine scale; 8bpp, scroll/flips, rotation, and wrap are implemented from the spec without dedicated scenes.',
+    knownFailures: ['scanline-granular rendering; mid-scanline register writes take effect from the next line boundary event', 'affine fixed-point rounding is the declared floor rule', 'mosaic vertical phase is the declared line-modulo model'],
+  },
+  {
+    id: 'ppu-modes-3-5', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs renders mode 3 15bpp, mode 4 8bpp with both frame selects, and mode 5 160x128 with backdrop remainder, pixel-exact against hand-authored framebuffers.',
+    knownFailures: ['mode 5 border is backdrop (spec approx)', 'bitmap affine transform uses the declared floor rounding', 'scanline-granular rendering'],
+  },
+  {
+    id: 'sprites', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs checks an obj drawn over a background at priority 0 and the fixture sprite moving under input; sizes, flips, mapping modes, affine/double-size, semi-transparent, obj window, and wraparound are implemented from the spec without dedicated scenes.',
+    knownFailures: ['per-scanline obj rendering budget ignored; all 128 objs always drawn (spec section 15)', '2d mapping 8bpp stride follows the declared tile-number rule (spec approx)'],
+  },
+  {
+    id: 'windows-blending', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs checks win0 layer gating against outside, forced blank white, and backdrop brighten; alpha/darken/mosaic/obj-window are implemented from the spec without dedicated scenes.',
+    knownFailures: ['inverted window coordinates are empty (declared baseline, spec uncertain)', 'window vertical latching not modeled; registers evaluate per line', 'green-swap register stored, effect ignored'],
+  },
+  {
+    id: 'ppu-timing', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs checks vblank irq through the hle dispatcher and frame-boundary state (line 0) after whole quanta; dispstat flag details are implemented from the spec without dedicated vectors.',
+    knownFailures: ['hblank/vcount flag exact cycle offsets are the declared model (hblank at cycle 960 of the line)', 'no vram/palette/oam access contention cycles; oam hblank access always allowed'],
+  },
+  {
+    id: 'dma', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs checks immediate dma0/dma3 word copies and completion irq, plus fixture dma tile copy and direct-sound fifo refill; vblank/hblank/special timing, repeat, capture, and priority are implemented from the spec without dedicated vectors.',
+    knownFailures: ['dma address masks follow the spec table, flagged uncertain in section 17', 'transfers run to completion in priority order; no mid-burst preemption', 'immediate-dma start delay is the declared 2 cycles', 'burst effects land as a unit before the stall span events'],
+  },
+  {
+    id: 'timers', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs checks timer overflow irq, cascade counting, halt wake on timer irq, and timer-driven direct-sound ticks; prescaler table is implemented from the spec.',
+    knownFailures: ['prescaler phase alignment to the enabling write is the declared model', 'cascade and irq same-cycle ordering is the declared order'],
+  },
+  {
+    id: 'input', label: 'test-verified',
+    evidence: 'tests/gba-core.test.mjs and tests/gba-runtime.test.mjs check keyinput active-low bits for all ten buttons, keycnt any/all irq conditions, the ten-field two-byte frame carrying no undeclared fields, and base-pad translation serving dpad/a/b/l/r/start/select with face.3-face.8, sticks, triggers, and home unserved.',
+    knownFailures: [],
+  },
+  {
+    id: 'psg-sound', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs checks square channel trigger producing nonzero samples and staying active, plus fixture psg; sweep/wave/noise/envelope/length/dac rules are implemented from the spec without dedicated vectors.',
+    knownFailures: ['length-reload-at-trigger and sweep negate edge cases follow the declared mainstream model (spec approx)', 'wave ram cpu-visible bank is the non-playing bank (declared rule, direction uncertain in spec)', 'mixing is float with clamp; no analog dac modeling'],
+  },
+  {
+    id: 'direct-sound', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs checks fifo word pushes with timer tick producing nonzero routed samples, plus fixture dma refill; width/order/reset details are implemented from the spec.',
+    knownFailures: ['empty fifo holds the last sample (declared baseline, spec uncertain)', 'fifo dma request routing follows the declared per-fifo model'],
+  },
+  {
+    id: 'backup-sram-flash', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs checks sram write persistence through the shell handshake, flash id mode and byte program, and detection-string scan for each type; erase/bank/128k are implemented from the spec without dedicated vectors.',
+    knownFailures: ['flash program/erase complete instantly; no toggle-bit polling model', 'flash id pairs are the declared sanyo 0x62/0x13 (64k) and macronix 0xc2/0x09 (128k), flagged for test-rom verification', 'fresh-save fill pinned: sram 0x00, flash 0xff, eeprom 0xff'],
+  },
+  {
+    id: 'backup-eeprom', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs checks eeprom 8 kib write/read block protocol through dma halfword bitstream accesses; 512-byte size, ready bit, and inference are implemented from the spec without dedicated vectors.',
+    knownFailures: ['eeprom write completes instantly; ready bit always 1', 'size inference from first transfer length is the declared heuristic', 'eeprom window always decoded at 0x0d000000 regardless of rom size (spec uncertain)'],
+  },
+  {
+    id: 'boot-bios-hle', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs checks skip-boot register/stack/io state, div/sqrt/arctan/arctan2 vectors, cpuset fill, lz77/rl/diff decompressors on crafted streams, halt wake, and the irq dispatcher contract. no bios bytes are embedded.',
+    knownFailures: ['skip-boot: no logo, no boot delay; cpsr mask bits and r0-r12/lr zeroing are declared baselines flagged in spec section 17', 'hle swi cycle costs are the declared proportional model', 'bios sound driver services are no-op stubs; a game using them is silent', 'division by zero returns zeros instead of hanging', 'arctan fixed-point formats are test-pinned declared values', 'huffman decompression follows the declared format model'],
+  },
+  {
+    id: 'serial-link', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs checks unconnected serial transfer completion raising serial irq without hanging.',
+    knownFailures: ['link/multiplayer/uart/joy-bus peer absent by declaration; register surface only'],
+  },
+  {
+    id: 'cartridge-format', label: 'self-reported',
+    evidence: 'tests/gba-core.test.mjs checks header title, fixed-byte and complement refusals, truncated image refusal, backup detection-string scan, and unsupported backup override refused by name.',
+    knownFailures: ['rom mirroring beyond rom size is power-of-two mirroring (declared simplification)', 'logo bytes are neither required nor embedded; complement check failure is refused by name'],
+  },
+  {
+    id: 'snapshot-state', label: 'test-verified',
+    evidence: 'tests/gba-runtime.test.mjs verifies snapshot/restore round-trip byte equality, restore-continue hash-equal against a never-stopped run, tampered and non-canonical snapshots rejected without mutation, wrong-rom snapshots refused, and no unlabeled private extension in the schema.',
+    knownFailures: [],
+  },
+  {
+    id: 'determinism-replay', label: 'test-verified',
+    evidence: 'tests/gba-runtime.test.mjs verifies hash-identical state at every quantum across two runs of the fixture input script, 600-quanta determinism across snapshot/restore, and bit-exact replay from rom plus input log including mutator poke, persistent pickup, and reset events, with a wrong rom rejected.',
+    knownFailures: [],
+  },
+  {
+    id: 'known-absences', label: 'self-reported',
+    evidence: 'declared absences, each named in the manifest: bios rom bytes, link/multiplayer serial peer, solar/gyro/tilt cartridge sensors, game pak prefetch buffer, bios sound driver, stop-mode clock gating (halt plus blank), fiq source, ds compatibility. unsupported backup types are refused by name at load.',
+    knownFailures: ['bios bytes, serial peer, cartridge sensors, and prefetch are absent by declaration'],
+  },
+];
+
+export const GBA_PLAYABILITY = {
+  label: 'self-reported',
+  evidence: 'the hand-authored fixture rom in fixtures/ runs arm and thumb code, draws a mode 0 scene with a sprite, plays psg and direct sound, writes sram backup, and responds to the joypad under the deterministic input script in tests, including in the offline bundle headless. rights-clean pack candidates from docs/pd-rom-scout.md are excluded by name in docs/gba.md (gba bench: 0 clean-with-evidence, candidate terms unverified). real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed.',
+};
+
+export function gbaAccuracyDeclaration() {
+  return accuracyDeclarationFromAreas(GBA_ACCURACY_AREAS, GBA_PLAYABILITY);
+}

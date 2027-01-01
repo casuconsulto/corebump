@@ -292,6 +292,15 @@ explicitly reordered by oz.
 
 ## slice 9 — game boy advance core
 
+landed 2027-01-01: arm7tdmi arm+thumb, ppu modes 0-5 real,
+dma/timers/psg+direct sound, backup sram/flash64/flash128/eeprom
+declared capabilities with shell-owned handshake, skip-boot hle
+(no bios bytes), ten-field input subset, hand-authored fixture,
+derived tier self-reported (23 areas, 4 test-verified). details
+and owed residue (browser eyeball, similarity check) in
+`docs/gba.md`. rights-clean pack candidates excluded by name:
+gba bench 0 clean-with-evidence, terms unverified.
+
 oz ruling 2027-01-01: early citizen, immediately after gbc.
 
 goal: own core, arm7tdmi machine, same mandatory subset.

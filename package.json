@@ -1,5 +1,5 @@
 {
-  "description": "libre clean-room emulator platform: chip-8, game boy (dmg), game boy color, nes (ntsc), and snes (ntsc) cores, generic runtime and shell, offline bundle",
+  "description": "libre clean-room emulator platform: chip-8, game boy (dmg), game boy color, nes (ntsc), snes (ntsc), and gba cores, generic runtime and shell, offline bundle",
   "name": "corebump",
   "private": true,
   "scripts": {
@@ -12,7 +12,8 @@
     "fixture:gameboy": "node tools/make-gameboy-fixture.mjs",
     "fixture:nes": "node tools/make-nes-fixture.mjs",
     "fixture:snes": "node tools/make-snes-fixture.mjs",
-    "fixture:gameboy-color": "node tools/make-gameboy-color-fixture.mjs"
+    "fixture:gameboy-color": "node tools/make-gameboy-color-fixture.mjs",
+    "fixture:gba": "node tools/make-gba-fixture.mjs"
   },
   "type": "module",
   "version": "0.2.0"

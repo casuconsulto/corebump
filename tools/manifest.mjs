@@ -15,6 +15,8 @@ import { GAMEBOY_STATE_SCHEMA } from '../src/gameboy-state-schema.js';
 import { GAMEBOY_COLOR_STATE_SCHEMA } from '../src/gameboy-color-state-schema.js';
 import { nesDeclaration } from '../src/nes-core.js';
 import { snesDeclaration } from '../src/snes-core.js';
+import { gbaDeclaration } from '../src/gba-core.js';
+import { GBA_STATE_SCHEMA } from '../src/gba-state-schema.js';
 import { NES_STATE_SCHEMA } from '../src/nes-state-schema.js';
 import { SNES_STATE_SCHEMA } from '../src/snes-state-schema.js';
 import { buildManifest, checkManifest } from '../src/manifest.js';
@@ -67,6 +69,14 @@ export const SNES_MANIFEST_CONTENT_FILES = [
   'src/snes-core.js',
 ];
 
+export const GBA_MANIFEST_CONTENT_FILES = [
+  'src/hash.js',
+  'src/input.js',
+  'src/accuracy.js',
+  'src/gba-state-schema.js',
+  'src/gba-core.js',
+];
+
 export const MANIFEST_SETS = [
   {
     coreId: 'corebump.chip8',
@@ -97,6 +107,12 @@ export const MANIFEST_SETS = [
     seedPath: 'manifest.snes.seed.json',
     manifestPath: 'manifest.snes.json',
     contentFiles: SNES_MANIFEST_CONTENT_FILES,
+  },
+  {
+    coreId: 'corebump.gba',
+    seedPath: 'manifest.gba.seed.json',
+    manifestPath: 'manifest.gba.json',
+    contentFiles: GBA_MANIFEST_CONTENT_FILES,
   },
 ];
 
@@ -159,6 +175,17 @@ export function generateSnesManifest(rootDir) {
   });
 }
 
+export function generateGbaManifest(rootDir) {
+  const seed = JSON.parse(readFileSync(join(rootDir, 'manifest.gba.seed.json'), 'utf8'));
+  return buildManifest({
+    seed,
+    contentFiles: readContentFiles(rootDir, GBA_MANIFEST_CONTENT_FILES),
+    declaration: gbaDeclaration(),
+    stateSchema: GBA_STATE_SCHEMA,
+    stateSchemaPublishedAt: 'docs/gba-state-schema.md and src/gba-state-schema.js',
+  });
+}
+
 export function generateManifests(rootDir) {
   return [
     { path: 'manifest.json', manifest: generateManifest(rootDir) },
@@ -166,6 +193,7 @@ export function generateManifests(rootDir) {
     { path: 'manifest.gameboy-color.json', manifest: generateGameboyColorManifest(rootDir) },
     { path: 'manifest.nes.json', manifest: generateNesManifest(rootDir) },
     { path: 'manifest.snes.json', manifest: generateSnesManifest(rootDir) },
+    { path: 'manifest.gba.json', manifest: generateGbaManifest(rootDir) },
   ];
 }
 
@@ -198,7 +226,7 @@ if (isMain) {
       }
     }
     if (failed) process.exit(1);
-    console.log('manifest check passed: manifest.json, manifest.gameboy.json, manifest.gameboy-color.json, manifest.nes.json, and manifest.snes.json match the generated manifests');
+    console.log('manifest check passed: manifest.json, manifest.gameboy.json, manifest.gameboy-color.json, manifest.nes.json, manifest.snes.json, and manifest.gba.json match the generated manifests');
   } else if (process.argv.includes('--write')) {
     for (const { path, manifest } of generateManifests(rootDir)) {
       writeFileSync(join(rootDir, path), manifestText(manifest));

@@ -31,8 +31,15 @@ import {
   snesDeclaration,
 } from './snes-core.js';
 import {
+  GBA_CORE_ID,
+  GBA_CORE_VERSION,
+  GbaCore,
+  gbaDeclaration,
+} from './gba-core.js';
+import {
   CHIP8_INPUT_MANIFEST,
   GAMEBOY_INPUT_MANIFEST,
+  GBA_INPUT_MANIFEST,
   NES_INPUT_MANIFEST,
   SNES_INPUT_MANIFEST,
 } from './input.js';
@@ -221,6 +228,63 @@ const SNES_OVERLAY = {
   ],
 };
 
+const GBA_KEYBOARD = {
+  ArrowUp: 'dpad.up',
+  ArrowDown: 'dpad.down',
+  ArrowLeft: 'dpad.left',
+  ArrowRight: 'dpad.right',
+  KeyW: 'dpad.up',
+  KeyS: 'dpad.down',
+  KeyA: 'dpad.left',
+  KeyD: 'dpad.right',
+  KeyX: 'button.a',
+  KeyK: 'button.a',
+  KeyZ: 'button.b',
+  KeyJ: 'button.b',
+  KeyQ: 'bumper.l',
+  KeyE: 'bumper.r',
+  Enter: 'start',
+  ShiftLeft: 'select',
+  ShiftRight: 'select',
+};
+
+const GBA_TOUCH_LAYOUT = [
+  [{ field: 'dpad.up', label: 'up' }],
+  [
+    { field: 'dpad.left', label: 'left' },
+    { field: 'dpad.right', label: 'right' },
+  ],
+  [{ field: 'dpad.down', label: 'down' }],
+  [
+    { field: 'bumper.l', label: 'l' },
+    { field: 'bumper.r', label: 'r' },
+  ],
+  [
+    { field: 'button.b', label: 'b' },
+    { field: 'button.a', label: 'a' },
+  ],
+  [
+    { field: 'select', label: 'select' },
+    { field: 'start', label: 'start' },
+  ],
+];
+
+const GBA_OVERLAY = {
+  style: 'handheld',
+  controls: [
+    { field: 'bumper.l', label: 'l', shape: 'pill', x: 9, y: 8, size: 13 },
+    { field: 'bumper.r', label: 'r', shape: 'pill', x: 91, y: 8, size: 13 },
+    { field: 'dpad.up', label: '▲ up', shape: 'dpad', x: 13, y: 62, size: 11 },
+    { field: 'dpad.left', label: '◀ left', shape: 'dpad', x: 6, y: 74, size: 11 },
+    { field: 'dpad.right', label: 'right ▶', shape: 'dpad', x: 20, y: 74, size: 11 },
+    { field: 'dpad.down', label: '▼ down', shape: 'dpad', x: 13, y: 86, size: 11 },
+    { field: 'button.b', label: 'b', shape: 'round', x: 80, y: 80, size: 12 },
+    { field: 'button.a', label: 'a', shape: 'round', x: 91, y: 70, size: 12 },
+    { field: 'select', label: 'select', shape: 'pill', x: 42, y: 93, size: 12 },
+    { field: 'start', label: 'start', shape: 'pill', x: 58, y: 93, size: 12 },
+  ],
+};
+
 export const CORE_REGISTRY = [
   {
     id: CHIP8_CORE_ID,
@@ -317,6 +381,25 @@ export const CORE_REGISTRY = [
       touchLayout: SNES_TOUCH_LAYOUT,
       overlay: SNES_OVERLAY,
       hint: 'keyboard (port 1): arrows or wasd for the d-pad, x/z/c/v for a/b/x/y, q/e for l/r, enter for start, shift for select. fixture rom: right/left move the sprite.',
+    },
+  },
+  {
+    id: GBA_CORE_ID,
+    version: GBA_CORE_VERSION,
+    name: 'corebump gba core',
+    system: 'Game Boy Advance',
+    inputManifest: GBA_INPUT_MANIFEST,
+    mediaExtensions: ['.gba'],
+    fixtureId: 'corebump.fixture.gba',
+    declaration: gbaDeclaration,
+    create: (config = {}) => new GbaCore({ backup: config.backup ?? null }),
+    defaultConfig: {},
+    configFromSessionHeader: () => ({}),
+    controls: {
+      keyboard: GBA_KEYBOARD,
+      touchLayout: GBA_TOUCH_LAYOUT,
+      overlay: GBA_OVERLAY,
+      hint: 'keyboard: arrows or wasd for the d-pad, x for a, z for b, q/e for l/r, enter for start, shift for select. fixture rom: right/left move the sprite, a counts presses.',
     },
   },
 ];
