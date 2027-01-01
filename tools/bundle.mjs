@@ -50,6 +50,7 @@ export const BUNDLE_FILES = [
   'src/component.js',
   'src/homebrew-pack.js',
   'src/zip-ingest.js',
+  'src/dir-library.js',
   'src/analyzer.js',
   'src/shell.js',
 ];
@@ -116,6 +117,10 @@ globalThis.corebump = {
   BUNDLED_LIBRARY,
   HOMEBREW_PACK,
   ingestZip,
+  scanDirectoryFiles,
+  collectDirectoryHandleFiles,
+  groupLibraryBySystem,
+  LIBRARY_VIEWS,
   listZipEntries,
   looksLikeZip,
   ZIP_INGEST_LIMITS,
