@@ -7,8 +7,8 @@ import {
   isTextEntryTarget,
 } from '../src/shell.js';
 
-// oz 2027-01-01: arrow keys playing, focus lost, page scrolled.
-// fake-dom key events pin the capture decision and handler.
+// oz 2027-01-01: game keys only while stage focused; unfocused
+// arrows scroll the page. fake-dom events pin decision + handler.
 const KEYBOARD = { ArrowUp: 'dpad.up', ArrowDown: 'dpad.down', KeyX: 'button.a', Enter: 'start' };
 
 function fakeEvent(code, target, extra = {}) {
@@ -25,16 +25,20 @@ function fakeEvent(code, target, extra = {}) {
   };
 }
 
-function handler({ sessionLoaded = true } = {}) {
+function handler({ sessionLoaded = true, stageFocused = true } = {}) {
   const pressed = new Set();
   let presses = 0;
+  let focused = stageFocused;
   const keys = createGameKeyHandler({
     getKeyboard: () => KEYBOARD,
     isSessionLoaded: () => sessionLoaded,
+    isStageFocused: () => focused,
     pressed,
     onPress: () => { presses += 1; },
   });
-  return { keys, pressed, presses: () => presses };
+  return {
+    keys, pressed, presses: () => presses, setFocused: (value) => { focused = value; },
+  };
 }
 
 const body = { tagName: 'BODY' };
@@ -59,17 +63,39 @@ test('held arrow repeats are captured, never leaked to page scroll', () => {
   assert.equal(pressed.size, 0);
 });
 
-test('capture does not depend on stage focus', () => {
-  const { keys, pressed } = handler();
-  // focus on a button, on body, nowhere: same capture, and Enter on
-  // a focused button goes to the game instead of clicking it.
-  for (const target of [button, body, null, undefined]) {
-    const event = fakeEvent('Enter', target);
-    assert.equal(keys.keydown(event), true);
-    assert.equal(event.prevented, 1);
-    keys.keyup(fakeEvent('Enter', target));
+test('unfocused stage: keys belong to the page, arrows scroll', () => {
+  const { keys, pressed, presses } = handler({ stageFocused: false });
+  for (const code of ['ArrowDown', 'ArrowUp', 'Space', 'KeyX', 'Enter']) {
+    const event = fakeEvent(code, body);
+    assert.equal(keys.keydown(event), false, code);
+    assert.equal(event.prevented, 0, `${code} not preventDefaulted`);
+    assert.equal(keys.keyup(fakeEvent(code, body)), false, code);
   }
   assert.equal(pressed.size, 0);
+  assert.equal(presses(), 0);
+  assert.equal(gameKeyCapture({
+    code: 'ArrowDown', keyboard: KEYBOARD, sessionLoaded: true, stageFocused: false, target: body,
+  }).capture, false);
+});
+
+test('blur releases held keys; refocus captures again', () => {
+  const {
+    keys, pressed, setFocused,
+  } = handler();
+  keys.keydown(fakeEvent('ArrowDown', body));
+  keys.keydown(fakeEvent('KeyX', body));
+  assert.equal(pressed.size, 2);
+  setFocused(false);
+  keys.releaseAll();
+  assert.equal(pressed.size, 0, 'nothing sticks unfocused');
+  const leaked = fakeEvent('ArrowDown', body);
+  assert.equal(keys.keydown(leaked), false);
+  assert.equal(leaked.prevented, 0);
+  setFocused(true);
+  const again = fakeEvent('ArrowDown', body);
+  assert.equal(keys.keydown(again), true);
+  assert.equal(again.prevented, 1);
+  assert.deepEqual([...pressed], ['dpad.down']);
 });
 
 test('scroll keys captured while session loaded even when unmapped', () => {
@@ -123,7 +149,7 @@ test('non-text inputs and contenteditable=false are not exempt', () => {
   ]) {
     assert.equal(isTextEntryTarget(target), false);
     assert.equal(gameKeyCapture({
-      code: 'ArrowDown', keyboard: KEYBOARD, sessionLoaded: true, target,
+      code: 'ArrowDown', keyboard: KEYBOARD, sessionLoaded: true, stageFocused: true, target,
     }).capture, true);
   }
 });

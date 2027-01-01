@@ -119,17 +119,15 @@ export const TOUCH_KEYPAD_LAYOUT = [
   [0xa, 0x0, 0xb, 0xf],
 ];
 
-// keyboard capture (oz 2027-01-01): playing with arrow keys, focus
-// was lost somehow and the page started scrolling. root cause was
-// the repeat guard returning before preventDefault, so a held arrow
-// scrolled on every auto-repeat. capture is now a pure decision:
-// while a session is loaded, mapped game keys (and the scroll keys
-// arrows/space even when a core does not map them) are captured on
-// keydown including repeats and on keyup, wherever focus sits,
-// except text-entry targets (text-like input, textarea, select,
-// contenteditable) and modified shortcuts (ctrl/meta/alt). stage
-// focus is an indicator and click target, never a gate: losing it
-// cannot leak keys to the page.
+// keyboard capture (oz 2027-01-01, semantics corrected same day):
+// game keys go to the game only while the stage is focused. click
+// stage to focus; unfocused, arrows/space scroll the page normally
+// and mapped keys belong to the page. while focused, mapped keys
+// (and scroll keys even when a core does not map them) are captured
+// on keydown including repeats — the original scroll-leak root
+// cause was the repeat guard returning before preventDefault —
+// except text-entry targets and modified shortcuts. blur releases
+// every held key so nothing sticks.
 export const SCROLL_CAPTURE_CODES = new Set([
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space',
 ]);
@@ -156,12 +154,12 @@ export function isTextEntryTarget(target) {
 }
 
 export function gameKeyCapture({
-  code, keyboard, sessionLoaded, target, ctrlKey, metaKey, altKey,
+  code, keyboard, sessionLoaded, stageFocused, target, ctrlKey, metaKey, altKey,
 } = {}) {
   const field = keyboard && Object.prototype.hasOwnProperty.call(keyboard, code)
     ? keyboard[code]
     : null;
-  if (!sessionLoaded || ctrlKey || metaKey || altKey) {
+  if (!sessionLoaded || !stageFocused || ctrlKey || metaKey || altKey) {
     return { capture: false, field: null };
   }
   if (isTextEntryTarget(target)) return { capture: false, field: null };
@@ -171,11 +169,14 @@ export function gameKeyCapture({
   return { capture: false, field: null };
 }
 
-export function createGameKeyHandler({ getKeyboard, isSessionLoaded, pressed, onPress }) {
+export function createGameKeyHandler({
+  getKeyboard, isSessionLoaded, isStageFocused, pressed, onPress,
+}) {
   const decide = (event) => gameKeyCapture({
     code: event.code,
     keyboard: getKeyboard(),
     sessionLoaded: isSessionLoaded(),
+    stageFocused: isStageFocused(),
     target: event.target,
     ctrlKey: event.ctrlKey,
     metaKey: event.metaKey,
@@ -205,6 +206,10 @@ export function createGameKeyHandler({ getKeyboard, isSessionLoaded, pressed, on
       if (!capture) return false;
       event.preventDefault();
       return true;
+    },
+    // stage/window blur: held keys release, never stick unfocused.
+    releaseAll() {
+      pressed.clear();
     },
   };
 }
@@ -445,8 +450,9 @@ export function createShell(root, options = {}) {
   const canvas = shellElement('canvas', 'corebump-canvas');
   const stage = shellElement('div', 'corebump-stage');
   // stage is click-to-focus with a labeled indicator (shape + text,
-  // never color alone). capture does not depend on this focus; the
-  // badge says where keys go either way.
+  // never color alone). capture depends on this focus (oz
+  // 2027-01-01): focused keys go to the game, unfocused to the page.
+  // badge lives outside the stage, never over the canvas.
   stage.tabIndex = 0;
   stage.setAttribute('role', 'application');
   stage.setAttribute('aria-label', 'game stage — click to focus keyboard controls');
@@ -456,11 +462,9 @@ export function createShell(root, options = {}) {
   );
   function refreshFocusBadge() {
     const focused = stage.dataset.keyboardFocus === 'focused';
-    focusBadge.textContent = !runtime
-      ? '⌨ click stage to focus keyboard'
-      : focused
-        ? '⌨ keyboard focused — keys go to the game'
-        : '⌨ keys go to the game — click stage to focus';
+    focusBadge.textContent = focused
+      ? '⌨ keyboard focused — keys go to the game'
+      : '⌨ click stage to focus keyboard — keys go to the page';
   }
   const touchOverlay = shellElement('div', 'corebump-touch-overlay');
   touchOverlay.style.display = 'none'; // refresh decides; no desktop flash
@@ -473,13 +477,14 @@ export function createShell(root, options = {}) {
   const cockpitStateButton = shellElement('button', null, '⬢ state');
   cockpitActions.append(cockpitStepButton, cockpitRewindButton, cockpitStateButton);
   cockpit.append(cockpitList, cockpitActions);
-  stage.append(canvas, touchOverlay, cockpit, focusBadge);
+  stage.append(canvas, touchOverlay, cockpit);
   stage.addEventListener('focus', () => {
     stage.dataset.keyboardFocus = 'focused';
     refreshFocusBadge();
   });
   stage.addEventListener('blur', () => {
     stage.dataset.keyboardFocus = 'unfocused';
+    keyboardPressed.clear();
     refreshFocusBadge();
   });
   stage.addEventListener('pointerdown', (event) => {
@@ -706,7 +711,7 @@ export function createShell(root, options = {}) {
   hiddenConsoleHost.style.display = 'none';
   hiddenConsoleHost.append(consolePanel);
 
-  playView.append(playBar, stage, status, controls, libraryPanel, keyboardHint, accuracyPanel, atlasPanel, analyzerPanel, assemblyPanel);
+  playView.append(playBar, focusBadge, stage, status, controls, libraryPanel, keyboardHint, accuracyPanel, atlasPanel, analyzerPanel, assemblyPanel);
   // netplayPanel joins playView below, after its construction.
   root.append(title, subtitle, tabBar, playView, consoleView, hiddenConsoleHost);
 
@@ -1898,6 +1903,7 @@ export function createShell(root, options = {}) {
   const gameKeys = createGameKeyHandler({
     getKeyboard: () => descriptor.controls.keyboard,
     isSessionLoaded: () => runtime !== null,
+    isStageFocused: () => stage.dataset.keyboardFocus === 'focused',
     pressed: keyboardPressed,
     onPress: ensureAudio,
   });
