@@ -70,6 +70,9 @@ import {
   saveLayoutOverrides,
   savePlayPrefs,
 } from './play-surface.js';
+import { NetplaySession, createTransportPair } from './netplay.js';
+import { RoomLobby, pinRows, planSpectatorBranch, roomViewMode } from './netplay-surface.js';
+import { createViewHookRegistry } from './view-hooks.js';
 
 // legacy chip-8 control-surface exports, kept for existing callers.
 // the generic shell reads the same mappings from descriptor data.
@@ -532,6 +535,7 @@ export function createShell(root, options = {}) {
   hiddenConsoleHost.append(consolePanel);
 
   playView.append(playBar, stage, status, controls, libraryPanel, keyboardHint, accuracyPanel, atlasPanel, analyzerPanel, assemblyPanel);
+  // netplayPanel joins playView below, after its construction.
   root.append(title, subtitle, tabBar, playView, consoleView, hiddenConsoleHost);
 
   function renderConsolePlacement(focusInput = false) {
@@ -559,6 +563,222 @@ export function createShell(root, options = {}) {
   consoleTabButton.addEventListener('click', () => { consoleSurfaceState.showConsole(); renderConsolePlacement(true); });
   consoleDrawerButton.addEventListener('click', () => { consoleSurfaceState.toggleDrawer(); renderConsolePlacement(true); });
   consoleCloseDrawer.addEventListener('click', () => { consoleSurfaceState.closeDrawer(); renderConsolePlacement(); });
+
+  // netplay room lobby (oz steering 2027-01-01): room lobby is the
+  // netplay home; open rooms listed, inside a room the stage above
+  // renders the game in its current state and participants hold a
+  // control surface over it (spectator read-only + delayed; link
+  // rooms dual-screen for spectators, own screen + partner toggle
+  // for players). social/chat/voice are side channels: this panel
+  // declares slots via src/view-hooks.js and renders labeled-empty
+  // placeholders until a side channel injects a provider. core
+  // ships no chat/voice implementation.
+  const viewHooks = options.viewHooks ?? createViewHookRegistry();
+  const lobby = new RoomLobby();
+  let currentRoomCode = null;
+  let currentViewer = null;
+  let disposeRoomSlots = null;
+  const netplayPanel = shellElement('section', 'corebump-panel corebump-netplay');
+  netplayPanel.append(shellElement('h2', null, 'netplay room lobby'));
+  const netplayScope = shellElement('p', 'corebump-hint',
+    `transport reality: ${lobby.scopeLabel}. peers exchange input frames only; handshake pins named below.`);
+  const netplayControls = shellElement('div', 'corebump-controls');
+  const roomNameInput = shellElement('input', 'corebump-room-name');
+  roomNameInput.type = 'text';
+  roomNameInput.placeholder = 'room name';
+  const viewerNameInput = shellElement('input', 'corebump-viewer-name');
+  viewerNameInput.type = 'text';
+  viewerNameInput.placeholder = 'your name';
+  viewerNameInput.value = 'oz';
+  const roomKindPicker = shellElement('select', 'corebump-room-kind');
+  for (const [value, label] of [['shared', 'shared frame (netplay)'], ['link', 'link cable (two screens)']]) {
+    const option = shellElement('option', null, label);
+    option.value = value;
+    roomKindPicker.append(option);
+  }
+  const mutatorInput = shellElement('input', 'corebump-mutators');
+  mutatorInput.type = 'text';
+  mutatorInput.placeholder = 'agreed mutators, comma separated (empty = none)';
+  const createRoomButton = shellElement('button', null, 'create room from loaded rom');
+  const joinRoomButton = shellElement('button', null, 'join selected as player');
+  const spectateRoomButton = shellElement('button', null, 'spectate selected');
+  const agreeMutatorsButton = shellElement('button', null, 'agree to mutator set');
+  const startRoomButton = shellElement('button', null, 'start room');
+  const leaveRoomButton = shellElement('button', null, 'leave room');
+  const branchButton = shellElement('button', null, 'branch from here (spectator)');
+  netplayControls.append(roomNameInput, viewerNameInput, roomKindPicker, mutatorInput,
+    createRoomButton, joinRoomButton, spectateRoomButton, agreeMutatorsButton,
+    startRoomButton, leaveRoomButton, branchButton);
+  const openRoomsList = shellElement('ul', 'corebump-open-rooms');
+  const roomDetail = shellElement('div', 'corebump-room-detail');
+  const roomPins = shellElement('ul', 'corebump-room-pins');
+  const roomParticipants = shellElement('ul', 'corebump-room-participants');
+  const partnerToggleLabel = shellElement('label', null, ' show partner screen (link rooms)');
+  const partnerToggle = shellElement('input');
+  partnerToggle.type = 'checkbox';
+  partnerToggleLabel.prepend(partnerToggle);
+  partnerToggleLabel.style.display = 'none';
+  const partnerScreenNote = shellElement('p', 'corebump-hint',
+    'partner screen: second endpoint renders here in a live link session; no link session attached in this page yet.');
+  partnerScreenNote.style.display = 'none';
+  const slotElements = {};
+  const roomSlots = shellElement('div', 'corebump-room-slots');
+  for (const state of viewHooks.slotStates('netplay-room')) {
+    const slotBox = shellElement('div', `corebump-slot corebump-slot-${state.slot}`);
+    slotBox.append(shellElement('h3', null, state.label));
+    const slotBody = shellElement('div', 'corebump-slot-body');
+    slotBox.append(slotBody);
+    slotElements[state.slot] = slotBody;
+    roomSlots.append(slotBox);
+  }
+  roomDetail.append(roomPins, roomParticipants, partnerToggleLabel, partnerScreenNote, roomSlots);
+  netplayPanel.append(netplayScope, netplayControls, openRoomsList, roomDetail);
+
+  function currentPins(mutators) {
+    if (!runtime) return null;
+    const pair = createTransportPair();
+    return new NetplaySession({ runtime, transport: pair.a, mutators }).pins();
+  }
+
+  function renderNetplayPanel() {
+    openRoomsList.textContent = '';
+    const open = lobby.openRooms();
+    if (!open.length) {
+      openRoomsList.append(shellElement('li', null, 'no open rooms — create one from the loaded rom.'));
+    }
+    for (const summary of open) {
+      const item = shellElement('li', null,
+        `${summary.code} · ${summary.name} · ${summary.kind} · players ${summary.playerSlots} (${summary.players.join(', ') || 'none'}) · spectators ${summary.spectators} · view ${summary.viewMode}${summary.code === currentRoomCode ? ' · you are here' : ''}`);
+      item.dataset.roomCode = summary.code;
+      item.addEventListener('click', () => { currentRoomCode = summary.code; renderNetplayPanel(); });
+      openRoomsList.append(item);
+    }
+    roomPins.textContent = '';
+    roomParticipants.textContent = '';
+    if (disposeRoomSlots) { disposeRoomSlots(); disposeRoomSlots = null; }
+    if (!currentRoomCode) {
+      for (const row of pinRows(null)) {
+        roomPins.append(shellElement('li', null, `${row.label}: ${row.value}`));
+      }
+      disposeRoomSlots = viewHooks.mount('netplay-room', slotElements, {});
+      return;
+    }
+    const room = lobby.getRoom(currentRoomCode);
+    for (const row of pinRows(room.pins)) {
+      roomPins.append(shellElement('li', null, `${row.label}: ${row.value}`));
+    }
+    const agreement = lobby.mutatorAgreement(room.code);
+    roomParticipants.append(shellElement('li', null,
+      `room ${room.code} (${room.state}) · mutators ${agreement.mutators.join(', ') || 'none'} · agreed ${agreement.agreed.join(', ') || 'nobody'} · pending ${agreement.pending.join(', ') || 'nobody'}`));
+    for (const participant of room.participants) {
+      roomParticipants.append(shellElement('li', null,
+        `${participant.name} · ${participant.role} · control surface ${participant.controlSurface.readOnly ? 'read-only + delayed' : 'writable'} · view ${participant.viewMode}`));
+    }
+    const viewer = room.participants.find((p) => p.name === currentViewer);
+    const view = roomViewMode(room, viewer?.role ?? 'spectator');
+    if (view.customLogic) {
+      roomParticipants.append(shellElement('li', null, `custom logic: ${view.customLogic}`));
+    }
+    partnerToggleLabel.style.display = view.partnerToggle ? '' : 'none';
+    partnerScreenNote.style.display = view.partnerToggle && partnerToggle.checked ? '' : 'none';
+    disposeRoomSlots = viewHooks.mount(
+      'netplay-room', slotElements, lobby.slotContext(room.code, currentViewer),
+    );
+  }
+
+  createRoomButton.addEventListener('click', () => {
+    if (!runtime) { setStatus('netplay: load a rom first — a room pins the loaded rom hash and core.'); return; }
+    const mutators = mutatorInput.value.split(',').map((v) => v.trim()).filter(Boolean);
+    const viewer = viewerNameInput.value.trim() || 'oz';
+    const room = lobby.createRoom({
+      name: roomNameInput.value.trim() || `${romName ?? 'rom'} room`,
+      hostName: viewer,
+      kind: roomKindPicker.value,
+      pins: currentPins(mutators),
+      mutators,
+    });
+    currentRoomCode = room.code;
+    currentViewer = viewer;
+    setStatus(`room ${room.code} created (${room.kind}); open rooms list shows it. transport is local/direct in this page; relay is a seam.`);
+    renderNetplayPanel();
+  });
+  function joinSelected(role) {
+    if (!currentRoomCode) { setStatus('netplay: select an open room first.'); return; }
+    const viewer = viewerNameInput.value.trim() || 'oz';
+    try {
+      const participant = lobby.joinRoom(currentRoomCode, { name: viewer, role });
+      currentViewer = viewer;
+      setStatus(`joined ${currentRoomCode} as ${role}; control surface ${participant.controlSurface.readOnly ? 'read-only + delayed' : 'writable'}, view ${participant.viewMode}.`);
+    } catch (error) {
+      setStatus(`netplay join refused: ${error.message}`);
+    }
+    renderNetplayPanel();
+  }
+  joinRoomButton.addEventListener('click', () => joinSelected('player'));
+  spectateRoomButton.addEventListener('click', () => joinSelected('spectator'));
+  agreeMutatorsButton.addEventListener('click', () => {
+    if (!currentRoomCode || !currentViewer) { setStatus('netplay: join a room before agreeing to mutators.'); return; }
+    const room = lobby.getRoom(currentRoomCode);
+    const agreed = lobby.agreeMutators(currentRoomCode, currentViewer, room.mutators);
+    setStatus(agreed
+      ? `mutator agreement recorded for ${currentViewer}: ${room.mutators.join(', ') || 'none'}.`
+      : 'mutator agreement mismatch.');
+    renderNetplayPanel();
+  });
+  startRoomButton.addEventListener('click', () => {
+    if (!currentRoomCode) { setStatus('netplay: no room selected.'); return; }
+    try {
+      lobby.startRoom(currentRoomCode);
+      setStatus(`room ${currentRoomCode} running: stage renders the game in its current state; participants hold their control surfaces over it.`);
+    } catch (error) {
+      setStatus(`netplay start refused: ${error.message}`);
+    }
+    renderNetplayPanel();
+  });
+  leaveRoomButton.addEventListener('click', () => {
+    if (currentRoomCode && currentViewer) lobby.leaveRoom(currentRoomCode, currentViewer);
+    currentViewer = null;
+    renderNetplayPanel();
+  });
+
+  branchButton.addEventListener('click', () => {
+    // spectator branch-from-here (oz 2027-01-01): drop into the
+    // same game at the same point, as a local fork. requires the
+    // room rom hash to match your local library; the rom is never
+    // transferred from the host. original room session untouched.
+    if (!currentRoomCode || !runtime) {
+      setStatus('branch: join a room as spectator with the game running first.');
+      return;
+    }
+    const room = lobby.getRoom(currentRoomCode);
+    const localLibrary = [
+      ...BUNDLED_LIBRARY.map((entry) => ({
+        hash: sha256Hex(entry.bytes), name: entry.name, bytes: entry.bytes, coreId: entry.coreId,
+      })),
+      ...importedEntries.map((entry) => ({
+        ...entry, bytes: importedBytes.get(entry.hash) ?? null,
+      })),
+    ];
+    const plan = planSpectatorBranch({
+      room,
+      snapshot: runtime.snapshot(),
+      quantum: runtime.getState().quantumIndex,
+      localLibrary,
+      title: romName,
+    });
+    if (!plan.ok) {
+      setStatus(plan.message);
+      return;
+    }
+    loadRomBytes(plan.fork.entry.bytes, plan.fork.title, plan.fork.entry.coreId ?? room.pins?.coreId);
+    if (plan.fork.snapshot) runtime.restore(plan.fork.snapshot);
+    setStatus(`branched locally from ${room.code} at quantum ${plan.fork.quantum}: your copy of "${plan.fork.title}", hash-matched. original session untouched; this fork is yours.`);
+    renderNetplayPanel();
+  });
+  partnerToggle.addEventListener('change', renderNetplayPanel);
+  renderNetplayPanel();
+
+  playView.append(netplayPanel);
   const context2d = canvas.getContext('2d');
   const renderCache = { image: null, width: 0, height: 0 };
 
@@ -1632,6 +1852,9 @@ export function createShell(root, options = {}) {
       sessionSkin = skin;
       refreshPlaySurface();
     },
+    getNetplayLobby() { return lobby; },
+    getViewHooks() { return viewHooks; },
+    renderNetplayPanel,
     getLastSavedSnapshot() {
       return lastSavedSnapshot;
     },
