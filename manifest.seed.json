@@ -38,10 +38,10 @@
     ],
     "testResults": {
       "command": "node --test",
-      "tests": 48,
-      "pass": 48,
+      "tests": 77,
+      "pass": 77,
       "fail": 0,
-      "note": "counts recorded at manifest generation time for slice 0.5; rerun the command for current evidence"
+      "note": "counts recorded at manifest generation time for slice 1; rerun the command for current evidence"
     },
     "similarityCheck": {
       "run": "2027-01-01",

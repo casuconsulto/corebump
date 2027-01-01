@@ -48,3 +48,39 @@ playability, separately: `self-reported`. the hand-authored fixture
 rom runs, draws, and responds to keys under the deterministic input
 script in tests. real-browser drag/play/resume eyeball is named
 residue.
+
+## game boy (dmg) core areas, slice 1
+
+the machine-readable declaration is `GAMEBOY_ACCURACY_AREAS` in
+`src/accuracy.js`; the shell and `manifest.gameboy.json` display it
+with per-area labels next to the derived tier. areas follow the
+reader behavioral spec's accuracy table.
+
+| area | label | why |
+| --- | --- | --- |
+| cpu-semantics | test-verified | flag corners, cb operations, halt bug, ei delay, invalid-opcode fault on hand-authored fixtures; spot coverage, not an exhaustive conformance rom |
+| cpu-timing | self-reported | instruction m-cycle totals and the 70224 t-cycle quantum tested; sub-instruction access timing not modeled and boundary-straddling instructions defer whole with idle fill |
+| interrupts | test-verified | priority, dispatch, ei/di/reti, halt and stop wake tested |
+| timers | test-verified | rates, falling-edge increments, overflow window tested |
+| serial | test-verified | internal-clock completion and external-clock stall tested; link cable declared absent |
+| joypad | test-verified | group reads, interrupt edges, declared-fields-only frames tested; quantum-sampled by design |
+| picture-rendering | self-reported | per-scanline background/window/sprites/priority/10-sprite limit tested; within-line raster effects not reproduced |
+| picture-timing | self-reported | ly/mode/stat/vblank/access blocks tested; mode 3 sprite-fetch extension and sub-line stat timing approximate |
+| dma | test-verified | contents, duration, contention, restart tested |
+| audio-registers | test-verified | read masks, power/dac/nr52, length/envelope/sweep schedules tested |
+| audio-output | self-reported | tone frequency, duty fraction, panning, volume, silence tested; behavioral point sampling, not sample-exact analog, no dc/high-pass |
+| cartridge | test-verified | mbc1 modes, unreachable banks, masking, ram banks, persistent handshake, named rejections tested |
+| boot-state | self-reported | declared post-boot values tested; boot residue and chime not reproduced, logo not verified |
+| snapshot-state | test-verified | round-trip and restore-continue-by-hash tested |
+| determinism-replay | test-verified | two-run hash equality and bit-exact replay tested |
+
+derived tier for slice 1: `self-reported`, because cpu-timing,
+picture-rendering, picture-timing, audio-output, and boot-state are
+self-reported under the spec's own declared simplifications and the
+weakest area wins. no area claims `cycle-verified`.
+
+playability, separately: `self-reported`. the hand-authored fixture
+rom runs, draws, sounds a tone, banks, writes cartridge ram, and
+responds to joypad input under the deterministic input script in
+tests, including in the offline bundle headless. real-browser
+drag/play/save/reopen/resume eyeball is named residue.

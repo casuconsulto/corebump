@@ -48,8 +48,13 @@ export function crossCheckPermissions(declared, observed) {
   };
 }
 
-export function buildManifest({ seed, contentFiles }) {
-  const declaration = chip8Declaration();
+export function buildManifest({
+  seed,
+  contentFiles,
+  declaration = chip8Declaration(),
+  stateSchema = STATE_SCHEMA,
+  stateSchemaPublishedAt = 'docs/state-schema.md and src/state-schema.js',
+}) {
   if (seed.identity.id !== declaration.identity.id) {
     throw new Error(`manifest seed identity ${seed.identity.id} does not match core ${declaration.identity.id}`);
   }
@@ -91,20 +96,20 @@ export function buildManifest({ seed, contentFiles }) {
       frameRule: 'frames encode only the declared fields, packed bits in canonical declaration order; no unused fields are carried',
     },
     stateSchema: {
-      id: STATE_SCHEMA.id,
-      version: STATE_SCHEMA.version,
-      format: STATE_SCHEMA.encoding,
-      hashAlgorithm: STATE_SCHEMA.hashAlgorithm,
-      completeness: STATE_SCHEMA.completeness,
-      privateExtension: STATE_SCHEMA.privateExtension,
-      snapshotPhase: STATE_SCHEMA.snapshotPhase,
-      publishedAt: 'docs/state-schema.md and src/state-schema.js',
+      id: stateSchema.id,
+      version: stateSchema.version,
+      format: stateSchema.encoding,
+      hashAlgorithm: stateSchema.hashAlgorithm,
+      completeness: stateSchema.completeness,
+      privateExtension: stateSchema.privateExtension,
+      snapshotPhase: stateSchema.snapshotPhase,
+      publishedAt: stateSchemaPublishedAt,
     },
     quantum: declaration.quantum,
     video: declaration.video,
     audio: declaration.audio,
     persistentStorage: declaration.persistentStorage,
-    quirks: declaration.quirks,
+    quirks: declaration.quirks ?? null,
     declarations: declaration.declarations,
     accuracy: declaration.accuracy,
     determinism: declaration.determinism,

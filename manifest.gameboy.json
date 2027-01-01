@@ -1,0 +1,395 @@
+{
+  "identity": {
+    "id": "corebump.gameboy",
+    "name": "corebump game boy core",
+    "version": "0.1.0"
+  },
+  "kind": "core",
+  "version": "0.1.0",
+  "contentHash": "1ebdbc79b93041a14c821ac1de3ac320f4f0ebedca25989e045c0e0a4d7d7dc3",
+  "contentFiles": [
+    "src/hash.js",
+    "src/input.js",
+    "src/accuracy.js",
+    "src/gameboy-state-schema.js",
+    "src/gameboy-core.js"
+  ],
+  "system": "Game Boy (DMG)",
+  "behavioralSpecVersion": 1,
+  "mediaFormats": [
+    {
+      "id": "gameboy-cartridge-image",
+      "extensions": [
+        ".gb",
+        ".gbc"
+      ],
+      "minSize": 32768,
+      "maxSize": 2097152,
+      "supportedCartridgeTypes": [
+        "0x00 rom-only",
+        "0x01 MBC1",
+        "0x02 MBC1+RAM",
+        "0x03 MBC1+RAM+BATTERY"
+      ],
+      "absentCartridgeTypes": "MBC2, MBC3 (including rtc), MBC5, MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, and every other controller are absent and rejected at load with a named reason",
+      "colorAndSuperGameBoy": "absent; a color-only header (0x0143 = 0xc0) is rejected at load, a color-compatible cartridge runs in DMG mode",
+      "linkCable": "absent in this slice; serial registers behave as an unconnected port",
+      "logoVerification": "the logo area is not checked and no logo or boot rom bytes are embedded; execution starts at the declared post-boot state"
+    }
+  ],
+  "capabilities": {
+    "provided": [
+      {
+        "id": "core.declare",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.load-media",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.set-inputs",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.run-quantum",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.emit-video-audio",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.persistent-storage-handshake",
+        "apiVersion": 1,
+        "mandatory": true,
+        "present": true
+      },
+      {
+        "id": "core.snapshot-restore",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.determinism",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "inspection.state",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "inspection.memory",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mutator.poke",
+        "apiVersion": 1,
+        "mandatory": false
+      }
+    ],
+    "required": []
+  },
+  "permissions": {
+    "declared": [],
+    "observed": [],
+    "unusedDeclared": [],
+    "undeclaredUsed": [],
+    "ok": true
+  },
+  "inputSubset": {
+    "port": "joypad",
+    "extension": null,
+    "fields": [
+      "dpad.up",
+      "dpad.down",
+      "dpad.left",
+      "dpad.right",
+      "button.a",
+      "button.b",
+      "start",
+      "select"
+    ],
+    "manifestHash": "f5e7d6dd5e7c0ea5eb3b0520bdd47d2e7a3478cb74bdc75a064d5caf66f7c901",
+    "sampling": "one 8-bit joypad frame per quantum, held constant for the quantum",
+    "frameRule": "frames encode only the declared fields, packed bits in canonical declaration order; no unused fields are carried"
+  },
+  "stateSchema": {
+    "id": "corebump.gameboy.state",
+    "version": 1,
+    "format": "json-base64-v1",
+    "hashAlgorithm": "sha256-canonical-json-v1",
+    "completeness": "complete",
+    "privateExtension": "none; header privateExtension section is present and null",
+    "snapshotPhase": "quantum-boundary-only",
+    "publishedAt": "docs/gameboy-state-schema.md and src/gameboy-state-schema.js"
+  },
+  "quantum": {
+    "definition": "one video frame: 154 scanlines of 456 t-cycles",
+    "hz": 59.72750056960583,
+    "tCycles": 70224,
+    "mCycles": 17556,
+    "boundary": "scanline 0 dot 0, lcd in mode 2 or the equivalent phase point while the lcd is off",
+    "inputSampling": "one input frame per quantum; joypad interrupt edges occur only at quantum boundaries or on joypad select writes",
+    "straddleRule": "an instruction or interrupt dispatch that would straddle the boundary is deferred whole to the next quantum; idle m-cycles fill the boundary so every quantum is exactly 70224 t-cycles"
+  },
+  "video": {
+    "width": 160,
+    "height": 144,
+    "format": "shade-index-2bit-per-pixel",
+    "shades": 4,
+    "paletteRgb": [
+      [
+        232,
+        240,
+        232
+      ],
+      [
+        160,
+        176,
+        160
+      ],
+      [
+        88,
+        104,
+        88
+      ],
+      [
+        16,
+        20,
+        24
+      ]
+    ]
+  },
+  "audio": {
+    "sampleRate": 48000,
+    "channels": 2,
+    "mapping": "centered-unipolar-v1",
+    "sampling": "point sampling of channel amplitudes at m-cycle granularity, interleaved stereo"
+  },
+  "persistentStorage": {
+    "present": true,
+    "handshake": "for cartridges with ram the core exposes the full cartridge ram bytes plus a dirty signal; the shell owns storage and supplies initial bytes of exactly the declared size at load. rom-only and MBC1-without-ram cartridges declare no persistent bytes",
+    "battery": "declared per cartridge in the load result and snapshot header; the byte handshake is identical with or without battery and the shell decides whether bytes survive",
+    "snapshotRule": "snapshots carry cartridge ram contents; restoring does not by itself mark persistent bytes dirty, the first subsequent cpu write does"
+  },
+  "quirks": null,
+  "declarations": {
+    "bootState": "declared post-boot state at pc 0x0100, no boot rom executed; registers and io read-back values as in the behavioral spec boot table",
+    "bootDeviations": "video ram, work ram, oam, high ram, and wave ram zeroed (no boot residue); divider fixed at 0xab00; audio silent with nr52 reading 0xf0 instead of the boot chime; all-zero initial cartridge ram when the shell supplies none",
+    "faultModel": "invalid_opcode only; frozen machine, no partial effects, pc stays on the faulting instruction; quanta still advance the index, emit the frozen frame, and emit silent audio at the declared sample count",
+    "snapshotPhase": "quantum-boundary only; mid-quantum snapshots are rejected",
+    "snapshotCompleteness": "complete; no core-private extension",
+    "stateSchemaVersion": 1,
+    "errorSurface": "thrown Error with a stable code string; rejected loads and restores name their reason and do not mutate the machine",
+    "audioSampleRate": 48000,
+    "audioMapping": "centered-unipolar-v1: per side, when any routed dac is on, sample = ((sum of routed amplitudes / 60) * ((side volume + 1) / 8)) * 2 - 1; exactly 0 when no routed dac is on that side or power is off. vin bits ignored",
+    "audioSampling": "point sampling at m-cycle granularity; no interpolation or resampling filter, so no filter state exists",
+    "subsystemAdvanceGranularity": "per m-cycle with in-cycle event resolution where observable at instruction boundaries",
+    "cartridgeTitleDisplay": "shell may surface the header title; non-printable bytes render as question marks and bytes after the first zero are ignored",
+    "ram2kMirroring": "2 kilobyte cartridge ram is mirrored across the window in 2 kilobyte repeats (declared choice)",
+    "unusableArea": "0xfea0-0xfeff reads 0xff and ignores writes (declared simplification)",
+    "stopModel": "divider resets, cpu suspends, subsystem time continues (declared inaccuracy vs hardware clock freeze); wake at the first quantum boundary with a pressed button in a selected joypad group; stop duration one m-cycle (spec leaves it unstated)",
+    "addSpFlagExample": "flags follow the instruction-table low-byte unsigned addition rule; the spec faults-section example (adding -1 to an sp ending in 0x00 setting both flags) contradicts that rule and is logged as a defect for reader revision",
+    "frameSequencerDividerBit": "counter bit 12 (bit 4 of the div byte), falling edge at 512 per second as the spec rate states; the spec wording divider bit 4 is logged as a defect for reader revision",
+    "nr10ReadMask": "readable-bits mask 0x7f; the spec table value 0x80 contradicts its boot read-back table and is logged as a spec defect for reader revision",
+    "mutatorPoke": "poke-memory writes through the ordinary cpu write path at a quantum boundary (blocks and register side effects apply); poke-register indices 0..7 are a f b c d e h l, f masked to its high nibble"
+  },
+  "accuracy": {
+    "derivationVersion": 1,
+    "derivationRule": "weakest-area: derived tier is the weakest effective per-area label; an area with known failures is capped at self-reported; playability is separate and never feeds the tier",
+    "areas": [
+      {
+        "id": "cpu-semantics",
+        "label": "test-verified",
+        "evidence": "tests/gameboy-core.test.mjs exercises flag corners (daa after add and subtract, add sp e8 low-byte flags, pop af masking), cb group operations, halt bug, ei delay, and the invalid-opcode fault against hand-authored fixture programs. spot coverage of the instruction set, not an exhaustive conformance rom.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "cpu-timing",
+        "label": "self-reported",
+        "evidence": "per-instruction m-cycle totals and the 70224 t-cycle quantum are tested in tests/gameboy-core.test.mjs. sub-instruction access timing is not modeled: reads and writes are visible at instruction granularity, and an instruction that would straddle the quantum boundary is deferred whole to the next quantum with idle m-cycles filling the boundary, so cpu timing as a whole is self-reported.",
+        "knownFailures": [
+          "sub-instruction bus timing not modeled",
+          "quantum-boundary straddle inserts up to 5 idle m-cycles"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "interrupts",
+        "label": "test-verified",
+        "evidence": "tests/gameboy-core.test.mjs verifies priority order, dispatch clearing only the winning if bit, ei one-instruction delay, di cancellation, reti immediate re-enable, halt wake with ime set and clear, and stop wake at a quantum boundary.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "timers",
+        "label": "test-verified",
+        "evidence": "tests/gameboy-core.test.mjs verifies divider rate, all four tima rates, falling-edge increments on div and tac writes, and the overflow reload window including tima write cancellation.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "serial",
+        "label": "test-verified",
+        "evidence": "tests/gameboy-core.test.mjs verifies internal-clock transfer completion (sb becomes 0xff, if bit 3 set after 4096 t-cycles) and external-clock stall with no interrupt. link cable is a declared absence in this slice.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "joypad",
+        "label": "test-verified",
+        "evidence": "tests/gameboy-core.test.mjs and tests/gameboy-runtime.test.mjs verify both group reads, both-selected and neither-selected reads, press and select-write interrupt edges, and frames carrying only the eight declared fields. input is sampled once per quantum by design; sub-frame input timing is absent.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "picture-rendering",
+        "label": "self-reported",
+        "evidence": "tests/gameboy-core.test.mjs verifies per-scanline background, window, sprite priority, palettes, 8x16 sprites, flips, and the 10-sprite-per-line limit on hand-authored fixtures. within-line raster effects are not reproduced: a scanline is fixed at mode 3 start, so the area is self-reported.",
+        "knownFailures": [
+          "within-line raster effects not reproduced"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "picture-timing",
+        "label": "self-reported",
+        "evidence": "tests/gameboy-core.test.mjs verifies ly progression, mode sequence, vblank and stat interrupts, coincidence, lcd off/on, and vram/oam access blocks. mode 3 length omits sprite-fetch extension and sub-line stat assertion timing is approximate, so the area is self-reported.",
+        "knownFailures": [
+          "mode 3 sprite-fetch extension not modeled",
+          "sub-line stat timing approximate"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "dma",
+        "label": "test-verified",
+        "evidence": "tests/gameboy-core.test.mjs verifies transfer contents from rom and work ram, 160 m-cycle duration, cpu contention outside high ram, and restart on rewrite. startup delay and bus-conflict read values are the spec declared simplifications.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "audio-registers",
+        "label": "test-verified",
+        "evidence": "tests/gameboy-core.test.mjs verifies read masks, power off clearing and length-load writability, dac rules, nr52 status bits, length and envelope schedules, sweep overflow and negate-clear disable, and wave/noise channel activation.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "audio-output",
+        "label": "self-reported",
+        "evidence": "tests/gameboy-core.test.mjs verifies a triggered square tone frequency within one percent, duty high fraction, panning and master volume scaling, and silence when powered off. output is behavioral point sampling at m-cycle granularity with a declared centered mapping, not sample-exact analog reproduction; no dc or high-pass modeling.",
+        "knownFailures": [
+          "not sample-exact analog audio",
+          "no dc offset or high-pass filter modeled"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "cartridge",
+        "label": "test-verified",
+        "evidence": "tests/gameboy-core.test.mjs verifies rom-only and mbc1 banking modes, unreachable banks 0x20/0x40/0x60 in the switchable area, bank masking, ram enable and banks, persistent bytes plus dirty handshake, and named load rejections for other controllers, color-only, bad checksum, and size mismatches with no mutation.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "boot-state",
+        "label": "self-reported",
+        "evidence": "tests/gameboy-core.test.mjs verifies the declared post-boot register and io read-back values at 0x0100. boot rom code, logo scroll, vram/wave residue, and the boot chime are declared not reproduced, so the area is self-reported.",
+        "knownFailures": [
+          "boot residue and boot chime not reproduced",
+          "logo area not verified by design"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "snapshot-state",
+        "label": "test-verified",
+        "evidence": "tests/gameboy-runtime.test.mjs verifies snapshot/restore round-trip byte equality and restore-continue equals never-stopped by state hash, plus no-mutation rejection of tampered snapshots.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "determinism-replay",
+        "label": "test-verified",
+        "evidence": "tests/gameboy-runtime.test.mjs verifies two independent runs hash-identical at every quantum and bit-exact replay from rom plus initial persistent bytes plus input and mutator event log.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      }
+    ],
+    "derivedTier": "self-reported",
+    "playability": {
+      "label": "self-reported",
+      "evidence": "the hand-authored fixture rom in fixtures/ runs, draws background/window/sprites, sounds a tone, banks, writes cartridge ram, and responds to joypad input under the deterministic input script in tests, including in the offline bundle headless. real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed."
+    }
+  },
+  "determinism": {
+    "guaranteed": true,
+    "statement": "same cartridge image, same initial persistent bytes, same declared configuration, and same sequence of input frames produce identical state at every quantum boundary, every emitted frame, and every emitted sample block, across runs and across snapshot/restore. no wall clock, no host randomness, no rendering or audio device state is an input."
+  },
+  "provenance": {
+    "attestations": {
+      "implementer": "built from the game boy behavioral spec and the platform spec only; spec gaps and the one spec defect found (nr10 read mask) were resolved as declared choices, not by consulting reference code",
+      "reader": "behavioral spec published reader-side at commit 9aa2bbe; its sources section states no existing implementation was consulted for that version"
+    },
+    "behavioralSpec": {
+      "commit": "9aa2bbe",
+      "path": "docs/gameboy-behavioral-spec.md",
+      "side": "reader team",
+      "version": 1
+    },
+    "exclusions": [
+      "no existing game boy or emulator implementation was fetched, read, or consulted by the implementer team",
+      "no reference code, reader notes, or code structure from any implementation was used",
+      "no boot rom code or bytes and no logo bytes were consulted or embedded",
+      "no copyrighted roms; the fixture rom is hand-authored and generated by tools/make-gameboy-fixture.mjs with the logo area zeroed"
+    ],
+    "modelInvolvement": "the implementer team is an llm agent (Muse Spark, via Muse) working under the formal two-team clean-room process. two-team ensures process separation, not memory separation; models may carry emulator code in weights. mitigations: spec-driven implementation from the two named sources only, declared choices where the specs leave implementer choice, and this disclosure. the truthful claim is built under formal clean-room process with disclosed tooling, not provably uninfluenced. similarity check is owed until the coordinator runs it; no release claim is made before then.",
+    "platformSpec": {
+      "path": "specs/corebump.md (platform design spec, formalized 2027-01-01)"
+    },
+    "regime": "formal two-team clean-room",
+    "similarityCheck": {
+      "doc": null,
+      "references": [],
+      "result": "not yet run. the implementer team did not fetch or read reference implementations; the coordinator similarity check against reference implementations is owed before any release claim, per the clean-room process.",
+      "run": null,
+      "status": "owed until coordinator check"
+    },
+    "sources": [
+      "reader-side game boy (dmg) behavioral spec version 1 (commit 9aa2bbe)",
+      "corebump platform design spec"
+    ],
+    "testResults": {
+      "command": "node --test",
+      "tests": 77,
+      "pass": 77,
+      "fail": 0,
+      "note": "counts recorded at manifest generation time for slice 1; rerun the command for current evidence"
+    },
+    "logHash": "44bb1bb7003a7ac47d6cb1aef2c1f5ce3bdde37bffe4c3ba947ba5dca799a51a"
+  },
+  "license": {
+    "declared": "mpl-2.0 base + network clause + copyleft-list ratchet",
+    "note": "construction per the corebump platform spec: core code must remain an open source offering, adaptations sharealike, separate works built on top not captured, network-interaction clause applies to the core. a lawyer read is owed before license text governs a real release; see LICENSE.md."
+  },
+  "dependencies": [],
+  "registry": {
+    "reviewState": "unreviewed"
+  },
+  "signature": {
+    "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
+    "algorithm": "sha256-canonical-json-v1",
+    "value": "e6ad0a440bd205455d1ff43bbc2541adce7b4c3921df9b0ef0bd6a4d737a60e3"
+  }
+}

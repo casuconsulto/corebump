@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "24b0cf608d9d78e51132b5897ca065f12d0eec2ecbb9b877c56719f221619192",
+  "contentHash": "5cbcb3c5c8fa4a9724eb2289daacaf967efd34d52bcd4d76f52f0a0725305332",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -135,7 +135,20 @@
   "video": {
     "width": 64,
     "height": 32,
-    "format": "monochrome-1bit-per-pixel"
+    "format": "monochrome-1bit-per-pixel",
+    "shades": 2,
+    "paletteRgb": [
+      [
+        16,
+        20,
+        24
+      ],
+      [
+        232,
+        240,
+        232
+      ]
+    ]
   },
   "audio": {
     "waveform": "square",
@@ -292,10 +305,10 @@
     ],
     "testResults": {
       "command": "node --test",
-      "tests": 48,
-      "pass": 48,
+      "tests": 77,
+      "pass": 77,
       "fail": 0,
-      "note": "counts recorded at manifest generation time for slice 0.5; rerun the command for current evidence"
+      "note": "counts recorded at manifest generation time for slice 1; rerun the command for current evidence"
     },
     "similarityCheck": {
       "run": "2027-01-01",
@@ -308,7 +321,7 @@
       ],
       "result": "raw 8-gram jaccard <= 0.0013 vs all four; longest raw shared token run 11; exact shared lines trivial or font-table hardware constant; no concerning matches. limits named in doc."
     },
-    "logHash": "e813553aa018a907098144af7fb1d22b36cc031993c42376091419b635ff46dd"
+    "logHash": "5f75235f74db6327ece28b888275c388e999fc8de347d5543089f9009b291754"
   },
   "license": {
     "declared": "mpl-2.0 base + network clause + copyleft-list ratchet",
@@ -321,6 +334,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "e0cc570cf7aeb06f878760f251f8e30718aeb8fa2e1065e388dc45a091b9c4d7"
+    "value": "5e1a2fa343156a937ece0069d139a9730c0b89de7a5ddf229af8f52fc7903294"
   }
 }

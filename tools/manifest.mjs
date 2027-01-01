@@ -1,6 +1,7 @@
-// manifest tool: generates manifest.json from manifest.seed.json plus
-// the core sources and declarations, with check mode that fails on
-// drift between the committed and generated manifest.
+// manifest tool: generates one manifest per core (manifest.json for
+// chip-8, manifest.gameboy.json for game boy) from each core's seed
+// file plus its sources and declarations, with check mode that fails
+// on drift between committed and generated manifests.
 //
 // run: node tools/manifest.mjs --write   (generate manifest.json)
 //      node tools/manifest.mjs --check   (fail if manifest.json drifted)
@@ -9,6 +10,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { gameboyDeclaration } from '../src/gameboy-core.js';
+import { GAMEBOY_STATE_SCHEMA } from '../src/gameboy-state-schema.js';
 import { buildManifest, checkManifest } from '../src/manifest.js';
 
 // the core component's content files: what the content hash covers
@@ -23,21 +26,68 @@ export const MANIFEST_CONTENT_FILES = [
   'src/chip8-core.js',
 ];
 
-export function generateManifest(rootDir) {
-  const seed = JSON.parse(readFileSync(join(rootDir, 'manifest.seed.json'), 'utf8'));
-  const contentFiles = MANIFEST_CONTENT_FILES.map((path) => ({
+export const GAMEBOY_MANIFEST_CONTENT_FILES = [
+  'src/hash.js',
+  'src/input.js',
+  'src/accuracy.js',
+  'src/gameboy-state-schema.js',
+  'src/gameboy-core.js',
+];
+
+export const MANIFEST_SETS = [
+  {
+    coreId: 'corebump.chip8',
+    seedPath: 'manifest.seed.json',
+    manifestPath: 'manifest.json',
+    contentFiles: MANIFEST_CONTENT_FILES,
+  },
+  {
+    coreId: 'corebump.gameboy',
+    seedPath: 'manifest.gameboy.seed.json',
+    manifestPath: 'manifest.gameboy.json',
+    contentFiles: GAMEBOY_MANIFEST_CONTENT_FILES,
+  },
+];
+
+function readContentFiles(rootDir, paths) {
+  return paths.map((path) => ({
     path,
     text: readFileSync(join(rootDir, path), 'utf8'),
   }));
-  return buildManifest({ seed, contentFiles });
+}
+
+export function generateManifest(rootDir) {
+  const seed = JSON.parse(readFileSync(join(rootDir, 'manifest.seed.json'), 'utf8'));
+  return buildManifest({
+    seed,
+    contentFiles: readContentFiles(rootDir, MANIFEST_CONTENT_FILES),
+  });
+}
+
+export function generateGameboyManifest(rootDir) {
+  const seed = JSON.parse(readFileSync(join(rootDir, 'manifest.gameboy.seed.json'), 'utf8'));
+  return buildManifest({
+    seed,
+    contentFiles: readContentFiles(rootDir, GAMEBOY_MANIFEST_CONTENT_FILES),
+    declaration: gameboyDeclaration(),
+    stateSchema: GAMEBOY_STATE_SCHEMA,
+    stateSchemaPublishedAt: 'docs/gameboy-state-schema.md and src/gameboy-state-schema.js',
+  });
+}
+
+export function generateManifests(rootDir) {
+  return [
+    { path: 'manifest.json', manifest: generateManifest(rootDir) },
+    { path: 'manifest.gameboy.json', manifest: generateGameboyManifest(rootDir) },
+  ];
 }
 
 export function manifestText(manifest) {
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
-export function checkManifestText(rootDir, committedText) {
-  const generated = generateManifest(rootDir);
+export function checkManifestText(rootDir, committedText, generatedManifest) {
+  const generated = generatedManifest ?? generateManifest(rootDir);
   let committed;
   try {
     committed = JSON.parse(committedText);
@@ -51,17 +101,22 @@ const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv
 if (isMain) {
   const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
   if (process.argv.includes('--check')) {
-    const committedText = readFileSync(join(rootDir, 'manifest.json'), 'utf8');
-    const result = checkManifestText(rootDir, committedText);
-    if (!result.ok) {
-      console.error(`manifest check failed: drift in ${result.differences.join(', ')}; run node tools/manifest.mjs --write`);
-      process.exit(1);
+    let failed = false;
+    for (const { path, manifest } of generateManifests(rootDir)) {
+      const committedText = readFileSync(join(rootDir, path), 'utf8');
+      const result = checkManifestText(rootDir, committedText, manifest);
+      if (!result.ok) {
+        console.error(`manifest check failed: ${path} drift in ${result.differences.join(', ')}; run node tools/manifest.mjs --write`);
+        failed = true;
+      }
     }
-    console.log('manifest check passed: manifest.json matches the generated manifest');
+    if (failed) process.exit(1);
+    console.log('manifest check passed: manifest.json and manifest.gameboy.json match the generated manifests');
   } else if (process.argv.includes('--write')) {
-    const manifest = generateManifest(rootDir);
-    writeFileSync(join(rootDir, 'manifest.json'), manifestText(manifest));
-    console.log(`manifest written: ${manifest.identity.id} v${manifest.version}, content hash ${manifest.contentHash.slice(0, 12)}…, derived accuracy tier ${manifest.accuracy.derivedTier}`);
+    for (const { path, manifest } of generateManifests(rootDir)) {
+      writeFileSync(join(rootDir, path), manifestText(manifest));
+      console.log(`manifest written: ${path} ${manifest.identity.id} v${manifest.version}, content hash ${manifest.contentHash.slice(0, 12)}…, derived accuracy tier ${manifest.accuracy.derivedTier}`);
+    }
   } else {
     console.error('usage: node tools/manifest.mjs --write | --check');
     process.exit(2);
