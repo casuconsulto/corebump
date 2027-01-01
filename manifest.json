@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "896c56f59cc744e0c6c409df0956a638f24f62ab9ec6f12c3d866608edb4830d",
+  "contentHash": "3ced461d5bd57d9b3caa74f7233ad126fd5c6237814066f815b946624da4d7fe",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -208,7 +208,7 @@
       {
         "id": "opcode-semantics",
         "label": "test-verified",
-        "evidence": "tests/core.test.mjs spot-tests arithmetic flags, shift source, load/store index increment, jump offset, logic flag, index-add flag, font address, decimal store, key skips, and the invalid-opcode patterns against the behavioral spec. spot coverage, not an exhaustive conformance rom.",
+        "evidence": "tests/core.test.mjs spot-tests arithmetic flags, shift source, load/store index increment, jump offset, logic flag, index-add flag, font address, decimal store, key skips, and the invalid-opcode patterns against the behavioral spec. spot coverage, not an exhaustive conformance rom. the bundled timendus chip-8 test suite roms (corax+, flags, quirks; pack/homebrew-pack.json) run to their result screens headless with frame hashes pinned in tests/homebrew-pack.test.mjs.",
         "knownFailures": [],
         "effectiveLabel": "test-verified"
       },
@@ -335,6 +335,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "39fe949d69aed0f026288086f3cf1943b2b7cafe2ccc418935f03bd2a6c3fc3f"
+    "value": "5176f12e12870b85f2673348e501f3171428ec879576d7dab0e10bcc62ee5383"
   }
 }

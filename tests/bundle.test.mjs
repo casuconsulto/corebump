@@ -43,7 +43,9 @@ test('offline bundle contains core, runtime, shell, fixture, and atlas', () => {
     'SNES_FIXTURE_ROM_BYTES',
     'FIXTURE_ATLAS_PACK',
     'corebump-root',
-    'rom in, or load a bundled fixture rom',
+    'rom in, or load a bundled fixture, homebrew game, or test rom',
+    'HOMEBREW_PACK',
+    'Libbet and the Magic Floor',
     'save to local storage',
     'resume saved session',
   ]) {

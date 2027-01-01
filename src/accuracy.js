@@ -45,7 +45,7 @@ export const CHIP8_ACCURACY_AREAS = [
   {
     id: 'opcode-semantics',
     label: 'test-verified',
-    evidence: 'tests/core.test.mjs spot-tests arithmetic flags, shift source, load/store index increment, jump offset, logic flag, index-add flag, font address, decimal store, key skips, and the invalid-opcode patterns against the behavioral spec. spot coverage, not an exhaustive conformance rom.',
+    evidence: 'tests/core.test.mjs spot-tests arithmetic flags, shift source, load/store index increment, jump offset, logic flag, index-add flag, font address, decimal store, key skips, and the invalid-opcode patterns against the behavioral spec. spot coverage, not an exhaustive conformance rom. the bundled timendus chip-8 test suite roms (corax+, flags, quirks; pack/homebrew-pack.json) run to their result screens headless with frame hashes pinned in tests/homebrew-pack.test.mjs.',
     knownFailures: [],
   },
   {
@@ -126,26 +126,26 @@ export const GAMEBOY_ACCURACY_AREAS = [
   {
     id: 'cpu-semantics',
     label: 'test-verified',
-    evidence: 'tests/gameboy-core.test.mjs exercises flag corners (daa after add and subtract, add sp e8 low-byte flags, pop af masking), cb group operations, halt bug, ei delay, and the invalid-opcode fault against hand-authored fixture programs. spot coverage of the instruction set, not an exhaustive conformance rom.',
+    evidence: 'tests/gameboy-core.test.mjs exercises flag corners (daa after add and subtract, add sp e8 low-byte flags, pop af masking), cb group operations, halt bug, ei delay, and the invalid-opcode fault against hand-authored fixture programs. spot coverage of the instruction set, not an exhaustive conformance rom. mooneye acceptance bits/reg_f and instr/daa pass under the register-fibonacci protocol in tests/homebrew-pack.test.mjs.',
     knownFailures: [],
   },
   {
     id: 'cpu-timing',
     label: 'self-reported',
     evidence: 'per-instruction m-cycle totals and the 70224 t-cycle quantum are tested in tests/gameboy-core.test.mjs. sub-instruction access timing is not modeled: reads and writes are visible at instruction granularity, and an instruction that would straddle the quantum boundary is deferred whole to the next quantum with idle m-cycles filling the boundary, so cpu timing as a whole is self-reported.',
-    knownFailures: ['sub-instruction bus timing not modeled', 'quantum-boundary straddle inserts up to 5 idle m-cycles'],
+    knownFailures: ['sub-instruction bus timing not modeled', 'quantum-boundary straddle inserts up to 5 idle m-cycles', 'mooneye acceptance add_sp_e_timing and call_timing fail (tests/homebrew-pack.test.mjs)'],
   },
   {
     id: 'interrupts',
     label: 'test-verified',
-    evidence: 'tests/gameboy-core.test.mjs verifies priority order, dispatch clearing only the winning if bit, ei one-instruction delay, di cancellation, reti immediate re-enable, halt wake with ime set and clear, and stop wake at a quantum boundary.',
+    evidence: 'tests/gameboy-core.test.mjs verifies priority order, dispatch clearing only the winning if bit, ei one-instruction delay, di cancellation, reti immediate re-enable, halt wake with ime set and clear, and stop wake at a quantum boundary. mooneye acceptance ei_timing, intr_timing, and halt_ime1_timing pass in tests/homebrew-pack.test.mjs.',
     knownFailures: [],
   },
   {
     id: 'timers',
     label: 'test-verified',
-    evidence: 'tests/gameboy-core.test.mjs verifies divider rate, all four tima rates, falling-edge increments on div and tac writes, and the overflow reload window including tima write cancellation.',
-    knownFailures: [],
+    evidence: 'tests/gameboy-core.test.mjs verifies divider rate, all four tima rates, falling-edge increments on div and tac writes, and the overflow reload window including tima write cancellation. mooneye acceptance timer/div_write passes; timer/tima_write_reloading fails, which caps this area at self-reported until the reload-window write behavior matches hardware.',
+    knownFailures: ['mooneye acceptance timer/tima_write_reloading fails (tests/homebrew-pack.test.mjs)'],
   },
   {
     id: 'serial',
@@ -166,19 +166,19 @@ export const GAMEBOY_ACCURACY_AREAS = [
   {
     id: 'picture-rendering',
     label: 'self-reported',
-    evidence: 'tests/gameboy-core.test.mjs verifies per-scanline background, window, sprite priority, palettes, 8x16 sprites, flips, and the 10-sprite-per-line limit on hand-authored fixtures. within-line raster effects are not reproduced: a scanline is fixed at mode 3 start, so the area is self-reported.',
-    knownFailures: ['within-line raster effects not reproduced'],
+    evidence: 'tests/gameboy-core.test.mjs verifies per-scanline background, window, sprite priority, palettes, 8x16 sprites, flips, and the 10-sprite-per-line limit on hand-authored fixtures. within-line raster effects are not reproduced: a scanline is fixed at mode 3 start, so the area is self-reported. dmg-acid2 renders pixel-perfect against the author reference image; mealybug m3_bgp_change and m3_window_timing fail against their dmg_blob references, as the within-line declaration predicts (tests/homebrew-pack.test.mjs).',
+    knownFailures: ['within-line raster effects not reproduced', 'mealybug tearoom m3_bgp_change and m3_window_timing fail reference comparison'],
   },
   {
     id: 'picture-timing',
     label: 'self-reported',
     evidence: 'tests/gameboy-core.test.mjs verifies ly progression, mode sequence, vblank and stat interrupts, coincidence, lcd off/on, and vram/oam access blocks. mode 3 length omits sprite-fetch extension and sub-line stat assertion timing is approximate, so the area is self-reported.',
-    knownFailures: ['mode 3 sprite-fetch extension not modeled', 'sub-line stat timing approximate'],
+    knownFailures: ['mode 3 sprite-fetch extension not modeled', 'sub-line stat timing approximate', 'mooneye acceptance ppu/intr_2_mode0_timing and ppu/stat_lyc_onoff fail (tests/homebrew-pack.test.mjs)'],
   },
   {
     id: 'dma',
     label: 'test-verified',
-    evidence: 'tests/gameboy-core.test.mjs verifies transfer contents from rom and work ram, 160 m-cycle duration, cpu contention outside high ram, and restart on rewrite. startup delay and bus-conflict read values are the spec declared simplifications.',
+    evidence: 'tests/gameboy-core.test.mjs verifies transfer contents from rom and work ram, 160 m-cycle duration, cpu contention outside high ram, and restart on rewrite. startup delay and bus-conflict read values are the spec declared simplifications. mooneye acceptance oam_dma_timing passes in tests/homebrew-pack.test.mjs.',
     knownFailures: [],
   },
   {
@@ -203,7 +203,7 @@ export const GAMEBOY_ACCURACY_AREAS = [
     id: 'boot-state',
     label: 'self-reported',
     evidence: 'tests/gameboy-core.test.mjs verifies the declared post-boot register and io read-back values at 0x0100. boot rom code, logo scroll, vram/wave residue, and the boot chime are declared not reproduced, so the area is self-reported.',
-    knownFailures: ['boot residue and boot chime not reproduced', 'logo area not verified by design'],
+    knownFailures: ['boot residue and boot chime not reproduced', 'logo area not verified by design', 'mooneye acceptance boot_hwio-dmgABCmgb fails; boot_regs-dmgABC passes (tests/homebrew-pack.test.mjs)'],
   },
   {
     id: 'snapshot-state',
@@ -221,7 +221,7 @@ export const GAMEBOY_ACCURACY_AREAS = [
 
 export const GAMEBOY_PLAYABILITY = {
   label: 'self-reported',
-  evidence: 'the hand-authored fixture rom in fixtures/ runs, draws background/window/sprites, sounds a tone, banks, writes cartridge ram, and responds to joypad input under the deterministic input script in tests, including in the offline bundle headless. real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed.',
+  evidence: 'the hand-authored fixture rom in fixtures/ runs, draws background/window/sprites, sounds a tone, banks, writes cartridge ram, and responds to joypad input under the deterministic input script in tests, including in the offline bundle headless. bundled homebrew (pack/homebrew-pack.json): libbet and the magic floor and 2048 run and respond to input headless; tobu tobu girl title/attract runs but the attract demo crashes in this core and start at title did not enter gameplay headless, a pinned known issue in tests/homebrew-pack.test.mjs. real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed.',
 };
 
 export function accuracyDeclarationFromAreas(areas, playability) {

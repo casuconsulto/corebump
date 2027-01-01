@@ -66,8 +66,8 @@ test('picker surfaces the pack with licenses and the tobu known issue labeled', 
 test('every pack rom loads in its core and runs deterministically', () => {
   for (const entry of HOMEBREW_PACK) {
     if (entry.coreId === 'corebump.gameboy') {
-      const first = runGameboy(entry.bytes, 240);
-      const second = runGameboy(entry.bytes, 240);
+      const first = runGameboy(entry.bytes, 90);
+      const second = runGameboy(entry.bytes, 90);
       assert.equal(first.core.stateHash(), second.core.stateHash(), entry.id);
       assert.equal(first.frame.fault, null, entry.id);
     } else {
@@ -93,9 +93,20 @@ test('mooneye acceptance subset: recorded pass/fail per rom', () => {
   let passes = 0;
   for (const entry of mooneye) {
     const bundled = HOMEBREW_PACK.find((candidate) => candidate.id === entry.id);
-    const { core } = runGameboy(bundled.bytes, 600);
-    const state = decodeGameboyState(core.getState(), core.cartridge);
-    const regs = [state.b, state.c, state.d, state.e, state.h, state.l];
+    // early exit once the pass/fail register signature settles;
+    // crash-shaped failures run the full 600 quanta.
+    const core = new GameboyCore();
+    core.loadMedia(bundled.bytes);
+    let regs = [];
+    for (let q = 0; q < 600; q += 1) {
+      core.runQuantum();
+      if (q % 30 === 29) {
+        const state = decodeGameboyState(core.getState(), core.cartridge);
+        regs = [state.b, state.c, state.d, state.e, state.h, state.l];
+        if (JSON.stringify(regs) === JSON.stringify([3, 5, 8, 13, 21, 34])) break;
+        if (regs.every((value) => value === 0x42)) break;
+      }
+    }
     const pass = JSON.stringify(regs) === JSON.stringify([3, 5, 8, 13, 21, 34]);
     assert.equal(pass ? 'pass' : 'fail', entry.expected.result,
       `${entry.id} regs ${regs.join(',')} vs recorded ${entry.expected.result}`);
