@@ -115,3 +115,124 @@ export function chip8AccuracyDeclaration() {
     playability: CHIP8_PLAYABILITY,
   };
 }
+
+// per-area declaration for the game boy (dmg) core, areas as named in
+// the reader behavioral spec. labels are capped by the spec's own
+// declared simplifications: sub-instruction access timing, within-line
+// raster effects, sprite-fetch mode 3 extension, analog audio, and
+// boot residue are not reproduced, so those areas stay self-reported
+// and the derived tier follows the weakest area.
+export const GAMEBOY_ACCURACY_AREAS = [
+  {
+    id: 'cpu-semantics',
+    label: 'test-verified',
+    evidence: 'tests/gameboy-core.test.mjs exercises flag corners (daa after add and subtract, add sp e8 low-byte flags, pop af masking), cb group operations, halt bug, ei delay, and the invalid-opcode fault against hand-authored fixture programs. spot coverage of the instruction set, not an exhaustive conformance rom.',
+    knownFailures: [],
+  },
+  {
+    id: 'cpu-timing',
+    label: 'self-reported',
+    evidence: 'per-instruction m-cycle totals and the 70224 t-cycle quantum are tested in tests/gameboy-core.test.mjs. sub-instruction access timing is not modeled: reads and writes are visible at instruction granularity, and an instruction that would straddle the quantum boundary is deferred whole to the next quantum with idle m-cycles filling the boundary, so cpu timing as a whole is self-reported.',
+    knownFailures: ['sub-instruction bus timing not modeled', 'quantum-boundary straddle inserts up to 5 idle m-cycles'],
+  },
+  {
+    id: 'interrupts',
+    label: 'test-verified',
+    evidence: 'tests/gameboy-core.test.mjs verifies priority order, dispatch clearing only the winning if bit, ei one-instruction delay, di cancellation, reti immediate re-enable, halt wake with ime set and clear, and stop wake at a quantum boundary.',
+    knownFailures: [],
+  },
+  {
+    id: 'timers',
+    label: 'test-verified',
+    evidence: 'tests/gameboy-core.test.mjs verifies divider rate, all four tima rates, falling-edge increments on div and tac writes, and the overflow reload window including tima write cancellation.',
+    knownFailures: [],
+  },
+  {
+    id: 'serial',
+    label: 'test-verified',
+    evidence: 'tests/gameboy-core.test.mjs verifies internal-clock transfer completion (sb becomes 0xff, if bit 3 set after 4096 t-cycles) and external-clock stall with no interrupt. link cable is a declared absence in this slice.',
+    knownFailures: [],
+  },
+  {
+    id: 'joypad',
+    label: 'test-verified',
+    evidence: 'tests/gameboy-core.test.mjs and tests/gameboy-runtime.test.mjs verify both group reads, both-selected and neither-selected reads, press and select-write interrupt edges, and frames carrying only the eight declared fields. input is sampled once per quantum by design; sub-frame input timing is absent.',
+    knownFailures: [],
+  },
+  {
+    id: 'picture-rendering',
+    label: 'self-reported',
+    evidence: 'tests/gameboy-core.test.mjs verifies per-scanline background, window, sprite priority, palettes, 8x16 sprites, flips, and the 10-sprite-per-line limit on hand-authored fixtures. within-line raster effects are not reproduced: a scanline is fixed at mode 3 start, so the area is self-reported.',
+    knownFailures: ['within-line raster effects not reproduced'],
+  },
+  {
+    id: 'picture-timing',
+    label: 'self-reported',
+    evidence: 'tests/gameboy-core.test.mjs verifies ly progression, mode sequence, vblank and stat interrupts, coincidence, lcd off/on, and vram/oam access blocks. mode 3 length omits sprite-fetch extension and sub-line stat assertion timing is approximate, so the area is self-reported.',
+    knownFailures: ['mode 3 sprite-fetch extension not modeled', 'sub-line stat timing approximate'],
+  },
+  {
+    id: 'dma',
+    label: 'test-verified',
+    evidence: 'tests/gameboy-core.test.mjs verifies transfer contents from rom and work ram, 160 m-cycle duration, cpu contention outside high ram, and restart on rewrite. startup delay and bus-conflict read values are the spec declared simplifications.',
+    knownFailures: [],
+  },
+  {
+    id: 'audio-registers',
+    label: 'test-verified',
+    evidence: 'tests/gameboy-core.test.mjs verifies read masks, power off clearing and length-load writability, dac rules, nr52 status bits, length and envelope schedules, sweep overflow and negate-clear disable, and wave/noise channel activation.',
+    knownFailures: [],
+  },
+  {
+    id: 'audio-output',
+    label: 'self-reported',
+    evidence: 'tests/gameboy-core.test.mjs verifies a triggered square tone frequency within one percent, duty high fraction, panning and master volume scaling, and silence when powered off. output is behavioral point sampling at m-cycle granularity with a declared centered mapping, not sample-exact analog reproduction; no dc or high-pass modeling.',
+    knownFailures: ['not sample-exact analog audio', 'no dc offset or high-pass filter modeled'],
+  },
+  {
+    id: 'cartridge',
+    label: 'test-verified',
+    evidence: 'tests/gameboy-core.test.mjs verifies rom-only and mbc1 banking modes, unreachable banks 0x20/0x40/0x60 in the switchable area, bank masking, ram enable and banks, persistent bytes plus dirty handshake, and named load rejections for other controllers, color-only, bad checksum, and size mismatches with no mutation.',
+    knownFailures: [],
+  },
+  {
+    id: 'boot-state',
+    label: 'self-reported',
+    evidence: 'tests/gameboy-core.test.mjs verifies the declared post-boot register and io read-back values at 0x0100. boot rom code, logo scroll, vram/wave residue, and the boot chime are declared not reproduced, so the area is self-reported.',
+    knownFailures: ['boot residue and boot chime not reproduced', 'logo area not verified by design'],
+  },
+  {
+    id: 'snapshot-state',
+    label: 'test-verified',
+    evidence: 'tests/gameboy-runtime.test.mjs verifies snapshot/restore round-trip byte equality and restore-continue equals never-stopped by state hash, plus no-mutation rejection of tampered snapshots.',
+    knownFailures: [],
+  },
+  {
+    id: 'determinism-replay',
+    label: 'test-verified',
+    evidence: 'tests/gameboy-runtime.test.mjs verifies two independent runs hash-identical at every quantum and bit-exact replay from rom plus initial persistent bytes plus input and mutator event log.',
+    knownFailures: [],
+  },
+];
+
+export const GAMEBOY_PLAYABILITY = {
+  label: 'self-reported',
+  evidence: 'the hand-authored fixture rom in fixtures/ runs, draws background/window/sprites, sounds a tone, banks, writes cartridge ram, and responds to joypad input under the deterministic input script in tests, including in the offline bundle headless. real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed.',
+};
+
+export function accuracyDeclarationFromAreas(areas, playability) {
+  return {
+    derivationVersion: ACCURACY_DERIVATION_VERSION,
+    derivationRule: 'weakest-area: derived tier is the weakest effective per-area label; an area with known failures is capped at self-reported; playability is separate and never feeds the tier',
+    areas: areas.map((area) => ({
+      ...area,
+      effectiveLabel: effectiveAreaLabel(area),
+    })),
+    derivedTier: deriveAccuracyTier(areas),
+    playability,
+  };
+}
+
+export function gameboyAccuracyDeclaration() {
+  return accuracyDeclarationFromAreas(GAMEBOY_ACCURACY_AREAS, GAMEBOY_PLAYABILITY);
+}

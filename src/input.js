@@ -108,3 +108,59 @@ export function keypadValuesToMask(values) {
   }
   return mask;
 }
+
+// the game boy core consumes exactly eight joypad bits: d-pad, a, b,
+// start, select. base pad translation (face.1 to button.a, face.2 to
+// button.b, the other six face buttons unserved) is a shell control
+// surface job done before a frame exists, so replay and netplay carry
+// only these eight fields in one byte.
+export const GAMEBOY_FIELDS = [
+  'dpad.up', 'dpad.down', 'dpad.left', 'dpad.right',
+  'button.a', 'button.b', 'start', 'select',
+];
+
+export const GAMEBOY_INPUT_MANIFEST = createInputManifest({
+  port: 'joypad',
+  extension: null,
+  fields: GAMEBOY_FIELDS,
+});
+
+export const GAMEBOY_BASE_PAD_TO_JOYPAD = {
+  'dpad.up': 'dpad.up',
+  'dpad.down': 'dpad.down',
+  'dpad.left': 'dpad.left',
+  'dpad.right': 'dpad.right',
+  'face.1': 'button.a',
+  'face.2': 'button.b',
+  start: 'start',
+  select: 'select',
+};
+
+export function gameboyMaskToValues(mask) {
+  const values = {};
+  GAMEBOY_FIELDS.forEach((field, index) => {
+    values[field] = (mask >> index) & 1;
+  });
+  return values;
+}
+
+export function gameboyValuesToMask(values) {
+  const declared = new Set(GAMEBOY_FIELDS);
+  let mask = 0;
+  for (const [field, value] of Object.entries(values)) {
+    if (!declared.has(field)) {
+      throw new Error(`undeclared input field in frame: ${field}`);
+    }
+    if (value) mask |= 1 << GAMEBOY_FIELDS.indexOf(field);
+  }
+  return mask;
+}
+
+export function translateBasePadToGameboyValues(basePadState) {
+  const values = {};
+  for (const field of GAMEBOY_FIELDS) values[field] = 0;
+  for (const [baseField, joypadField] of Object.entries(GAMEBOY_BASE_PAD_TO_JOYPAD)) {
+    if (basePadState[baseField]) values[joypadField] = 1;
+  }
+  return values;
+}
