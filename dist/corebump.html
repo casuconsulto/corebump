@@ -7721,9 +7721,7 @@ class NesCore {
     this.sampleSink = null;
     this.inDmaHalt = false;
     this.dmaRequested = false;
-    this.dotsAdvanced = 0;
-    this.quantumTargetDots = NES_FRAME_DOTS;
-    this.skipApplied = false;
+    this.frameCompleted = false;
     this.state = this.freshState(null, new Uint8Array(0));
   }
 
@@ -7846,6 +7844,7 @@ class NesCore {
     ));
     this.pendingInputMasks = [0, 0];
     this.completedFrame = new Uint8Array(NES_VIDEO_WIDTH * NES_VIDEO_HEIGHT);
+    this.frameCompleted = false;
     this.state.cpu.pc = this.readBus(0xfffc) | (this.readBus(0xfffd) << 8);
     return {
       romHash,
@@ -7945,6 +7944,7 @@ class NesCore {
       this.state = decoded;
       this.pendingInputMasks = [...decoded.inputMasks];
       this.completedFrame = new Uint8Array(NES_VIDEO_WIDTH * NES_VIDEO_HEIGHT);
+      this.frameCompleted = false;
     } catch (error) {
       throw nesError('restore-rejected', error.message);
     }
@@ -8780,7 +8780,6 @@ class NesCore {
   advanceDot() {
     const state = this.state;
     const ppu = state.ppu;
-    if (this.dotsAdvanced !== undefined) this.dotsAdvanced += 1;
     state.dot += 1;
     if (state.scanline === 241 && state.dot === 1) {
       ppu.vblank = true;
@@ -8791,10 +8790,6 @@ class NesCore {
       && (ppu.mask & 0x08) !== 0
       ? 340
       : 341;
-    if (lineLength === 340 && this.quantumTargetDots !== undefined && !this.skipApplied) {
-      this.skipApplied = true;
-      this.quantumTargetDots -= 1;
-    }
     if (state.dot < lineLength) return;
     const ending = state.scanline;
     const next = (ending + 1) % 262;
@@ -8807,6 +8802,7 @@ class NesCore {
     if (ending === 261) {
       state.frameParity ^= 1;
       this.completedFrame = Uint8Array.from(ppu.framePixels);
+      this.frameCompleted = true;
       ppu.framePixels.fill(0);
     }
     if (next === 261) {
@@ -9219,12 +9215,16 @@ class NesCore {
       state.controllers.position = [0, 0];
     }
     this.sampleSink = [];
-    this.dotsAdvanced = 0;
-    this.quantumTargetDots = NES_FRAME_DOTS;
-    this.skipApplied = false;
+    // quantum ends at frame completion, not a fixed dot count:
+    // instruction-granularity overshoot past a fixed target would
+    // drift the boundary phase every quantum until a quantum
+    // contained no completed frame and emitted a blank picture
+    // (flashing class, oz video 2027-01-01). overshoot into the
+    // next frame is carried phase, bounded by one instruction.
+    this.frameCompleted = false;
     const quantumIndex = state.quantumIndex;
 
-    while (this.dotsAdvanced < this.quantumTargetDots) {
+    while (!this.frameCompleted) {
       if (state.cpu.fault !== null && state.resetPendingCycles === 0) {
         // faulted: picture free-runs to the quantum boundary.
         this.advanceCycles(1);
