@@ -5,14 +5,14 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { canonicalHashHex } from '../src/hash.js';
-import { CHIP8_INPUT_MANIFEST, KEYPAD_FIELDS } from '../src/input.js';
+import { CHIP8_INPUT_MANIFEST, GAMEBOY_FIELDS, GAMEBOY_INPUT_MANIFEST, KEYPAD_FIELDS } from '../src/input.js';
 import {
   buildManifest,
   checkManifest,
   crossCheckPermissions,
   scanSourceForPermissions,
 } from '../src/manifest.js';
-import { checkManifestText, generateManifest, manifestText } from '../tools/manifest.mjs';
+import { checkManifestText, generateGameboyManifest, generateManifest, generateManifests, manifestText } from '../tools/manifest.mjs';
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -107,4 +107,58 @@ test('manifest check mode fails on deliberate drift', () => {
   assert.equal(textResult.ok, false);
   assert.ok(textResult.differences.includes('version'));
   assert.equal(checkManifestText(rootDir, 'not json').ok, false);
+});
+
+test('game boy manifest generation carries every required field', () => {
+  const manifest = generateGameboyManifest(rootDir);
+  assert.equal(manifest.identity.id, 'corebump.gameboy');
+  assert.equal(manifest.kind, 'core');
+  assert.equal(manifest.system, 'Game Boy (DMG)');
+  assert.ok(manifest.contentFiles.includes('src/gameboy-core.js'));
+  assert.deepEqual(manifest.inputSubset.fields, GAMEBOY_FIELDS);
+  assert.equal(manifest.inputSubset.manifestHash, GAMEBOY_INPUT_MANIFEST.hash);
+  assert.equal(manifest.stateSchema.id, 'corebump.gameboy.state');
+  assert.equal(manifest.stateSchema.completeness, 'complete');
+  assert.equal(manifest.accuracy.derivedTier, 'self-reported');
+  assert.ok(manifest.accuracy.areas.length >= 13);
+  assert.equal(manifest.quantum.tCycles, 70224);
+  assert.equal(manifest.video.width, 160);
+  assert.equal(manifest.video.height, 144);
+  assert.equal(manifest.audio.sampleRate, 48000);
+  assert.equal(manifest.audio.channels, 2);
+  assert.equal(manifest.persistentStorage.present, true);
+  assert.ok(manifest.mediaFormats[0].absentCartridgeTypes.includes('MBC5'));
+  assert.ok(manifest.declarations.audioMapping.includes('centered-unipolar-v1'));
+  assert.deepEqual(manifest.permissions.declared, []);
+  assert.deepEqual(manifest.permissions.observed, []);
+  assert.equal(manifest.permissions.ok, true);
+  const { signature, ...unsigned } = manifest;
+  assert.equal(signature.value, canonicalHashHex(unsigned));
+});
+
+test('game boy manifest provenance: two-team, spec commit, similarity owed', () => {
+  const { provenance } = generateGameboyManifest(rootDir);
+  assert.equal(provenance.regime, 'formal two-team clean-room');
+  assert.equal(provenance.behavioralSpec.version, 1);
+  assert.equal(provenance.behavioralSpec.commit, '9aa2bbe');
+  assert.ok(provenance.exclusions.some((entry) => entry.includes('no existing game boy')));
+  assert.ok(provenance.exclusions.some((entry) => entry.includes('no boot rom')));
+  assert.ok(provenance.modelInvolvement.includes('llm'));
+  assert.ok(provenance.modelInvolvement.includes('not provably uninfluenced'));
+  assert.equal(provenance.similarityCheck.status, 'owed until coordinator check');
+  assert.equal(provenance.similarityCheck.run, null);
+  assert.equal(provenance.testResults.command, 'node --test');
+  assert.equal(provenance.testResults.fail, 0);
+  assert.equal(provenance.logHash.length, 64);
+});
+
+test('manifest check mode passes on both committed manifests', () => {
+  for (const { path, manifest } of generateManifests(rootDir)) {
+    const committedText = readFileSync(join(rootDir, path), 'utf8');
+    assert.deepEqual(checkManifestText(rootDir, committedText, manifest), {
+      ok: true,
+      differences: [],
+    }, path);
+    assert.equal(committedText, manifestText(manifest), path);
+  }
 });

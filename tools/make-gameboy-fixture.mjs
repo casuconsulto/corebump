@@ -71,7 +71,7 @@ export function makeGameboyImage({
 // tiny two-pass assembler for the fixture program: raw bytes, labels,
 // and jp/call/jr fixups. instruction bytes are written directly from
 // the behavioral spec's encoding tables.
-function assembleGameboy(items) {
+export function assembleGameboy(items) {
   const labels = {};
   let offset = 0;
   const sizeOf = (item) => {

@@ -33,9 +33,11 @@ test('offline bundle contains core, runtime, shell, fixture, and atlas', () => {
     'class Runtime',
     'createShell',
     'FIXTURE_ROM_BYTES',
+    'GAMEBOY_FIXTURE_ROM_BYTES',
+    'class GameboyCore',
     'FIXTURE_ATLAS_PACK',
     'corebump-root',
-    'drag a .ch8 rom in',
+    'drag a .ch8 or .gb rom in',
     'save to local storage',
     'resume saved session',
   ]) {

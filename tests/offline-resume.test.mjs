@@ -68,11 +68,13 @@ test('save, close, reopen, resume: persisted bytes alone resume bit-exact', () =
   }
 });
 
-test('bundled fixture picker offers the hand-authored fixture', () => {
-  assert.ok(BUNDLED_FIXTURES.length >= 1);
+test('bundled fixture picker offers the hand-authored fixtures', () => {
+  assert.equal(BUNDLED_FIXTURES.length, 2);
   for (const fixture of BUNDLED_FIXTURES) {
-    assert.ok(fixture.id && fixture.name.endsWith('.ch8') && fixture.label);
-    assert.ok(fixture.bytes.length > 0 && fixture.bytes.length <= 3584);
+    assert.ok(fixture.id && fixture.coreId && fixture.label);
+    assert.ok(fixture.bytes.length > 0);
   }
+  assert.equal(BUNDLED_FIXTURES[0].name, 'fixture.ch8');
   assert.deepEqual([...BUNDLED_FIXTURES[0].bytes], [...FIXTURE_ROM_BYTES]);
+  assert.equal(BUNDLED_FIXTURES[1].name, 'fixture.gb');
 });

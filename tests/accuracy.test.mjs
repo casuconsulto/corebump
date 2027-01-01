@@ -3,9 +3,11 @@ import test from 'node:test';
 
 import {
   CHIP8_ACCURACY_AREAS,
+  GAMEBOY_ACCURACY_AREAS,
   chip8AccuracyDeclaration,
   deriveAccuracyTier,
   effectiveAreaLabel,
+  gameboyAccuracyDeclaration,
 } from '../src/accuracy.js';
 import { sha256Hex } from '../src/hash.js';
 
@@ -52,4 +54,29 @@ test('chip-8 declaration derives self-reported honestly', () => {
   }
   assert.equal(declaration.playability.label, 'self-reported');
   assert.ok(CHIP8_ACCURACY_AREAS.every((area) => area.label !== 'cycle-verified'));
+});
+
+test('game boy declaration derives self-reported honestly', () => {
+  const declaration = gameboyAccuracyDeclaration();
+  assert.equal(declaration.derivedTier, 'self-reported');
+  assert.equal(declaration.derivationVersion, 1);
+  const ids = declaration.areas.map((area) => area.id);
+  for (const id of [
+    'cpu-semantics', 'cpu-timing', 'interrupts', 'timers', 'serial',
+    'joypad', 'picture-rendering', 'picture-timing', 'dma',
+    'audio-registers', 'audio-output', 'cartridge', 'boot-state',
+  ]) {
+    assert.ok(ids.includes(id), `area ${id} declared`);
+  }
+  for (const area of declaration.areas) {
+    assert.ok(area.evidence.length > 0, `${area.id} carries evidence`);
+    assert.equal(area.effectiveLabel, effectiveAreaLabel(area));
+    assert.notEqual(area.label, 'cycle-verified');
+  }
+  // known failures cap their areas at self-reported
+  const capped = declaration.areas.filter((area) => area.knownFailures.length > 0);
+  assert.ok(capped.length >= 4);
+  for (const area of capped) assert.equal(area.effectiveLabel, 'self-reported');
+  assert.equal(declaration.playability.label, 'self-reported');
+  assert.ok(GAMEBOY_ACCURACY_AREAS.length >= 13);
 });

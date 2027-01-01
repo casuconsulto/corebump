@@ -30,7 +30,10 @@
 //   quantum is exactly one frame and every snapshot sits at
 //   scanline 0 dot 0. declared in the accuracy declaration.
 // - spec defects resolved as declared choices, logged for a reader
-//   revision: the nr10 read mask in the spec table (0x80) contradicts
+//   revision: the frame sequencer is stated at 512 per second driven
+//   from divider bit 4; bit 4 of the div byte is counter bit 12,
+//   whose falling edge is 512 per second, and that is what this core
+//   taps. the nr10 read mask in the spec table (0x80) contradicts
 //   its own boot read-back value (0x80) under the stated read rule;
 //   this core uses the readable-bits mask 0x7f, which reproduces the
 //   boot table. stop has no stated duration; this core uses one
@@ -117,6 +120,19 @@ const GAMEBOY_DUTY_PATTERNS = [
 ];
 const GAMEBOY_NOISE_DIVISORS = [8, 16, 32, 48, 64, 80, 96, 112];
 const GAMEBOY_TIMER_BITS = [9, 3, 5, 7];
+const GAMEBOY_REGISTER_NAMES = ['b', 'c', 'd', 'e', 'h', 'l', null, 'a'];
+const GAMEBOY_ALU_IMMEDIATE = {
+  0xc6: 0, 0xce: 1, 0xd6: 2, 0xde: 3, 0xe6: 4, 0xee: 5, 0xf6: 6, 0xfe: 7,
+};
+const GAMEBOY_FIXED_DURATIONS = {
+  0x00: 1, 0x02: 2, 0x07: 1, 0x08: 5, 0x0a: 2, 0x0f: 1, 0x10: 1,
+  0x12: 2, 0x17: 1, 0x18: 3, 0x1a: 2, 0x1f: 1, 0x22: 2, 0x27: 1,
+  0x2a: 2, 0x2f: 1, 0x32: 2, 0x37: 1, 0x3a: 2, 0x3f: 1,
+  0xc3: 4, 0xc6: 2, 0xc9: 4, 0xcd: 6, 0xce: 2, 0xd6: 2, 0xd9: 4,
+  0xde: 2, 0xe0: 3, 0xe2: 2, 0xe6: 2, 0xe8: 4, 0xe9: 1, 0xea: 4,
+  0xee: 2, 0xf0: 3, 0xf2: 2, 0xf3: 1, 0xf6: 2, 0xf8: 3, 0xf9: 2,
+  0xfa: 4, 0xfb: 1, 0xfe: 2,
+};
 // readable-bits masks for audio registers; bits outside the mask
 // read as 1. nr10 uses 0x7f per the declared spec-defect resolution
 // in the file header.
@@ -208,6 +224,8 @@ export function gameboyDeclaration() {
       ram2kMirroring: '2 kilobyte cartridge ram is mirrored across the window in 2 kilobyte repeats (declared choice)',
       unusableArea: '0xfea0-0xfeff reads 0xff and ignores writes (declared simplification)',
       stopModel: 'divider resets, cpu suspends, subsystem time continues (declared inaccuracy vs hardware clock freeze); wake at the first quantum boundary with a pressed button in a selected joypad group; stop duration one m-cycle (spec leaves it unstated)',
+      addSpFlagExample: 'flags follow the instruction-table low-byte unsigned addition rule; the spec faults-section example (adding -1 to an sp ending in 0x00 setting both flags) contradicts that rule and is logged as a defect for reader revision',
+      frameSequencerDividerBit: 'counter bit 12 (bit 4 of the div byte), falling edge at 512 per second as the spec rate states; the spec wording divider bit 4 is logged as a defect for reader revision',
       nr10ReadMask: 'readable-bits mask 0x7f; the spec table value 0x80 contradicts its boot read-back table and is logged as a spec defect for reader revision',
       mutatorPoke: 'poke-memory writes through the ordinary cpu write path at a quantum boundary (blocks and register side effects apply); poke-register indices 0..7 are a f b c d e h l, f masked to its high nibble',
     },
@@ -986,7 +1004,7 @@ export class GameboyCore {
   resetDivider() {
     const state = this.state;
     if (this.timerSignalHigh()) this.incrementTima();
-    if (state.audio.power && (state.divider & 0x10) !== 0) {
+    if (state.audio.power && (state.divider & 0x1000) !== 0) {
       this.clockFrameSequencer();
     }
     state.divider = 0;
@@ -1018,7 +1036,11 @@ export class GameboyCore {
     const windowActive = bgEnabled && (io.lcdc & 0x20) !== 0
       && io.wy <= ly && io.wx <= 166;
     const windowStartX = io.wx - 7;
-    const bgColors = new Uint8Array(160);
+    if (this.renderBgColors === undefined) {
+      this.renderBgColors = new Uint8Array(160);
+      this.renderWinners = new Int32Array(160);
+    }
+    const bgColors = this.renderBgColors;
     let windowDrawn = false;
 
     for (let x = 0; x < 160; x += 1) {
@@ -1061,7 +1083,8 @@ export class GameboyCore {
       }
     }
     // per-pixel winner: smallest x value, ties to the earlier entry.
-    const winners = new Array(160).fill(null);
+    // packed as oamX << 10 | color << 8 | attributes, -1 for none.
+    const winners = this.renderWinners.fill(-1);
     for (const index of selected) {
       const oamY = state.oam[index * 4];
       const oamX = state.oam[index * 4 + 1];
@@ -1087,17 +1110,18 @@ export class GameboyCore {
         const color = (((highByte >> bit) & 1) << 1) | ((lowByte >> bit) & 1);
         if (color === 0) continue;
         const existing = winners[screenX];
-        if (existing === null || oamX < existing.oamX) {
-          winners[screenX] = { oamX, color, attributes };
+        if (existing === -1 || oamX < (existing >> 10)) {
+          winners[screenX] = (oamX << 10) | (color << 8) | attributes;
         }
       }
     }
     for (let x = 0; x < 160; x += 1) {
       const winner = winners[x];
-      if (winner === null) continue;
-      if ((winner.attributes & 0x80) !== 0 && bgColors[x] !== 0) continue;
-      const palette = (winner.attributes & 0x10) !== 0 ? io.obp1 : io.obp0;
-      state.framePixels[ly * 160 + x] = (palette >> (winner.color * 2)) & 3;
+      if (winner === -1) continue;
+      const attributes = winner & 0xff;
+      if ((attributes & 0x80) !== 0 && bgColors[x] !== 0) continue;
+      const palette = (attributes & 0x10) !== 0 ? io.obp1 : io.obp0;
+      state.framePixels[ly * 160 + x] = (palette >> (((winner >> 8) & 3) * 2)) & 3;
     }
   }
 
@@ -1386,32 +1410,43 @@ export class GameboyCore {
     return (channel.lfsr & 1) === 0 ? channel.envelopeVolume : 0;
   }
 
-  // one stereo sample under the declared centered-unipolar-v1 mapping.
-  mixSample() {
+  // one stereo sample under the declared centered-unipolar-v1
+  // mapping, pushed as a flat left/right pair onto the sink.
+  mixSample(sampleSink) {
     const state = this.state;
     const io = state.io;
-    if (!state.audio.power) return [0, 0];
-    const amplitudes = [0, 1, 2, 3].map((index) => this.channelAmplitude(index));
-    const side = (routeBits, volume) => {
-      let sum = 0;
-      let anyDac = false;
-      for (let index = 0; index < 4; index += 1) {
-        if ((io.nr51 >> routeBits[index]) & 1) {
-          sum += amplitudes[index];
-          if (gameboyChannelDacOn(io, index)) anyDac = true;
-        }
+    if (!state.audio.power) {
+      sampleSink.push(0, 0);
+      return;
+    }
+    let leftSum = 0;
+    let rightSum = 0;
+    let leftDac = false;
+    let rightDac = false;
+    for (let index = 0; index < 4; index += 1) {
+      const amplitude = this.channelAmplitude(index);
+      const dacOn = gameboyChannelDacOn(io, index);
+      if ((io.nr51 >> (index + 4)) & 1) {
+        leftSum += amplitude;
+        if (dacOn) leftDac = true;
       }
-      if (!anyDac) return 0;
-      return ((sum / 60) * ((volume + 1) / 8)) * 2 - 1;
-    };
-    const left = side([4, 5, 6, 7], (io.nr50 >> 4) & 0x07);
-    const right = side([0, 1, 2, 3], io.nr50 & 0x07);
-    return [left, right];
+      if ((io.nr51 >> index) & 1) {
+        rightSum += amplitude;
+        if (dacOn) rightDac = true;
+      }
+    }
+    const left = leftDac
+      ? ((leftSum / 60) * ((((io.nr50 >> 4) & 0x07) + 1) / 8)) * 2 - 1 : 0;
+    const right = rightDac
+      ? ((rightSum / 60) * (((io.nr50 & 0x07) + 1) / 8)) * 2 - 1 : 0;
+    sampleSink.push(left, right);
   }
 
   advanceAudioTimers() {
     const state = this.state;
     const audio = state.audio;
+    if (!audio.ch1.active && !audio.ch2.active
+      && !audio.ch3.active && !audio.ch4.active) return;
     for (const index of [0, 1]) {
       const channel = this.audioChannel(index);
       if (!channel.active) continue;
@@ -1466,13 +1501,11 @@ export class GameboyCore {
     state.divider = (oldDivider + 4) & 0xffff;
     if ((io.tac & 0x04) !== 0) {
       const bit = GAMEBOY_TIMER_BITS[io.tac & 0x03];
-      const period = 1 << (bit + 1);
-      if (Math.floor((oldDivider + 4) / period) !== Math.floor(oldDivider / period)) {
+      if (((oldDivider + 4) >> (bit + 1)) !== (oldDivider >> (bit + 1))) {
         this.incrementTima();
       }
     }
-    if (state.audio.power
-      && Math.floor((oldDivider + 4) / 32) !== Math.floor(oldDivider / 32)) {
+    if (state.audio.power && ((oldDivider + 4) >> 13) !== (oldDivider >> 13)) {
       this.clockFrameSequencer();
     }
 
@@ -1506,6 +1539,8 @@ export class GameboyCore {
     }
 
     if (state.lcdOn) {
+      const oldMode = state.mode;
+      const oldLy = state.ly;
       const oldDot = state.dot;
       state.dot += 4;
       if (state.ly < 144 && oldDot < 80 && state.dot >= 80) {
@@ -1526,11 +1561,9 @@ export class GameboyCore {
         }
       }
       this.refreshMode();
-      this.evaluateStatLine();
+      if (state.mode !== oldMode || state.ly !== oldLy) this.evaluateStatLine();
     } else {
       state.dot = (state.dot + 4) % 456;
-      this.refreshMode();
-      this.evaluateStatLine();
     }
 
     this.advanceAudioTimers();
@@ -1538,7 +1571,7 @@ export class GameboyCore {
     state.audio.samplePhaseNumerator += 4 * GAMEBOY_AUDIO_SAMPLE_RATE;
     while (state.audio.samplePhaseNumerator >= GAMEBOY_SYSTEM_CLOCK_HZ) {
       state.audio.samplePhaseNumerator -= GAMEBOY_SYSTEM_CLOCK_HZ;
-      if (sampleSink !== null) sampleSink.push(this.mixSample());
+      if (sampleSink !== null) this.mixSample(sampleSink);
     }
   }
 
@@ -1598,16 +1631,14 @@ export class GameboyCore {
 
   operandR(code) {
     const state = this.state;
-    const names = ['b', 'c', 'd', 'e', 'h', 'l', null, 'a'];
     if (code === 6) return this.readMemoryAt(this.pairValue(2), false);
-    return state[names[code]];
+    return state[GAMEBOY_REGISTER_NAMES[code]];
   }
 
   setOperandR(code, value) {
     const state = this.state;
-    const names = ['b', 'c', 'd', 'e', 'h', 'l', null, 'a'];
     if (code === 6) this.writeMemory(this.pairValue(2), value & 0xff);
-    else state[names[code]] = value & 0xff;
+    else state[GAMEBOY_REGISTER_NAMES[code]] = value & 0xff;
   }
 
   setFlags(z, n, h, c) {
@@ -1710,16 +1741,7 @@ export class GameboyCore {
     if ((opcode & 0xe7) === 0xc4) return this.conditionHolds((opcode >> 3) & 3) ? 6 : 3;
     if ((opcode & 0xe7) === 0xc0) return this.conditionHolds((opcode >> 3) & 3) ? 5 : 2;
     if ((opcode & 0xe7) === 0x20) return this.conditionHolds((opcode >> 3) & 3) ? 3 : 2;
-    const fixed = {
-      0x00: 1, 0x02: 2, 0x07: 1, 0x08: 5, 0x0a: 2, 0x0f: 1, 0x10: 1,
-      0x12: 2, 0x17: 1, 0x18: 3, 0x1a: 2, 0x1f: 1, 0x22: 2, 0x27: 1,
-      0x2a: 2, 0x2f: 1, 0x32: 2, 0x37: 1, 0x3a: 2, 0x3f: 1,
-      0xc3: 4, 0xc6: 2, 0xc9: 4, 0xcd: 6, 0xce: 2, 0xd6: 2, 0xd9: 4,
-      0xde: 2, 0xe0: 3, 0xe2: 2, 0xe6: 2, 0xe8: 4, 0xe9: 1, 0xea: 4,
-      0xee: 2, 0xf0: 3, 0xf2: 2, 0xf3: 1, 0xf6: 2, 0xf8: 3, 0xf9: 2,
-      0xfa: 4, 0xfb: 1, 0xfe: 2,
-    };
-    return fixed[opcode] ?? 1;
+    return GAMEBOY_FIXED_DURATIONS[opcode] ?? 1;
   }
 
   executeCbInstruction(cbByte) {
@@ -1869,11 +1891,8 @@ export class GameboyCore {
       }
       return;
     }
-    const aluImmediate = {
-      0xc6: 0, 0xce: 1, 0xd6: 2, 0xde: 3, 0xe6: 4, 0xee: 5, 0xf6: 6, 0xfe: 7,
-    };
-    if (opcode in aluImmediate) {
-      this.aluOperation(aluImmediate[opcode], this.fetchByte());
+    if (opcode in GAMEBOY_ALU_IMMEDIATE) {
+      this.aluOperation(GAMEBOY_ALU_IMMEDIATE[opcode], this.fetchByte());
       return;
     }
     switch (opcode) {
@@ -2157,7 +2176,7 @@ export class GameboyCore {
         state.audio.samplePhaseNumerator
         + GAMEBOY_QUANTUM_T_CYCLES * GAMEBOY_AUDIO_SAMPLE_RATE
       ) % GAMEBOY_SYSTEM_CLOCK_HZ;
-      while (sampleSink.length < expectedSamples) sampleSink.push([0, 0]);
+      while (sampleSink.length < expectedSamples * 2) sampleSink.push(0, 0);
     } else {
       this.evaluateJoypadEdges();
       if (state.stopped && this.selectedJoypadPressed(mask)) {
@@ -2172,7 +2191,7 @@ export class GameboyCore {
             state.audio.samplePhaseNumerator
             + remainingM * 4 * GAMEBOY_AUDIO_SAMPLE_RATE
           ) % GAMEBOY_SYSTEM_CLOCK_HZ;
-          while (sampleSink.length < expectedSamples) sampleSink.push([0, 0]);
+          while (sampleSink.length < expectedSamples * 2) sampleSink.push(0, 0);
           break;
         }
         if (consumed === 0) {
@@ -2184,11 +2203,7 @@ export class GameboyCore {
       }
     }
 
-    const samples = new Float32Array(sampleSink.length * 2);
-    sampleSink.forEach(([left, right], index) => {
-      samples[index * 2] = left;
-      samples[index * 2 + 1] = right;
-    });
+    const samples = Float32Array.from(sampleSink);
     const frame = {
       quantumIndex,
       video: {

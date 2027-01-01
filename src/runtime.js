@@ -255,6 +255,9 @@ export class Runtime {
         runtime.applyMutator(event.action);
       } else if (event.type === 'persistent-pickup') {
         runtime.pickupPersistentStorage();
+        // a pickup belongs to the boundary of the quantum it follows,
+        // so that quantum's recorded hash includes the cleared dirty bit.
+        if (hashes.length > 0) hashes[hashes.length - 1] = runtime.stateHash();
       } else {
         throw runtimeError('replay-rejected', `unknown event type: ${event.type}`);
       }
