@@ -1,0 +1,121 @@
+// offline bundle builder: produces dist/corebump.html, a single bare
+// html file with everything inline, playable offline with no server:
+// drag a rom in, play, save to local storage, reopen, resume.
+//
+// the source modules are plain javascript with single-line named
+// imports and inline named exports, so bundling is concatenation in
+// dependency order with import lines dropped and export prefixes
+// stripped. no build dependency, no network, deterministic output.
+// the builder refuses to emit a bundle containing external urls or
+// leftover module syntax.
+//
+// run: node tools/bundle.mjs          (write dist/corebump.html)
+//      node tools/bundle.mjs --check  (fail if dist is stale)
+
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+export const BUNDLE_FILES = [
+  'src/hash.js',
+  'src/input.js',
+  'src/accuracy.js',
+  'src/state-schema.js',
+  'src/chip8-core.js',
+  'src/runtime.js',
+  'fixtures/fixture-rom.js',
+  'src/atlas.js',
+  'src/assembly.js',
+  'src/shell.js',
+];
+
+function stripModuleSyntax(source, path) {
+  const withoutImports = source.replace(/^import[\s\S]*?;\n/gm, '');
+  const stripped = withoutImports
+    .split('\n')
+    .map((line) => line.replace(/^export\s+/, ''))
+    .join('\n');
+  if (/^(import|export)\s/m.test(stripped)) {
+    throw new Error(`bundle: leftover module syntax in ${path}`);
+  }
+  return stripped;
+}
+
+export function buildBundleText(rootDir) {
+  const parts = BUNDLE_FILES.map((path) => {
+    const source = readFileSync(join(rootDir, path), 'utf8');
+    return `// ----- ${path} -----\n${stripModuleSyntax(source, path)}`;
+  });
+  const boot = `
+// ----- bundle boot -----
+globalThis.corebump = {
+  Chip8Core,
+  Runtime,
+  createShell,
+  chip8Declaration,
+  DEFAULT_ASSEMBLY_PROFILE,
+  FIXTURE_ROM_BYTES,
+  FIXTURE_ATLAS_PACK,
+};
+if (typeof document !== 'undefined') {
+  const corebumpRoot = document.getElementById('corebump-root');
+  if (corebumpRoot) createShell(corebumpRoot);
+}
+`;
+  const script = `${parts.join('\n')}\n${boot}`;
+  if (script.includes('</script')) {
+    throw new Error('bundle: script contains a closing script tag sequence');
+  }
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>corebump — chip-8 slice zero</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 1rem; background: #161a1f; color: #e8f0e8; }
+  .corebump-canvas { width: min(92vw, 640px); aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; border: 2px solid #e8f0e8; }
+  .corebump-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
+  .corebump-touch { display: grid; grid-template-columns: repeat(4, 3.5rem); gap: 0.4rem; margin: 0.75rem 0; }
+  .corebump-touch-key { height: 3.5rem; font-size: 1.25rem; touch-action: none; }
+  .corebump-touch-down { outline: 3px solid #e8f0e8; }
+  .corebump-panel { max-width: 60rem; }
+  button { cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="corebump-root"></div>
+<script>
+${script}
+</script>
+</body>
+</html>
+`;
+  if (/https?:\/\//.test(html) || /<script[^>]+src=/.test(html) || /<link[^>]+href=/.test(html)) {
+    throw new Error('bundle: external reference found; the offline bundle must be self-contained');
+  }
+  return html;
+}
+
+export function writeBundle(rootDir) {
+  const html = buildBundleText(rootDir);
+  mkdirSync(join(rootDir, 'dist'), { recursive: true });
+  writeFileSync(join(rootDir, 'dist', 'corebump.html'), html);
+  return html;
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+  if (process.argv.includes('--check')) {
+    const current = readFileSync(join(rootDir, 'dist', 'corebump.html'), 'utf8');
+    if (current !== buildBundleText(rootDir)) {
+      console.error('bundle check failed: dist/corebump.html is stale; run node tools/bundle.mjs');
+      process.exit(1);
+    }
+    console.log('bundle check passed: dist/corebump.html matches the sources');
+  } else {
+    const html = writeBundle(rootDir);
+    console.log(`bundle written: dist/corebump.html (${html.length} bytes, self-contained)`);
+  }
+}

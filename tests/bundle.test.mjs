@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
+import { FIXTURE_INPUT_SCRIPT } from '../fixtures/input-script.js';
+import { Chip8Core } from '../src/chip8-core.js';
+import { keypadMaskToValues } from '../src/input.js';
+import { buildBundleText } from '../tools/bundle.mjs';
+import { stepMask } from './helpers.mjs';
+
+const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
+const bundlePath = join(rootDir, 'dist', 'corebump.html');
+
+test('offline bundle exists, is self-contained, and is not stale', () => {
+  const html = readFileSync(bundlePath, 'utf8');
+  assert.ok(html.length > 10000);
+  assert.ok(!/https?:\/\//.test(html), 'no external urls');
+  assert.ok(!/<script[^>]+src=/.test(html), 'no external scripts');
+  assert.ok(!/<link[^>]+href=/.test(html), 'no external stylesheets');
+  assert.ok(!/<img[^>]+src=/.test(html), 'no external images');
+  assert.equal(html, buildBundleText(rootDir), 'dist matches a fresh bundle build');
+});
+
+test('offline bundle contains core, runtime, shell, fixture, and atlas', () => {
+  const html = readFileSync(bundlePath, 'utf8');
+  for (const marker of [
+    'corebump.chip8',
+    'class Chip8Core',
+    'class Runtime',
+    'createShell',
+    'FIXTURE_ROM_BYTES',
+    'FIXTURE_ATLAS_PACK',
+    'corebump-root',
+    'drag a .ch8 rom in',
+    'save to local storage',
+    'resume saved session',
+  ]) {
+    assert.ok(html.includes(marker), `bundle contains: ${marker}`);
+  }
+});
+
+test('bundle logic runs headless and hashes identically to the source core', () => {
+  const html = readFileSync(bundlePath, 'utf8');
+  const scriptMatch = /<script>([\s\S]*)<\/script>/.exec(html);
+  assert.ok(scriptMatch, 'bundle carries one inline script');
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(scriptMatch[1], sandbox);
+  assert.equal(typeof sandbox.corebump.Chip8Core, 'function');
+  assert.equal(typeof sandbox.corebump.Runtime, 'function');
+  assert.equal(typeof sandbox.corebump.createShell, 'function');
+  assert.deepEqual([...sandbox.corebump.FIXTURE_ROM_BYTES], [...FIXTURE_ROM_BYTES]);
+
+  const bundleCore = new sandbox.corebump.Chip8Core();
+  bundleCore.loadMedia(sandbox.corebump.FIXTURE_ROM_BYTES);
+  const sourceCore = new Chip8Core();
+  sourceCore.loadMedia(FIXTURE_ROM_BYTES);
+  for (const mask of FIXTURE_INPUT_SCRIPT) {
+    bundleCore.setInputs('keypad', keypadMaskToValues(mask));
+    bundleCore.runQuantum();
+    stepMask(sourceCore, mask);
+    assert.equal(bundleCore.stateHash(), sourceCore.stateHash());
+  }
+  // snapshot taken inside the bundle restores into the source core
+  const snapshot = JSON.parse(JSON.stringify(bundleCore.snapshot()));
+  sourceCore.restore(snapshot);
+  assert.equal(sourceCore.stateHash(), bundleCore.stateHash());
+});

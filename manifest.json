@@ -1,0 +1,315 @@
+{
+  "identity": {
+    "id": "corebump.chip8",
+    "name": "corebump chip-8 core",
+    "version": "0.1.0"
+  },
+  "kind": "core",
+  "version": "0.1.0",
+  "contentHash": "24b0cf608d9d78e51132b5897ca065f12d0eec2ecbb9b877c56719f221619192",
+  "contentFiles": [
+    "src/hash.js",
+    "src/input.js",
+    "src/accuracy.js",
+    "src/state-schema.js",
+    "src/chip8-core.js"
+  ],
+  "system": "CHIP-8",
+  "behavioralSpecVersion": 1,
+  "mediaFormats": [
+    {
+      "id": "chip8-rom",
+      "extensions": [
+        ".ch8"
+      ],
+      "loadAddress": 512,
+      "maxSize": 3584,
+      "minSize": 1
+    }
+  ],
+  "capabilities": {
+    "provided": [
+      {
+        "id": "core.declare",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.load-media",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.set-inputs",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.run-quantum",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.emit-video-audio",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.persistent-storage-handshake",
+        "apiVersion": 1,
+        "mandatory": true,
+        "present": false
+      },
+      {
+        "id": "core.snapshot-restore",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.determinism",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "inspection.state",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mutator.poke",
+        "apiVersion": 1,
+        "mandatory": false
+      }
+    ],
+    "required": []
+  },
+  "permissions": {
+    "declared": [],
+    "observed": [],
+    "unusedDeclared": [],
+    "undeclaredUsed": [],
+    "ok": true
+  },
+  "inputSubset": {
+    "port": "keypad",
+    "extension": "corebump.keypad-extension",
+    "fields": [
+      "key.0",
+      "key.1",
+      "key.2",
+      "key.3",
+      "key.4",
+      "key.5",
+      "key.6",
+      "key.7",
+      "key.8",
+      "key.9",
+      "key.a",
+      "key.b",
+      "key.c",
+      "key.d",
+      "key.e",
+      "key.f"
+    ],
+    "manifestHash": "eeb69dddd874659a512a2e5adc90087040f6d8b53e8e65c47cfb92ffa8c3b05f",
+    "sampling": "one 16-key mask per quantum, held constant for the quantum",
+    "frameRule": "frames encode only the declared fields, packed bits in canonical declaration order; no unused fields are carried"
+  },
+  "stateSchema": {
+    "id": "corebump.chip8.state",
+    "version": 1,
+    "format": "json-base64-v1",
+    "hashAlgorithm": "sha256-canonical-json-v1",
+    "completeness": "complete",
+    "privateExtension": "none; header privateExtension section is present and null",
+    "snapshotPhase": "quantum-boundary-only",
+    "publishedAt": "docs/state-schema.md and src/state-schema.js"
+  },
+  "quantum": {
+    "definition": "one nominal 60-per-second frame period",
+    "hz": 60,
+    "instructionBudget": 12,
+    "timers": "delay and sound timers tick once at quantum end",
+    "inputSampling": "one input frame per quantum"
+  },
+  "video": {
+    "width": 64,
+    "height": 32,
+    "format": "monochrome-1bit-per-pixel"
+  },
+  "audio": {
+    "waveform": "square",
+    "frequencyHz": 440,
+    "sampleRate": 44100,
+    "channels": 1,
+    "amplitude": 0.15,
+    "samplesPerQuantum": 735,
+    "tone": "active for a quantum exactly when the sound timer is above zero after execution and the machine is not faulted"
+  },
+  "persistentStorage": {
+    "present": false,
+    "reason": "classic CHIP-8 hardware has no persistent storage; the platform handshake declares absence for this core"
+  },
+  "quirks": {
+    "profile": "vip",
+    "supportedProfiles": [
+      "vip"
+    ],
+    "defaultProfile": "vip",
+    "values": {
+      "shift_source": "vy",
+      "load_store_index": "increment",
+      "jump_offset": "v0",
+      "sprite_edges": "wrap",
+      "logic_flag": "reset",
+      "display_wait": "quantum",
+      "index_add_flag": "unchanged",
+      "key_wait": "press_and_release"
+    }
+  },
+  "declarations": {
+    "fontBase": 80,
+    "loadAddress": 512,
+    "eti660LoadAddress": "unsupported",
+    "machineCall0nnn": "no-operation; machine-code calls unsupported",
+    "drawHeightZero": "draws nothing, sets vf to 0, still triggers display wait",
+    "keyValueMasking": "ex9e/exa1 key value and fx29 digit are the low nibble of vx",
+    "simultaneousKeys": "fx0a resolves to the lowest down key value",
+    "memoryAddressWrap": "all memory access addresses wrap modulo 4096",
+    "powerOnState": "registers and memory zero, never randomized",
+    "writableInterpreterRegion": "declared simplification: all 4096 bytes are writable ram, font included",
+    "randomGenerator": "xorshift32-13-17-5-msb-v1",
+    "randomDefaultSeed": 2654435769,
+    "randomSeedSupply": "per-session assembly value recorded in session and snapshot headers",
+    "faultModel": "stack_overflow, stack_underflow, invalid_opcode; frozen machine, no partial effects, pc stays on the faulting instruction",
+    "snapshotPhase": "quantum-boundary only; mid-quantum snapshots are rejected",
+    "snapshotCompleteness": "complete; no core-private extension",
+    "stateSchemaVersion": 1,
+    "errorSurface": "thrown Error with a stable code string; rejected loads and restores do not mutate the machine"
+  },
+  "accuracy": {
+    "derivationVersion": 1,
+    "derivationRule": "weakest-area: derived tier is the weakest effective per-area label; an area with known failures is capped at self-reported; playability is separate and never feeds the tier",
+    "areas": [
+      {
+        "id": "opcode-semantics",
+        "label": "test-verified",
+        "evidence": "tests/core.test.mjs spot-tests arithmetic flags, shift source, load/store index increment, jump offset, logic flag, index-add flag, font address, decimal store, key skips, and the invalid-opcode patterns against the behavioral spec. spot coverage, not an exhaustive conformance rom.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "timing",
+        "label": "test-verified",
+        "evidence": "tests/core.test.mjs verifies the declared model: 12 instructions per 60hz quantum, timers tick once at quantum end, display wait stalls the rest of the quantum. this is an instruction-count model, not cycle-accurate original-interpreter timing.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "display",
+        "label": "test-verified",
+        "evidence": "tests/core.test.mjs verifies 64 by 32 geometry, xor drawing, collision flag, sprite wrap past the right and bottom edges under the vip profile, and coordinate reduction modulo display size.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "input",
+        "label": "test-verified",
+        "evidence": "tests/core.test.mjs and tests/runtime.test.mjs verify quantum-sampled 16-key masks, press-and-release key wait with lowest-key resolution, and frames carrying only the declared keypad fields.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "sound",
+        "label": "self-reported",
+        "evidence": "tone-active per quantum is tested in tests/core.test.mjs. waveform, frequency, sample rate, and amplitude are declared implementer choices, not a hardware claim, so the area as a whole is self-reported.",
+        "knownFailures": [],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "random",
+        "label": "self-reported",
+        "evidence": "seeded xorshift32 determinism is tested in tests/core.test.mjs. the generator is a declared deterministic substitute for hardware randomness, not hardware-entropy faithful, so the area as a whole is self-reported.",
+        "knownFailures": [],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "snapshot-state",
+        "label": "test-verified",
+        "evidence": "tests/runtime.test.mjs verifies snapshot/restore round-trip and restore-continue equals never-stopped by state hash, plus no-mutation rejection of invalid snapshots.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "determinism-replay",
+        "label": "test-verified",
+        "evidence": "tests/runtime.test.mjs verifies two independent runs hash-identical at every checked quantum and bit-exact replay from rom plus input stream alone.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "known-absences",
+        "label": "self-reported",
+        "evidence": "declared absences: SUPER-CHIP and XO-CHIP extensions, 0nnn machine-code calls (no-operation), ETI-660 load address, persistent storage. invalid-opcode faulting and the 0nnn no-operation are tested; the absence list itself is a declaration, so the area is self-reported. writable interpreter region below 0x200 is a declared simplification.",
+        "knownFailures": [],
+        "effectiveLabel": "self-reported"
+      }
+    ],
+    "derivedTier": "self-reported",
+    "playability": {
+      "label": "self-reported",
+      "evidence": "the hand-authored fixture rom in fixtures/ runs, draws, and responds to keys under the deterministic input script in tests. real-browser drag/play/resume eyeball is named residue, not yet claimed."
+    }
+  },
+  "determinism": {
+    "guaranteed": true,
+    "statement": "same program image, same session configuration (profile, budget, seed), and same input masks produce identical state at every quantum boundary, across runs and across snapshot/restore. no wall clock, no host randomness, no rendering state is an input."
+  },
+  "provenance": {
+    "attestations": {
+      "implementer": "built from the behavioral spec and the platform spec only; spec gaps were resolved as declared choices, not by consulting reference code",
+      "reader": "behavioral spec published reader-side at commit 0c325a8; its sources section states no existing implementation was consulted for that version"
+    },
+    "behavioralSpec": {
+      "commit": "0c325a8",
+      "path": "docs/chip8-behavioral-spec.md",
+      "side": "reader team",
+      "version": 1
+    },
+    "exclusions": [
+      "no existing chip-8 or emulator implementation was fetched, read, or consulted by the implementer team",
+      "no reference code, reader notes, or code structure from any implementation was used",
+      "no copyrighted roms; the fixture rom is hand-authored and generated by tools/make-fixture.mjs"
+    ],
+    "modelInvolvement": "the implementer team is an llm agent (Muse Spark, via Muse) working under the formal two-team clean-room process. two-team ensures process separation, not memory separation; models may carry emulator code in weights. mitigations: spec-driven implementation from the two named sources only, declared choices where the specs leave implementer choice, and this disclosure. the truthful claim is built under formal clean-room process with disclosed tooling, not provably uninfluenced. similarity checks against reference code before release remain owed by the process.",
+    "platformSpec": {
+      "path": "specs/corebump.md (platform design spec, formalized 2027-01-01)"
+    },
+    "regime": "formal two-team clean-room",
+    "sources": [
+      "reader-side chip-8 behavioral spec version 1 (commit 0c325a8)",
+      "corebump platform design spec"
+    ],
+    "testResults": {
+      "command": "node --test",
+      "fail": 0,
+      "note": "counts recorded at manifest generation time for slice zero; rerun the command for current evidence",
+      "pass": 46,
+      "tests": 46
+    },
+    "logHash": "ad0218d1a0111f950514b672d82361a352919829b7c2acbef5ac856257cbd8f1"
+  },
+  "license": {
+    "declared": "mpl-2.0 base + network clause + copyleft-list ratchet",
+    "note": "construction per the corebump platform spec: core code must remain an open source offering, adaptations sharealike, separate works built on top not captured, network-interaction clause applies to the core. a lawyer read is owed before license text governs a real release; see LICENSE.md."
+  },
+  "dependencies": [],
+  "registry": {
+    "reviewState": "unreviewed"
+  },
+  "signature": {
+    "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
+    "algorithm": "sha256-canonical-json-v1",
+    "value": "16803590121ea6e85121a2f3a3a0ea9ecd602b0a6f79986812243a6d7d7c31a2"
+  }
+}

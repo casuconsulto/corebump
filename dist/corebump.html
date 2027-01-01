@@ -1,0 +1,2203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>corebump — chip-8 slice zero</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 1rem; background: #161a1f; color: #e8f0e8; }
+  .corebump-canvas { width: min(92vw, 640px); aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; border: 2px solid #e8f0e8; }
+  .corebump-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
+  .corebump-touch { display: grid; grid-template-columns: repeat(4, 3.5rem); gap: 0.4rem; margin: 0.75rem 0; }
+  .corebump-touch-key { height: 3.5rem; font-size: 1.25rem; touch-action: none; }
+  .corebump-touch-down { outline: 3px solid #e8f0e8; }
+  .corebump-panel { max-width: 60rem; }
+  button { cursor: pointer; }
+</style>
+</head>
+<body>
+<div id="corebump-root"></div>
+<script>
+// ----- src/hash.js -----
+// hashing and byte-encoding helpers shared by core, runtime, shell, and
+// tools. pure javascript, no platform apis, so node and the offline
+// bundle produce identical bytes. sha-256 is implemented here from the
+// published algorithm definition because the browser digest api is
+// asynchronous and state hashing must be synchronous and identical
+// everywhere.
+
+const SHA256_K = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+function sha256RotateRight(value, bits) {
+  return ((value >>> bits) | (value << (32 - bits))) >>> 0;
+}
+
+function utf8Bytes(text) {
+  const bytes = [];
+  for (let index = 0; index < text.length; index += 1) {
+    let code = text.codePointAt(index);
+    if (code > 0xffff) index += 1;
+    if (code < 0x80) {
+      bytes.push(code);
+    } else if (code < 0x800) {
+      bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
+    } else if (code < 0x10000) {
+      bytes.push(0xe0 | (code >> 12), 0x80 | ((code >> 6) & 0x3f), 0x80 | (code & 0x3f));
+    } else {
+      bytes.push(
+        0xf0 | (code >> 18),
+        0x80 | ((code >> 12) & 0x3f),
+        0x80 | ((code >> 6) & 0x3f),
+        0x80 | (code & 0x3f),
+      );
+    }
+  }
+  return Uint8Array.from(bytes);
+}
+
+function sha256Bytes(input) {
+  const message = typeof input === 'string' ? utf8Bytes(input) : Uint8Array.from(input);
+  const bitLength = message.length * 8;
+  const paddedLength = (((message.length + 9 + 63) >> 6) << 6);
+  const padded = new Uint8Array(paddedLength);
+  padded.set(message);
+  padded[message.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLength - 4, bitLength >>> 0);
+  view.setUint32(paddedLength - 8, Math.floor(bitLength / 0x100000000));
+
+  let h0 = 0x6a09e667; let h1 = 0xbb67ae85; let h2 = 0x3c6ef372; let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f; let h5 = 0x9b05688c; let h6 = 0x1f83d9ab; let h7 = 0x5be0cd19;
+  const words = new Uint32Array(64);
+
+  for (let block = 0; block < paddedLength; block += 64) {
+    for (let t = 0; t < 16; t += 1) words[t] = view.getUint32(block + t * 4);
+    for (let t = 16; t < 64; t += 1) {
+      const s0 = (sha256RotateRight(words[t - 15], 7) ^ sha256RotateRight(words[t - 15], 18) ^ (words[t - 15] >>> 3)) >>> 0;
+      const s1 = (sha256RotateRight(words[t - 2], 17) ^ sha256RotateRight(words[t - 2], 19) ^ (words[t - 2] >>> 10)) >>> 0;
+      words[t] = (words[t - 16] + s0 + words[t - 7] + s1) >>> 0;
+    }
+    let a = h0; let b = h1; let c = h2; let d = h3;
+    let e = h4; let f = h5; let g = h6; let h = h7;
+    for (let t = 0; t < 64; t += 1) {
+      const sum1 = (sha256RotateRight(e, 6) ^ sha256RotateRight(e, 11) ^ sha256RotateRight(e, 25)) >>> 0;
+      const choose = ((e & f) ^ (~e & g)) >>> 0;
+      const temp1 = (h + sum1 + choose + SHA256_K[t] + words[t]) >>> 0;
+      const sum0 = (sha256RotateRight(a, 2) ^ sha256RotateRight(a, 13) ^ sha256RotateRight(a, 22)) >>> 0;
+      const majority = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+      const temp2 = (sum0 + majority) >>> 0;
+      h = g; g = f; f = e; e = (d + temp1) >>> 0;
+      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+  }
+
+  const digest = new Uint8Array(32);
+  const digestView = new DataView(digest.buffer);
+  [h0, h1, h2, h3, h4, h5, h6, h7].forEach((word, index) => {
+    digestView.setUint32(index * 4, word);
+  });
+  return digest;
+}
+
+function bytesToHex(bytes) {
+  let hex = '';
+  for (const byte of bytes) hex += byte.toString(16).padStart(2, '0');
+  return hex;
+}
+
+function hexToBytes(hex) {
+  if (typeof hex !== 'string' || hex.length % 2 !== 0 || /[^0-9a-f]/i.test(hex)) {
+    throw new Error('invalid hex string');
+  }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let index = 0; index < bytes.length; index += 1) {
+    bytes[index] = Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+function sha256Hex(input) {
+  return bytesToHex(sha256Bytes(input));
+}
+
+const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function bytesToBase64(bytes) {
+  let output = '';
+  for (let index = 0; index < bytes.length; index += 3) {
+    const first = bytes[index];
+    const second = index + 1 < bytes.length ? bytes[index + 1] : 0;
+    const third = index + 2 < bytes.length ? bytes[index + 2] : 0;
+    output += BASE64_ALPHABET[first >> 2];
+    output += BASE64_ALPHABET[((first & 0x03) << 4) | (second >> 4)];
+    output += index + 1 < bytes.length
+      ? BASE64_ALPHABET[((second & 0x0f) << 2) | (third >> 6)]
+      : '=';
+    output += index + 2 < bytes.length ? BASE64_ALPHABET[third & 0x3f] : '=';
+  }
+  return output;
+}
+
+function base64ToBytes(text) {
+  if (typeof text !== 'string' || text.length % 4 !== 0) {
+    throw new Error('invalid base64 string');
+  }
+  const lookup = new Map([...BASE64_ALPHABET].map((character, index) => [character, index]));
+  const padding = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0;
+  const bytes = new Uint8Array((text.length / 4) * 3 - padding);
+  let offset = 0;
+  for (let index = 0; index < text.length; index += 4) {
+    const values = [];
+    for (let part = 0; part < 4; part += 1) {
+      const character = text[index + part];
+      if (character === '=') values.push(0);
+      else if (lookup.has(character)) values.push(lookup.get(character));
+      else throw new Error('invalid base64 string');
+    }
+    if (offset < bytes.length) bytes[offset] = (values[0] << 2) | (values[1] >> 4);
+    if (offset + 1 < bytes.length) bytes[offset + 1] = ((values[1] & 0x0f) << 4) | (values[2] >> 2);
+    if (offset + 2 < bytes.length) bytes[offset + 2] = ((values[2] & 0x03) << 6) | values[3];
+    offset += 3;
+  }
+  return bytes;
+}
+
+// canonical json: object keys sorted recursively, arrays preserved.
+// this is the byte form every hash in slice zero is computed over.
+function canonicalStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalStringify).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  const parts = keys.map((key) => `${JSON.stringify(key)}:${canonicalStringify(value[key])}`);
+  return `{${parts.join(',')}}`;
+}
+
+function canonicalHashHex(value) {
+  return sha256Hex(canonicalStringify(value));
+}
+
+// ----- src/input.js -----
+// input model: the universal base pad declaration, the keypad
+// platform-standard extension, and frame encoding generated from a
+// declared consumed subset. frames carry only declared fields, packed
+// as bits in canonical declaration order (field i is byte i>>3,
+// bit i&7, least significant bit first within each byte).
+
+
+const BASE_PAD_FIELDS = [
+  'dpad.up', 'dpad.down', 'dpad.left', 'dpad.right',
+  'stick.left.x', 'stick.left.y', 'stick.left.click',
+  'stick.right.x', 'stick.right.y', 'stick.right.click',
+  'face.1', 'face.2', 'face.3', 'face.4',
+  'face.5', 'face.6', 'face.7', 'face.8',
+  'bumper.left', 'bumper.right',
+  'trigger.left', 'trigger.right',
+  'start', 'select', 'home',
+];
+
+const BASE_PAD_DECLARATION = {
+  id: 'corebump.base-pad',
+  version: 1,
+  fields: BASE_PAD_FIELDS,
+  note: 'universal gamepad schema. cores declare the subset they consume; only that subset is served and only that subset appears in frames.',
+};
+
+// the chip-8 core consumes the keypad extension, not base pad fields.
+// physical controls (keyboard, touch, base pad) are translated into
+// keypad values by the shell/control surface before a frame exists,
+// so replay and netplay carry key-value frames only.
+const KEYPAD_FIELDS = [
+  'key.0', 'key.1', 'key.2', 'key.3',
+  'key.4', 'key.5', 'key.6', 'key.7',
+  'key.8', 'key.9', 'key.a', 'key.b',
+  'key.c', 'key.d', 'key.e', 'key.f',
+];
+
+function createInputManifest({ port, fields, extension = null }) {
+  if (!Array.isArray(fields) || fields.length === 0) {
+    throw new Error('input manifest needs at least one declared field');
+  }
+  if (new Set(fields).size !== fields.length) {
+    throw new Error('input manifest fields must be unique');
+  }
+  const manifest = {
+    port,
+    extension,
+    fields: [...fields],
+    encoding: 'packed-bits-canonical-order-v1',
+    frameByteLength: Math.ceil(fields.length / 8),
+  };
+  manifest.hash = canonicalHashHex({
+    port: manifest.port,
+    extension: manifest.extension,
+    fields: manifest.fields,
+    encoding: manifest.encoding,
+  });
+  return manifest;
+}
+
+const CHIP8_INPUT_MANIFEST = createInputManifest({
+  port: 'keypad',
+  extension: 'corebump.keypad-extension',
+  fields: KEYPAD_FIELDS,
+});
+
+function encodeInputFrame(manifest, values) {
+  const declared = new Set(manifest.fields);
+  for (const field of Object.keys(values)) {
+    if (!declared.has(field)) {
+      throw new Error(`undeclared input field in frame: ${field}`);
+    }
+  }
+  const bytes = new Uint8Array(manifest.frameByteLength);
+  manifest.fields.forEach((field, index) => {
+    if (values[field]) bytes[index >> 3] |= 1 << (index & 7);
+  });
+  return bytes;
+}
+
+function decodeInputFrame(manifest, bytes) {
+  if (bytes.length !== manifest.frameByteLength) {
+    throw new Error(`input frame must be ${manifest.frameByteLength} bytes, got ${bytes.length}`);
+  }
+  const values = {};
+  manifest.fields.forEach((field, index) => {
+    values[field] = (bytes[index >> 3] >> (index & 7)) & 1;
+  });
+  return values;
+}
+
+function keypadMaskToValues(mask) {
+  const values = {};
+  KEYPAD_FIELDS.forEach((field, key) => {
+    values[field] = (mask >> key) & 1;
+  });
+  return values;
+}
+
+function keypadValuesToMask(values) {
+  const declared = new Set(KEYPAD_FIELDS);
+  let mask = 0;
+  for (const [field, value] of Object.entries(values)) {
+    if (!declared.has(field)) {
+      throw new Error(`undeclared input field in frame: ${field}`);
+    }
+    if (value) mask |= 1 << KEYPAD_FIELDS.indexOf(field);
+  }
+  return mask;
+}
+
+// ----- src/accuracy.js -----
+// granular per-area accuracy declaration and the published, versioned
+// derivation rule for the global tier.
+//
+// derivation rule, version 1:
+// - tier order, weakest first: untested, self-reported, test-verified,
+//   cycle-verified.
+// - an area with a non-empty knownFailures list is capped at
+//   self-reported, whatever label it claims.
+// - the derived global tier is the weakest effective area label.
+// - playability is a separate declared field and never feeds the tier.
+// the rule is recomputable from the per-area declarations alone; the
+// derivation version is recorded in the manifest.
+
+const ACCURACY_DERIVATION_VERSION = 1;
+
+const ACCURACY_TIERS = ['untested', 'self-reported', 'test-verified', 'cycle-verified'];
+
+function effectiveAreaLabel(area) {
+  if (!ACCURACY_TIERS.includes(area.label)) {
+    throw new Error(`unknown accuracy label: ${area.label}`);
+  }
+  if (Array.isArray(area.knownFailures) && area.knownFailures.length > 0) {
+    const cap = ACCURACY_TIERS.indexOf('self-reported');
+    return ACCURACY_TIERS[Math.min(ACCURACY_TIERS.indexOf(area.label), cap)];
+  }
+  return area.label;
+}
+
+function deriveAccuracyTier(areas) {
+  if (!Array.isArray(areas) || areas.length === 0) {
+    throw new Error('accuracy derivation needs at least one area');
+  }
+  let weakest = ACCURACY_TIERS.length - 1;
+  for (const area of areas) {
+    weakest = Math.min(weakest, ACCURACY_TIERS.indexOf(effectiveAreaLabel(area)));
+  }
+  return ACCURACY_TIERS[weakest];
+}
+
+// per-area declaration for the chip-8 core. labels are honest about
+// what the test suite actually verifies; areas whose declared behavior
+// is a substitution for hardware behavior (random, sound waveform) or
+// a declared absence are self-reported, which caps the derived tier.
+const CHIP8_ACCURACY_AREAS = [
+  {
+    id: 'opcode-semantics',
+    label: 'test-verified',
+    evidence: 'tests/core.test.mjs spot-tests arithmetic flags, shift source, load/store index increment, jump offset, logic flag, index-add flag, font address, decimal store, key skips, and the invalid-opcode patterns against the behavioral spec. spot coverage, not an exhaustive conformance rom.',
+    knownFailures: [],
+  },
+  {
+    id: 'timing',
+    label: 'test-verified',
+    evidence: 'tests/core.test.mjs verifies the declared model: 12 instructions per 60hz quantum, timers tick once at quantum end, display wait stalls the rest of the quantum. this is an instruction-count model, not cycle-accurate original-interpreter timing.',
+    knownFailures: [],
+  },
+  {
+    id: 'display',
+    label: 'test-verified',
+    evidence: 'tests/core.test.mjs verifies 64 by 32 geometry, xor drawing, collision flag, sprite wrap past the right and bottom edges under the vip profile, and coordinate reduction modulo display size.',
+    knownFailures: [],
+  },
+  {
+    id: 'input',
+    label: 'test-verified',
+    evidence: 'tests/core.test.mjs and tests/runtime.test.mjs verify quantum-sampled 16-key masks, press-and-release key wait with lowest-key resolution, and frames carrying only the declared keypad fields.',
+    knownFailures: [],
+  },
+  {
+    id: 'sound',
+    label: 'self-reported',
+    evidence: 'tone-active per quantum is tested in tests/core.test.mjs. waveform, frequency, sample rate, and amplitude are declared implementer choices, not a hardware claim, so the area as a whole is self-reported.',
+    knownFailures: [],
+  },
+  {
+    id: 'random',
+    label: 'self-reported',
+    evidence: 'seeded xorshift32 determinism is tested in tests/core.test.mjs. the generator is a declared deterministic substitute for hardware randomness, not hardware-entropy faithful, so the area as a whole is self-reported.',
+    knownFailures: [],
+  },
+  {
+    id: 'snapshot-state',
+    label: 'test-verified',
+    evidence: 'tests/runtime.test.mjs verifies snapshot/restore round-trip and restore-continue equals never-stopped by state hash, plus no-mutation rejection of invalid snapshots.',
+    knownFailures: [],
+  },
+  {
+    id: 'determinism-replay',
+    label: 'test-verified',
+    evidence: 'tests/runtime.test.mjs verifies two independent runs hash-identical at every checked quantum and bit-exact replay from rom plus input stream alone.',
+    knownFailures: [],
+  },
+  {
+    id: 'known-absences',
+    label: 'self-reported',
+    evidence: 'declared absences: SUPER-CHIP and XO-CHIP extensions, 0nnn machine-code calls (no-operation), ETI-660 load address, persistent storage. invalid-opcode faulting and the 0nnn no-operation are tested; the absence list itself is a declaration, so the area is self-reported. writable interpreter region below 0x200 is a declared simplification.',
+    knownFailures: [],
+  },
+];
+
+const CHIP8_PLAYABILITY = {
+  label: 'self-reported',
+  evidence: 'the hand-authored fixture rom in fixtures/ runs, draws, and responds to keys under the deterministic input script in tests. real-browser drag/play/resume eyeball is named residue, not yet claimed.',
+};
+
+function chip8AccuracyDeclaration() {
+  return {
+    derivationVersion: ACCURACY_DERIVATION_VERSION,
+    derivationRule: 'weakest-area: derived tier is the weakest effective per-area label; an area with known failures is capped at self-reported; playability is separate and never feeds the tier',
+    areas: CHIP8_ACCURACY_AREAS.map((area) => ({
+      ...area,
+      effectiveLabel: effectiveAreaLabel(area),
+    })),
+    derivedTier: deriveAccuracyTier(CHIP8_ACCURACY_AREAS),
+    playability: CHIP8_PLAYABILITY,
+  };
+}
+
+// ----- src/state-schema.js -----
+// universal chip-8 state schema, version 1: the behavioral spec's
+// complete machine state enumeration made machine-readable.
+//
+// declared implementer choices (changing any of these is a schema
+// version bump):
+// - snapshot encoding: json object; memory and display are base64;
+//   display pixels are packed one bit per pixel, row-major from the
+//   top-left, most significant bit leftmost within each byte
+//   (2048 pixels = 256 bytes, no padding bits).
+// - fault code encoding: the strings stack_overflow, stack_underflow,
+//   invalid_opcode, or null when not faulted.
+// - program hash and state hash: sha-256 over canonical json
+//   (recursively sorted keys). the state hash covers schema version,
+//   quirk declarations, instruction budget, random algorithm
+//   identifier, and the full mutable state; it excludes the timestamp
+//   and core identity/version.
+// - quantum index is a json number, exact up to 2^53 - 1.
+// - snapshots are taken and restored only at quantum boundaries;
+//   executionPhase carries the single canonical boundary value and
+//   remainingBudget is canonically the full budget. a snapshot whose
+//   phase is not the boundary value is rejected.
+// - completeness: complete, no core-private extension. the header
+//   carries a labeled privateExtension section whose value is null.
+
+
+const STATE_SCHEMA_VERSION = 1;
+const BEHAVIORAL_SPEC_VERSION = 1;
+const RNG_ALGORITHM_ID = 'xorshift32-13-17-5-msb-v1';
+const FAULT_CODES = ['stack_overflow', 'stack_underflow', 'invalid_opcode'];
+const KEY_WAIT_PHASES = ['not-waiting', 'waiting-for-press', 'waiting-for-release'];
+
+const STATE_SCHEMA = {
+  id: 'corebump.chip8.state',
+  version: STATE_SCHEMA_VERSION,
+  behavioralSpecVersion: BEHAVIORAL_SPEC_VERSION,
+  encoding: 'json-base64-v1',
+  hashAlgorithm: 'sha256-canonical-json-v1',
+  completeness: 'complete',
+  privateExtension: 'none; header privateExtension section is present and null',
+  snapshotPhase: 'quantum-boundary-only',
+  headerFields: [
+    'coreId', 'coreVersion', 'romHash', 'romSize', 'quantumIndex',
+    'inputManifestHash', 'stateSchemaVersion', 'behavioralSpecVersion',
+    'completeness', 'privateExtension', 'timestamp', 'profile',
+    'quirks', 'instructionBudget', 'fontBase', 'loadAddress',
+    'rngAlgorithm', 'seed',
+  ],
+  stateFields: [
+    { path: 'loaded', type: 'boolean' },
+    { path: 'memory', type: 'bytes', length: 4096, encoding: 'base64' },
+    { path: 'registers', type: 'byte-array', length: 16, note: 'v0 to vf in register order' },
+    { path: 'indexRegister', type: 'integer', min: 0, max: 65535, note: 'full 16 bits, not masked' },
+    { path: 'programCounter', type: 'integer', min: 0, max: 4095 },
+    { path: 'stack', type: 'address-array', length: 16, min: 0, max: 4095, note: 'slots at or above stackDepth are canonically zero' },
+    { path: 'stackDepth', type: 'integer', min: 0, max: 16 },
+    { path: 'delayTimer', type: 'integer', min: 0, max: 255 },
+    { path: 'soundTimer', type: 'integer', min: 0, max: 255 },
+    { path: 'display', type: 'pixels', width: 64, height: 32, encoding: 'base64-packed-bits-row-major-msb-first', length: 256 },
+    { path: 'rngState', type: 'integer', min: 1, max: 4294967295, note: 'current generator state, nonzero, not the seed' },
+    { path: 'quantumIndex', type: 'integer', min: 0, note: 'quanta completed; json number exact to 2^53 - 1' },
+    { path: 'keyWait.phase', type: 'enum', values: KEY_WAIT_PHASES },
+    { path: 'keyWait.destination', type: 'integer', min: 0, max: 15, note: 'canonically 0 when not waiting' },
+    { path: 'keyWait.capturedKey', type: 'integer', min: 0, max: 15, note: 'meaningful only in waiting-for-release; canonically 0 otherwise' },
+    { path: 'lastInputMask', type: 'integer', min: 0, max: 65535 },
+    { path: 'fault.code', type: 'enum-or-null', values: [...FAULT_CODES, null] },
+    { path: 'fault.pc', type: 'integer', min: 0, max: 4095, note: 'canonically 0 when not faulted' },
+    { path: 'fault.opcode', type: 'integer', min: 0, max: 65535, note: 'canonically 0 when not faulted' },
+    { path: 'executionPhase', type: 'enum', values: ['boundary'] },
+    { path: 'remainingBudget', type: 'integer', note: 'canonically the full instruction budget at a boundary' },
+  ],
+  canonicalization: [
+    'stack slots at or above stackDepth are zero',
+    'keyWait destination and capturedKey are zero when not waiting; capturedKey is zero unless waiting-for-release',
+    'fault pc and opcode are zero when not faulted',
+    'display packing has no padding bits (2048 pixels in 256 bytes)',
+    'non-canonical snapshots are rejected without mutation',
+  ],
+  derivedNotState: [
+    'tone-active per quantum (derived from soundTimer and fault)',
+    'audio waveform phase (absent by design; samples are a deterministic function of configuration, tone flag, and quantum index)',
+    'display-dirty flags, wall-clock time, rendering choices, physical control mapping, shell library data',
+  ],
+};
+
+function packDisplayPixels(pixels) {
+  const packed = new Uint8Array(256);
+  for (let index = 0; index < 2048; index += 1) {
+    if (pixels[index]) packed[index >> 3] |= 0x80 >> (index & 7);
+  }
+  return packed;
+}
+
+function unpackDisplayPixels(packed) {
+  const pixels = new Uint8Array(2048);
+  for (let index = 0; index < 2048; index += 1) {
+    pixels[index] = (packed[index >> 3] >> (7 - (index & 7))) & 1;
+  }
+  return pixels;
+}
+
+// internal machine state (typed arrays) -> canonical encoded state
+// (plain json values). canonical zeroing is applied here.
+function encodeMachineState(state, instructionBudget) {
+  const waiting = state.keyWait.phase !== 'not-waiting';
+  const faulted = state.fault !== null;
+  return {
+    loaded: state.loaded,
+    memory: bytesToBase64(state.memory),
+    registers: [...state.registers],
+    indexRegister: state.indexRegister,
+    programCounter: state.programCounter,
+    stack: [...state.stack].map((slot, index) => (index < state.stackDepth ? slot : 0)),
+    stackDepth: state.stackDepth,
+    delayTimer: state.delayTimer,
+    soundTimer: state.soundTimer,
+    display: bytesToBase64(packDisplayPixels(state.display)),
+    rngState: state.rngState >>> 0,
+    quantumIndex: state.quantumIndex,
+    keyWait: {
+      phase: state.keyWait.phase,
+      destination: waiting ? state.keyWait.destination : 0,
+      capturedKey: state.keyWait.phase === 'waiting-for-release' ? state.keyWait.capturedKey : 0,
+    },
+    lastInputMask: state.lastInputMask,
+    fault: {
+      code: faulted ? state.fault.code : null,
+      pc: faulted ? state.fault.pc : 0,
+      opcode: faulted ? state.fault.opcode : 0,
+    },
+    executionPhase: 'boundary',
+    remainingBudget: instructionBudget,
+  };
+}
+
+function requireInteger(value, min, max, path) {
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`snapshot field out of range: ${path}`);
+  }
+  return value;
+}
+
+// canonical encoded state -> internal machine state. validates every
+// range and canonicalization rule; throws before any mutation happens
+// in the caller.
+function decodeMachineState(encoded, instructionBudget) {
+  if (encoded === null || typeof encoded !== 'object') {
+    throw new Error('snapshot state must be an object');
+  }
+  if (typeof encoded.loaded !== 'boolean') {
+    throw new Error('snapshot field out of range: loaded');
+  }
+  const memory = base64ToBytes(encoded.memory);
+  if (memory.length !== 4096) throw new Error('snapshot field out of range: memory');
+  if (!Array.isArray(encoded.registers) || encoded.registers.length !== 16) {
+    throw new Error('snapshot field out of range: registers');
+  }
+  const registers = Uint8Array.from(encoded.registers.map(
+    (value, index) => requireInteger(value, 0, 255, `registers[${index}]`),
+  ));
+  if (!Array.isArray(encoded.stack) || encoded.stack.length !== 16) {
+    throw new Error('snapshot field out of range: stack');
+  }
+  const stackDepth = requireInteger(encoded.stackDepth, 0, 16, 'stackDepth');
+  const stack = new Uint16Array(16);
+  encoded.stack.forEach((value, index) => {
+    stack[index] = requireInteger(value, 0, 4095, `stack[${index}]`);
+    if (index >= stackDepth && stack[index] !== 0) {
+      throw new Error('snapshot is not canonical: unused stack slot is nonzero');
+    }
+  });
+  const packedDisplay = base64ToBytes(encoded.display);
+  if (packedDisplay.length !== 256) throw new Error('snapshot field out of range: display');
+
+  const keyWait = encoded.keyWait ?? {};
+  if (!KEY_WAIT_PHASES.includes(keyWait.phase)) {
+    throw new Error('snapshot field out of range: keyWait.phase');
+  }
+  const destination = requireInteger(keyWait.destination, 0, 15, 'keyWait.destination');
+  const capturedKey = requireInteger(keyWait.capturedKey, 0, 15, 'keyWait.capturedKey');
+  if (keyWait.phase === 'not-waiting' && (destination !== 0 || capturedKey !== 0)) {
+    throw new Error('snapshot is not canonical: keyWait fields nonzero while not waiting');
+  }
+  if (keyWait.phase === 'waiting-for-press' && capturedKey !== 0) {
+    throw new Error('snapshot is not canonical: capturedKey nonzero while waiting for press');
+  }
+
+  const fault = encoded.fault ?? {};
+  if (fault.code !== null && !FAULT_CODES.includes(fault.code)) {
+    throw new Error('snapshot field out of range: fault.code');
+  }
+  const faultPc = requireInteger(fault.pc, 0, 4095, 'fault.pc');
+  const faultOpcode = requireInteger(fault.opcode, 0, 65535, 'fault.opcode');
+  if (fault.code === null && (faultPc !== 0 || faultOpcode !== 0)) {
+    throw new Error('snapshot is not canonical: fault fields nonzero while not faulted');
+  }
+
+  if (encoded.executionPhase !== 'boundary') {
+    throw new Error('snapshot phase is not a quantum boundary; mid-quantum snapshots are not supported');
+  }
+  if (encoded.remainingBudget !== instructionBudget) {
+    throw new Error('snapshot remainingBudget is not the canonical full budget');
+  }
+
+  return {
+    loaded: encoded.loaded,
+    memory,
+    registers,
+    indexRegister: requireInteger(encoded.indexRegister, 0, 65535, 'indexRegister'),
+    programCounter: requireInteger(encoded.programCounter, 0, 4095, 'programCounter'),
+    stack,
+    stackDepth,
+    delayTimer: requireInteger(encoded.delayTimer, 0, 255, 'delayTimer'),
+    soundTimer: requireInteger(encoded.soundTimer, 0, 255, 'soundTimer'),
+    display: unpackDisplayPixels(packedDisplay),
+    rngState: requireInteger(encoded.rngState, 1, 4294967295, 'rngState'),
+    quantumIndex: requireInteger(encoded.quantumIndex, 0, Number.MAX_SAFE_INTEGER, 'quantumIndex'),
+    keyWait: { phase: keyWait.phase, destination, capturedKey },
+    lastInputMask: requireInteger(encoded.lastInputMask, 0, 65535, 'lastInputMask'),
+    fault: fault.code === null ? null : { code: fault.code, pc: faultPc, opcode: faultOpcode },
+  };
+}
+
+function computeStateHash({ quirks, instructionBudget, encodedState }) {
+  return canonicalHashHex({
+    stateSchemaVersion: STATE_SCHEMA_VERSION,
+    quirks,
+    instructionBudget,
+    rngAlgorithm: RNG_ALGORITHM_ID,
+    state: encodedState,
+  });
+}
+
+// ----- src/chip8-core.js -----
+// chip-8 core, slice zero. built from the reader-side behavioral spec
+// (version 1) and the corebump platform spec only, under the formal
+// two-team clean-room process. implements exactly the mandatory core
+// subset, plus two declared optional capabilities (inspection state,
+// mutator poke) that first-party tooling uses through the same public
+// api as everyone else.
+//
+// declared implementer choices:
+// - quirk profiles shipped: vip only (the behavioral spec's
+//   recommended original-hardware profile). it is the default and the
+//   only supported profile in slice zero.
+// - audio: square wave, 440hz, 44100hz sample rate, amplitude 0.15,
+//   one channel. samples for a quantum are a deterministic function of
+//   the tone-active flag and the quantum index; no oscillator phase
+//   lives in machine state.
+// - random seed: supplied per session by the shell/runtime assembly,
+//   recorded in session and snapshot headers; default 0x9e3779b9,
+//   supplied 0 remaps to the default.
+// - snapshots: quantum-boundary only.
+// - error surface: thrown Error objects with a stable `code` string
+//   (load-rejected, restore-rejected, undeclared-input, and friends).
+//   rejected loads and restores never mutate the machine.
+
+
+const CHIP8_CORE_ID = 'corebump.chip8';
+const CHIP8_CORE_VERSION = '0.1.0';
+const CHIP8_LOAD_ADDRESS = 0x200;
+const CHIP8_FONT_BASE = 0x050;
+const CHIP8_MAX_PROGRAM_SIZE = 3584;
+const CHIP8_INSTRUCTION_BUDGET = 12;
+const CHIP8_QUANTUM_HZ = 60;
+const CHIP8_DEFAULT_SEED = 0x9e3779b9;
+const CHIP8_AUDIO = {
+  waveform: 'square',
+  frequencyHz: 440,
+  sampleRate: 44100,
+  channels: 1,
+  amplitude: 0.15,
+  samplesPerQuantum: 735,
+};
+
+const CHIP8_QUIRKS_VIP = {
+  shift_source: 'vy',
+  load_store_index: 'increment',
+  jump_offset: 'v0',
+  sprite_edges: 'wrap',
+  logic_flag: 'reset',
+  display_wait: 'quantum',
+  index_add_flag: 'unchanged',
+  key_wait: 'press_and_release',
+};
+
+const FONT_SPRITES = [
+  0xf0, 0x90, 0x90, 0x90, 0xf0,
+  0x20, 0x60, 0x20, 0x20, 0x70,
+  0xf0, 0x10, 0xf0, 0x80, 0xf0,
+  0xf0, 0x10, 0xf0, 0x10, 0xf0,
+  0x90, 0x90, 0xf0, 0x10, 0x10,
+  0xf0, 0x80, 0xf0, 0x10, 0xf0,
+  0xf0, 0x80, 0xf0, 0x90, 0xf0,
+  0xf0, 0x10, 0x20, 0x40, 0x40,
+  0xf0, 0x90, 0xf0, 0x90, 0xf0,
+  0xf0, 0x90, 0xf0, 0x10, 0xf0,
+  0xf0, 0x90, 0xf0, 0x90, 0x90,
+  0xe0, 0x90, 0xe0, 0x90, 0xe0,
+  0xf0, 0x80, 0x80, 0x80, 0xf0,
+  0xe0, 0x90, 0x90, 0x90, 0xe0,
+  0xf0, 0x80, 0xf0, 0x80, 0xf0,
+  0xf0, 0x80, 0xf0, 0x80, 0x80,
+];
+
+function chip8Declaration() {
+  return {
+    identity: { id: CHIP8_CORE_ID, name: 'corebump chip-8 core', version: CHIP8_CORE_VERSION },
+    kind: 'core',
+    system: 'CHIP-8',
+    behavioralSpecVersion: BEHAVIORAL_SPEC_VERSION,
+    mediaFormats: [
+      {
+        id: 'chip8-rom',
+        extensions: ['.ch8'],
+        loadAddress: CHIP8_LOAD_ADDRESS,
+        maxSize: CHIP8_MAX_PROGRAM_SIZE,
+        minSize: 1,
+      },
+    ],
+    inputPorts: [
+      {
+        id: 'keypad',
+        extension: CHIP8_INPUT_MANIFEST.extension,
+        fields: [...KEYPAD_FIELDS],
+        manifestHash: CHIP8_INPUT_MANIFEST.hash,
+        sampling: 'one 16-key mask per quantum, held constant for the quantum',
+      },
+    ],
+    capabilities: {
+      provided: [
+        { id: 'core.declare', apiVersion: 1, mandatory: true },
+        { id: 'core.load-media', apiVersion: 1, mandatory: true },
+        { id: 'core.set-inputs', apiVersion: 1, mandatory: true },
+        { id: 'core.run-quantum', apiVersion: 1, mandatory: true },
+        { id: 'core.emit-video-audio', apiVersion: 1, mandatory: true },
+        { id: 'core.persistent-storage-handshake', apiVersion: 1, mandatory: true, present: false },
+        { id: 'core.snapshot-restore', apiVersion: 1, mandatory: true },
+        { id: 'core.determinism', apiVersion: 1, mandatory: true },
+        { id: 'inspection.state', apiVersion: 1, mandatory: false },
+        { id: 'mutator.poke', apiVersion: 1, mandatory: false },
+      ],
+      required: [],
+    },
+    accuracy: chip8AccuracyDeclaration(),
+    quantum: {
+      definition: 'one nominal 60-per-second frame period',
+      hz: CHIP8_QUANTUM_HZ,
+      instructionBudget: CHIP8_INSTRUCTION_BUDGET,
+      timers: 'delay and sound timers tick once at quantum end',
+      inputSampling: 'one input frame per quantum',
+    },
+    video: { width: 64, height: 32, format: 'monochrome-1bit-per-pixel' },
+    audio: { ...CHIP8_AUDIO, tone: 'active for a quantum exactly when the sound timer is above zero after execution and the machine is not faulted' },
+    persistentStorage: {
+      present: false,
+      reason: 'classic CHIP-8 hardware has no persistent storage; the platform handshake declares absence for this core',
+    },
+    quirks: {
+      profile: 'vip',
+      supportedProfiles: ['vip'],
+      defaultProfile: 'vip',
+      values: { ...CHIP8_QUIRKS_VIP },
+    },
+    declarations: {
+      fontBase: CHIP8_FONT_BASE,
+      loadAddress: CHIP8_LOAD_ADDRESS,
+      eti660LoadAddress: 'unsupported',
+      machineCall0nnn: 'no-operation; machine-code calls unsupported',
+      drawHeightZero: 'draws nothing, sets vf to 0, still triggers display wait',
+      keyValueMasking: 'ex9e/exa1 key value and fx29 digit are the low nibble of vx',
+      simultaneousKeys: 'fx0a resolves to the lowest down key value',
+      memoryAddressWrap: 'all memory access addresses wrap modulo 4096',
+      powerOnState: 'registers and memory zero, never randomized',
+      writableInterpreterRegion: 'declared simplification: all 4096 bytes are writable ram, font included',
+      randomGenerator: RNG_ALGORITHM_ID,
+      randomDefaultSeed: CHIP8_DEFAULT_SEED,
+      randomSeedSupply: 'per-session assembly value recorded in session and snapshot headers',
+      faultModel: 'stack_overflow, stack_underflow, invalid_opcode; frozen machine, no partial effects, pc stays on the faulting instruction',
+      snapshotPhase: 'quantum-boundary only; mid-quantum snapshots are rejected',
+      snapshotCompleteness: 'complete; no core-private extension',
+      stateSchemaVersion: STATE_SCHEMA_VERSION,
+      errorSurface: 'thrown Error with a stable code string; rejected loads and restores do not mutate the machine',
+    },
+    determinism: {
+      guaranteed: true,
+      statement: 'same program image, same session configuration (profile, budget, seed), and same input masks produce identical state at every quantum boundary, across runs and across snapshot/restore. no wall clock, no host randomness, no rendering state is an input.',
+    },
+  };
+}
+
+function coreError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function lowestDownKey(mask) {
+  for (let key = 0; key < 16; key += 1) {
+    if ((mask >> key) & 1) return key;
+  }
+  return -1;
+}
+
+class Chip8Core {
+  constructor(config = {}) {
+    const profile = config.profile ?? 'vip';
+    if (profile !== 'vip') {
+      throw coreError('unsupported-profile', `unsupported quirk profile: ${profile} (slice zero ships vip only)`);
+    }
+    this.profile = profile;
+    this.quirks = { ...CHIP8_QUIRKS_VIP };
+    const seed = (config.seed ?? CHIP8_DEFAULT_SEED) >>> 0;
+    this.seed = seed === 0 ? CHIP8_DEFAULT_SEED : seed;
+    this.instructionBudget = CHIP8_INSTRUCTION_BUDGET;
+    this.romHash = null;
+    this.romSize = 0;
+    this.pendingInputMask = 0;
+    this.state = this.freshState();
+  }
+
+  freshState() {
+    const memory = new Uint8Array(4096);
+    memory.set(FONT_SPRITES, CHIP8_FONT_BASE);
+    return {
+      loaded: false,
+      memory,
+      registers: new Uint8Array(16),
+      indexRegister: 0,
+      programCounter: CHIP8_LOAD_ADDRESS,
+      stack: new Uint16Array(16),
+      stackDepth: 0,
+      delayTimer: 0,
+      soundTimer: 0,
+      display: new Uint8Array(2048),
+      rngState: this.seed,
+      quantumIndex: 0,
+      keyWait: { phase: 'not-waiting', destination: 0, capturedKey: 0 },
+      lastInputMask: 0,
+      fault: null,
+    };
+  }
+
+  declaration() {
+    return chip8Declaration();
+  }
+
+  loadMedia(bytes) {
+    if (!(bytes instanceof Uint8Array)) {
+      throw coreError('load-rejected', 'program image must be a Uint8Array');
+    }
+    if (bytes.length < 1 || bytes.length > CHIP8_MAX_PROGRAM_SIZE) {
+      throw coreError(
+        'load-rejected',
+        `program image must be 1 to ${CHIP8_MAX_PROGRAM_SIZE} bytes, got ${bytes.length}`,
+      );
+    }
+    const romHash = sha256Hex(bytes);
+    const state = this.freshState();
+    state.memory.set(bytes, CHIP8_LOAD_ADDRESS);
+    state.loaded = true;
+    this.state = state;
+    this.romHash = romHash;
+    this.romSize = bytes.length;
+    this.pendingInputMask = 0;
+    return { romHash, romSize: bytes.length, loadAddress: CHIP8_LOAD_ADDRESS };
+  }
+
+  setInputs(portId, values) {
+    if (portId !== 'keypad') {
+      throw coreError('undeclared-input', `undeclared input port: ${portId}`);
+    }
+    try {
+      this.pendingInputMask = keypadValuesToMask(values);
+    } catch (error) {
+      throw coreError('undeclared-input', error.message);
+    }
+  }
+
+  persistentStorageHandshake() {
+    return { present: false, bytes: null, dirty: false };
+  }
+
+  getState() {
+    return encodeMachineState(this.state, this.instructionBudget);
+  }
+
+  stateHash() {
+    return computeStateHash({
+      quirks: this.quirks,
+      instructionBudget: this.instructionBudget,
+      encodedState: this.getState(),
+    });
+  }
+
+  snapshot() {
+    return {
+      header: {
+        coreId: CHIP8_CORE_ID,
+        coreVersion: CHIP8_CORE_VERSION,
+        romHash: this.romHash,
+        romSize: this.romSize,
+        quantumIndex: this.state.quantumIndex,
+        inputManifestHash: CHIP8_INPUT_MANIFEST.hash,
+        stateSchemaVersion: STATE_SCHEMA_VERSION,
+        behavioralSpecVersion: BEHAVIORAL_SPEC_VERSION,
+        completeness: 'complete',
+        privateExtension: null,
+        timestamp: new Date().toISOString(),
+        profile: this.profile,
+        quirks: { ...this.quirks },
+        instructionBudget: this.instructionBudget,
+        fontBase: CHIP8_FONT_BASE,
+        loadAddress: CHIP8_LOAD_ADDRESS,
+        rngAlgorithm: RNG_ALGORITHM_ID,
+        seed: this.seed,
+      },
+      state: this.getState(),
+    };
+  }
+
+  restore(snapshot) {
+    try {
+      this.validateSnapshot(snapshot);
+      const decoded = decodeMachineState(snapshot.state, this.instructionBudget);
+      if (decoded.quantumIndex !== snapshot.header.quantumIndex) {
+        throw new Error('snapshot header quantumIndex does not match state quantumIndex');
+      }
+      this.state = decoded;
+      this.pendingInputMask = 0;
+    } catch (error) {
+      throw coreError('restore-rejected', error.message);
+    }
+  }
+
+  validateSnapshot(snapshot) {
+    if (snapshot === null || typeof snapshot !== 'object' || snapshot.header === undefined) {
+      throw new Error('snapshot must carry a header and state');
+    }
+    const header = snapshot.header;
+    const checks = [
+      ['stateSchemaVersion', header.stateSchemaVersion, STATE_SCHEMA_VERSION],
+      ['behavioralSpecVersion', header.behavioralSpecVersion, BEHAVIORAL_SPEC_VERSION],
+      ['profile', header.profile, this.profile],
+      ['instructionBudget', header.instructionBudget, this.instructionBudget],
+      ['fontBase', header.fontBase, CHIP8_FONT_BASE],
+      ['loadAddress', header.loadAddress, CHIP8_LOAD_ADDRESS],
+      ['rngAlgorithm', header.rngAlgorithm, RNG_ALGORITHM_ID],
+      ['seed', header.seed, this.seed],
+      ['inputManifestHash', header.inputManifestHash, CHIP8_INPUT_MANIFEST.hash],
+      ['completeness', header.completeness, 'complete'],
+      ['privateExtension', header.privateExtension, null],
+      ['romHash', header.romHash, this.romHash],
+      ['romSize', header.romSize, this.romSize],
+    ];
+    for (const [field, actual, expected] of checks) {
+      if (actual !== expected) {
+        throw new Error(`snapshot header mismatch: ${field}`);
+      }
+    }
+    for (const [quirk, value] of Object.entries(this.quirks)) {
+      if (header.quirks?.[quirk] !== value) {
+        throw new Error(`snapshot header mismatch: quirks.${quirk}`);
+      }
+    }
+    if (!this.state.loaded) {
+      throw new Error('no program loaded; load media before restoring a snapshot');
+    }
+  }
+
+  // declared optional mutator capability. pokes happen at quantum
+  // boundaries; the runtime records them as mutator events so replay
+  // stays honest.
+  pokeRegister(index, value) {
+    if (!Number.isInteger(index) || index < 0 || index > 15
+      || !Number.isInteger(value) || value < 0 || value > 255) {
+      throw coreError('poke-rejected', 'pokeRegister needs index 0..15 and value 0..255');
+    }
+    this.state.registers[index] = value;
+  }
+
+  pokeMemory(address, value) {
+    if (!Number.isInteger(address) || address < 0 || address > 4095
+      || !Number.isInteger(value) || value < 0 || value > 255) {
+      throw coreError('poke-rejected', 'pokeMemory needs address 0..4095 and value 0..255');
+    }
+    this.state.memory[address] = value;
+  }
+
+  advanceRandom() {
+    let state = this.state.rngState >>> 0;
+    state = (state ^ (state << 13)) >>> 0;
+    state = (state ^ (state >>> 17)) >>> 0;
+    state = (state ^ (state << 5)) >>> 0;
+    this.state.rngState = state;
+    return state >>> 24;
+  }
+
+  runQuantum() {
+    const state = this.state;
+    const mask = this.pendingInputMask & 0xffff;
+    state.lastInputMask = mask;
+    const quantumIndex = state.quantumIndex;
+
+    if (state.fault === null) {
+      const consumedByWait = this.applyKeyWaitAtQuantumStart(mask);
+      if (!consumedByWait) {
+        let budget = this.instructionBudget;
+        while (budget > 0) {
+          budget -= 1;
+          const outcome = this.executeInstruction(mask);
+          if (outcome !== 'continue') break;
+        }
+      }
+    }
+
+    const toneActive = state.fault === null && state.soundTimer > 0;
+    const frame = {
+      quantumIndex,
+      video: { width: 64, height: 32, format: 'monochrome-1bit-per-pixel', pixels: Uint8Array.from(state.display) },
+      audio: {
+        sampleRate: CHIP8_AUDIO.sampleRate,
+        channels: CHIP8_AUDIO.channels,
+        toneActive,
+        samples: this.renderAudioSamples(quantumIndex, toneActive),
+      },
+      fault: state.fault === null ? null : { ...state.fault },
+    };
+
+    if (state.fault === null) {
+      if (state.delayTimer > 0) state.delayTimer -= 1;
+      if (state.soundTimer > 0) state.soundTimer -= 1;
+    }
+    state.quantumIndex += 1;
+    return frame;
+  }
+
+  renderAudioSamples(quantumIndex, toneActive) {
+    const samples = new Float32Array(CHIP8_AUDIO.samplesPerQuantum);
+    if (!toneActive) return samples;
+    const startSample = quantumIndex * CHIP8_AUDIO.samplesPerQuantum;
+    for (let index = 0; index < samples.length; index += 1) {
+      const phase = ((startSample + index) * CHIP8_AUDIO.frequencyHz) / CHIP8_AUDIO.sampleRate;
+      samples[index] = (phase % 1) < 0.5 ? CHIP8_AUDIO.amplitude : -CHIP8_AUDIO.amplitude;
+    }
+    return samples;
+  }
+
+  // returns true when the whole quantum is consumed by waiting.
+  applyKeyWaitAtQuantumStart(mask) {
+    const wait = this.state.keyWait;
+    if (wait.phase === 'not-waiting') return false;
+    if (wait.phase === 'waiting-for-press') {
+      const key = lowestDownKey(mask);
+      if (key >= 0) {
+        wait.phase = 'waiting-for-release';
+        wait.capturedKey = key;
+      }
+      return true;
+    }
+    // waiting-for-release
+    if ((mask >> wait.capturedKey) & 1) return true;
+    this.state.registers[wait.destination] = wait.capturedKey;
+    this.state.keyWait = { phase: 'not-waiting', destination: 0, capturedKey: 0 };
+    this.state.programCounter = (this.state.programCounter + 2) & 0xfff;
+    return false;
+  }
+
+  faultMachine(code, pc, opcode) {
+    this.state.fault = { code, pc, opcode };
+    return 'fault';
+  }
+
+  // executes one instruction. returns 'continue', 'stall' (display
+  // wait or key-wait entry discards the rest of the budget), or
+  // 'fault'. operand values are read before any write; the flag vf is
+  // written last where an instruction defines one.
+  executeInstruction(mask) {
+    const state = this.state;
+    const pc = state.programCounter;
+    const opcode = (state.memory[pc] << 8) | state.memory[(pc + 1) & 0xfff];
+    const nnn = opcode & 0x0fff;
+    const nn = opcode & 0x00ff;
+    const n = opcode & 0x000f;
+    const x = (opcode >> 8) & 0x000f;
+    const y = (opcode >> 4) & 0x000f;
+    const vx = state.registers[x];
+    const vy = state.registers[y];
+    const next = (pc + 2) & 0xfff;
+    const skip = (pc + 4) & 0xfff;
+
+    switch (opcode >> 12) {
+      case 0x0: {
+        if (opcode === 0x00e0) {
+          state.display.fill(0);
+          state.programCounter = next;
+        } else if (opcode === 0x00ee) {
+          if (state.stackDepth === 0) return this.faultMachine('stack_underflow', pc, opcode);
+          state.stackDepth -= 1;
+          state.programCounter = state.stack[state.stackDepth];
+          state.stack[state.stackDepth] = 0;
+        } else {
+          state.programCounter = next;
+        }
+        return 'continue';
+      }
+      case 0x1:
+        state.programCounter = nnn;
+        return 'continue';
+      case 0x2: {
+        if (state.stackDepth === 16) return this.faultMachine('stack_overflow', pc, opcode);
+        state.stack[state.stackDepth] = next;
+        state.stackDepth += 1;
+        state.programCounter = nnn;
+        return 'continue';
+      }
+      case 0x3:
+        state.programCounter = vx === nn ? skip : next;
+        return 'continue';
+      case 0x4:
+        state.programCounter = vx !== nn ? skip : next;
+        return 'continue';
+      case 0x5:
+        if (n !== 0) return this.faultMachine('invalid_opcode', pc, opcode);
+        state.programCounter = vx === vy ? skip : next;
+        return 'continue';
+      case 0x6:
+        state.registers[x] = nn;
+        state.programCounter = next;
+        return 'continue';
+      case 0x7:
+        state.registers[x] = (vx + nn) & 0xff;
+        state.programCounter = next;
+        return 'continue';
+      case 0x8: {
+        switch (n) {
+          case 0x0:
+            state.registers[x] = vy;
+            break;
+          case 0x1:
+            state.registers[x] = vx | vy;
+            state.registers[0xf] = 0;
+            break;
+          case 0x2:
+            state.registers[x] = vx & vy;
+            state.registers[0xf] = 0;
+            break;
+          case 0x3:
+            state.registers[x] = vx ^ vy;
+            state.registers[0xf] = 0;
+            break;
+          case 0x4: {
+            const sum = vx + vy;
+            state.registers[x] = sum & 0xff;
+            state.registers[0xf] = sum > 255 ? 1 : 0;
+            break;
+          }
+          case 0x5:
+            state.registers[x] = (vx - vy) & 0xff;
+            state.registers[0xf] = vx >= vy ? 1 : 0;
+            break;
+          case 0x6:
+            state.registers[x] = vy >> 1;
+            state.registers[0xf] = vy & 1;
+            break;
+          case 0x7:
+            state.registers[x] = (vy - vx) & 0xff;
+            state.registers[0xf] = vy >= vx ? 1 : 0;
+            break;
+          case 0xe:
+            state.registers[x] = (vy << 1) & 0xff;
+            state.registers[0xf] = (vy >> 7) & 1;
+            break;
+          default:
+            return this.faultMachine('invalid_opcode', pc, opcode);
+        }
+        state.programCounter = next;
+        return 'continue';
+      }
+      case 0x9:
+        if (n !== 0) return this.faultMachine('invalid_opcode', pc, opcode);
+        state.programCounter = vx !== vy ? skip : next;
+        return 'continue';
+      case 0xa:
+        state.indexRegister = nnn;
+        state.programCounter = next;
+        return 'continue';
+      case 0xb:
+        state.programCounter = (nnn + state.registers[0]) & 0xfff;
+        return 'continue';
+      case 0xc:
+        state.registers[x] = this.advanceRandom() & nn;
+        state.programCounter = next;
+        return 'continue';
+      case 0xd: {
+        const startX = vx % 64;
+        const startY = vy % 32;
+        let collision = 0;
+        for (let row = 0; row < n; row += 1) {
+          const spriteByte = state.memory[(state.indexRegister + row) & 0xfff];
+          for (let column = 0; column < 8; column += 1) {
+            if ((spriteByte >> (7 - column)) & 1) {
+              const pixelX = (startX + column) % 64;
+              const pixelY = (startY + row) % 32;
+              const index = pixelY * 64 + pixelX;
+              if (state.display[index] === 1) collision = 1;
+              state.display[index] ^= 1;
+            }
+          }
+        }
+        state.registers[0xf] = collision;
+        state.programCounter = next;
+        return 'stall';
+      }
+      case 0xe: {
+        const keyDown = (mask >> (vx & 0x0f)) & 1;
+        if (nn === 0x9e) state.programCounter = keyDown ? skip : next;
+        else if (nn === 0xa1) state.programCounter = keyDown ? next : skip;
+        else return this.faultMachine('invalid_opcode', pc, opcode);
+        return 'continue';
+      }
+      case 0xf: {
+        switch (nn) {
+          case 0x07:
+            state.registers[x] = state.delayTimer;
+            state.programCounter = next;
+            return 'continue';
+          case 0x0a: {
+            const key = lowestDownKey(mask);
+            if (key >= 0) {
+              state.keyWait = { phase: 'waiting-for-release', destination: x, capturedKey: key };
+            } else {
+              state.keyWait = { phase: 'waiting-for-press', destination: x, capturedKey: 0 };
+            }
+            return 'stall';
+          }
+          case 0x15:
+            state.delayTimer = vx;
+            state.programCounter = next;
+            return 'continue';
+          case 0x18:
+            state.soundTimer = vx;
+            state.programCounter = next;
+            return 'continue';
+          case 0x1e:
+            state.indexRegister = (state.indexRegister + vx) & 0xffff;
+            state.programCounter = next;
+            return 'continue';
+          case 0x29:
+            state.indexRegister = CHIP8_FONT_BASE + 5 * (vx & 0x0f);
+            state.programCounter = next;
+            return 'continue';
+          case 0x33: {
+            state.memory[state.indexRegister & 0xfff] = Math.floor(vx / 100);
+            state.memory[(state.indexRegister + 1) & 0xfff] = Math.floor(vx / 10) % 10;
+            state.memory[(state.indexRegister + 2) & 0xfff] = vx % 10;
+            state.programCounter = next;
+            return 'continue';
+          }
+          case 0x55: {
+            for (let index = 0; index <= x; index += 1) {
+              state.memory[(state.indexRegister + index) & 0xfff] = state.registers[index];
+            }
+            state.indexRegister = (state.indexRegister + x + 1) & 0xffff;
+            state.programCounter = next;
+            return 'continue';
+          }
+          case 0x65: {
+            for (let index = 0; index <= x; index += 1) {
+              state.registers[index] = state.memory[(state.indexRegister + index) & 0xfff];
+            }
+            state.indexRegister = (state.indexRegister + x + 1) & 0xffff;
+            state.programCounter = next;
+            return 'continue';
+          }
+          default:
+            return this.faultMachine('invalid_opcode', pc, opcode);
+        }
+      }
+      default:
+        return this.faultMachine('invalid_opcode', pc, opcode);
+    }
+  }
+}
+
+// ----- src/runtime.js -----
+// public, frontend-agnostic runtime. no dom, no registry knowledge
+// beyond the resolved assembly handed to it. anyone can hand the
+// runtime a resolved assembly directly; the library/registry layer is
+// a convenient resolver, never a gatekeeper.
+//
+// session truth is the append-only event log: input frames and
+// mutator actions, in order, each stamped with the quantum index at
+// which it applies. snapshots are checkpoints, not the record.
+// replay is rom + session header + event log, bit-exact.
+
+
+const RUNTIME_API_VERSION = 1;
+
+function runtimeError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+// resolved assembly shape:
+// { coreId, coreVersion, profile, seed, inputManifest }
+// the input manifest declares the consumed subset; frames are encoded
+// from it and carry no unused fields.
+class Runtime {
+  constructor(assembly) {
+    if (assembly === null || typeof assembly !== 'object') {
+      throw runtimeError('bad-assembly', 'runtime needs a resolved assembly object');
+    }
+    if (assembly.coreId !== CHIP8_CORE_ID) {
+      throw runtimeError('bad-assembly', `unknown core in assembly: ${assembly.coreId}`);
+    }
+    if (assembly.coreVersion !== CHIP8_CORE_VERSION) {
+      throw runtimeError(
+        'bad-assembly',
+        `assembly pins core version ${assembly.coreVersion}, runtime carries ${CHIP8_CORE_VERSION}`,
+      );
+    }
+    this.assembly = {
+      coreId: assembly.coreId,
+      coreVersion: assembly.coreVersion,
+      profile: assembly.profile ?? 'vip',
+      seed: assembly.seed,
+      inputManifest: assembly.inputManifest ?? CHIP8_INPUT_MANIFEST,
+    };
+    if (this.assembly.inputManifest.hash !== CHIP8_INPUT_MANIFEST.hash) {
+      throw runtimeError('bad-assembly', 'assembly input manifest does not match the core declared subset');
+    }
+    this.core = new Chip8Core({ profile: this.assembly.profile, seed: this.assembly.seed });
+    this.eventLog = [];
+    this.romBytes = null;
+    this.romHash = null;
+  }
+
+  declaration() {
+    return this.core.declaration();
+  }
+
+  loadMedia(bytes) {
+    const result = this.core.loadMedia(bytes);
+    this.romBytes = Uint8Array.from(bytes);
+    this.romHash = result.romHash;
+    this.eventLog = [];
+    return result;
+  }
+
+  sessionHeader() {
+    return {
+      coreId: this.assembly.coreId,
+      coreVersion: this.assembly.coreVersion,
+      profile: this.assembly.profile,
+      seed: this.core.seed,
+      romHash: this.romHash,
+      romSize: this.romBytes === null ? 0 : this.romBytes.length,
+      inputManifestHash: this.assembly.inputManifest.hash,
+      inputManifest: {
+        port: this.assembly.inputManifest.port,
+        extension: this.assembly.inputManifest.extension,
+        fields: [...this.assembly.inputManifest.fields],
+        encoding: this.assembly.inputManifest.encoding,
+      },
+      stateSchemaVersion: STATE_SCHEMA_VERSION,
+      behavioralSpecVersion: BEHAVIORAL_SPEC_VERSION,
+      instructionBudget: this.core.instructionBudget,
+    };
+  }
+
+  // step one quantum. frame is either encoded frame bytes or a values
+  // object carrying only declared fields. the encoded frame is what
+  // the event log records.
+  step(frame) {
+    if (this.romBytes === null) {
+      throw runtimeError('no-media', 'load media before stepping the runtime');
+    }
+    const manifest = this.assembly.inputManifest;
+    const frameBytes = frame instanceof Uint8Array
+      ? Uint8Array.from(frame)
+      : encodeInputFrame(manifest, frame ?? {});
+    const values = decodeInputFrame(manifest, frameBytes);
+    const quantum = this.core.getState().quantumIndex;
+    this.core.setInputs(manifest.port, values);
+    const output = this.core.runQuantum();
+    this.eventLog.push({ type: 'input', quantum, frame: bytesToHex(frameBytes) });
+    return output;
+  }
+
+  // mutator actions apply at the current quantum boundary and are
+  // recorded in the event log, so replay and netplay honesty survives
+  // poking. supported actions: poke-register, poke-memory.
+  applyMutator(action) {
+    const quantum = this.core.getState().quantumIndex;
+    if (action.type === 'poke-register') {
+      this.core.pokeRegister(action.index, action.value);
+    } else if (action.type === 'poke-memory') {
+      this.core.pokeMemory(action.address, action.value);
+    } else {
+      throw runtimeError('bad-mutator', `unknown mutator action: ${action.type}`);
+    }
+    this.eventLog.push({ type: 'mutator', quantum, action: { ...action } });
+  }
+
+  snapshot() {
+    return this.core.snapshot();
+  }
+
+  restore(snapshot) {
+    this.core.restore(snapshot);
+  }
+
+  stateHash() {
+    return this.core.stateHash();
+  }
+
+  getState() {
+    return this.core.getState();
+  }
+
+  exportSession() {
+    return {
+      header: this.sessionHeader(),
+      events: this.eventLog.map((event) => JSON.parse(JSON.stringify(event))),
+      quantumCount: this.core.getState().quantumIndex,
+      finalStateHash: this.stateHash(),
+    };
+  }
+
+  // restore a previously exported session's event log after loading
+  // the same rom and restoring its snapshot (shell save/resume path).
+  importEventLog(events) {
+    if (!Array.isArray(events)) {
+      throw runtimeError('bad-session', 'event log must be an array');
+    }
+    this.eventLog = events.map((event) => JSON.parse(JSON.stringify(event)));
+  }
+
+  // replay a recorded session from rom + header + event log alone.
+  // returns the runtime at the end of the replay plus the state hash
+  // after every input quantum, for comparison against the recording.
+  static replay({ rom, header, events }) {
+    if (sha256Hex(rom) !== header.romHash) {
+      throw runtimeError('replay-rejected', 'rom hash does not match the session header');
+    }
+    const runtime = new Runtime({
+      coreId: header.coreId,
+      coreVersion: header.coreVersion,
+      profile: header.profile,
+      seed: header.seed,
+      inputManifest: CHIP8_INPUT_MANIFEST,
+    });
+    if (header.inputManifestHash !== CHIP8_INPUT_MANIFEST.hash) {
+      throw runtimeError('replay-rejected', 'input manifest hash does not match the declared subset');
+    }
+    runtime.loadMedia(rom);
+    const hashes = [];
+    for (const event of events) {
+      const currentQuantum = runtime.core.getState().quantumIndex;
+      if (event.quantum !== currentQuantum) {
+        throw runtimeError(
+          'replay-rejected',
+          `event quantum ${event.quantum} does not match replay quantum ${currentQuantum}`,
+        );
+      }
+      if (event.type === 'input') {
+        runtime.step(hexToBytes(event.frame));
+        hashes.push(runtime.stateHash());
+      } else if (event.type === 'mutator') {
+        runtime.applyMutator(event.action);
+      } else {
+        throw runtimeError('replay-rejected', `unknown event type: ${event.type}`);
+      }
+    }
+    return { runtime, hashes, finalStateHash: runtime.stateHash() };
+  }
+}
+
+function defaultRuntimeAssembly(seed) {
+  return {
+    coreId: CHIP8_CORE_ID,
+    coreVersion: CHIP8_CORE_VERSION,
+    profile: 'vip',
+    seed,
+    inputManifest: CHIP8_INPUT_MANIFEST,
+  };
+}
+
+// ----- fixtures/fixture-rom.js -----
+// generated by tools/make-fixture.mjs; do not edit by hand.
+// hand-authored corebump fixture rom: draws a sprite, moves it with
+// keys 4/6/2/8, counts key presses, uses timers and cxnn random.
+// no copyrighted rom material.
+const FIXTURE_ROM_ID = 'corebump.fixture.chip8';
+const FIXTURE_ROM_BYTES = Uint8Array.from([0, 224, 96, 10, 97, 8, 98, 0, 195, 255, 100, 10, 244, 24, 162, 84, 208, 21, 244, 10, 114, 1, 52, 4, 18, 30, 112, 254, 18, 52, 52, 6, 18, 38, 112, 2, 18, 52, 52, 2, 18, 46, 113, 254, 18, 52, 52, 8, 18, 52, 113, 2, 0, 224, 162, 84, 208, 21, 244, 41, 101, 50, 102, 8, 213, 101, 199, 255, 162, 89, 242, 85, 104, 3, 248, 21, 249, 7, 57, 0, 18, 76, 18, 18, 60, 66, 129, 66, 60, 0, 0, 0, 0]);
+const FIXTURE_ADDRESSES = {
+  "sprite": 596,
+  "storage": 601,
+  "xStorage": 601,
+  "yStorage": 602,
+  "counterStorage": 603
+};
+
+// ----- src/atlas.js -----
+// inspection atlas: data packs (no code) that say where to look in a
+// running machine. every entry carries both pointers: the machine
+// address (hardware truth, stable across cores) and the state-schema
+// path (works on snapshots offline and across first-party cores).
+// disagreement between the pointers is detectable by verification
+// replay, which tests/atlas.test.mjs performs for the fixture pack.
+//
+// bundled entries require observe + poke. this entry is observe+poke
+// through the state-schema path (registers[0] is the live x position;
+// poking it moves the sprite on the next redraw) and observe through
+// the machine address (the fixture stores x there every redraw; the
+// stored byte is overwritten by the program, so poking the address
+// alone does not move the sprite, and the entry says so).
+
+
+const FIXTURE_ATLAS_PACK = {
+  id: 'corebump.atlas.fixture',
+  version: 1,
+  kind: 'data-pack',
+  romId: FIXTURE_ROM_ID,
+  romHash: sha256Hex(FIXTURE_ROM_BYTES),
+  provenance: {
+    layer: 'bundled',
+    source: 'hand-authored fixture rom; addresses known by construction from tools/make-fixture.mjs',
+  },
+  entries: [
+    {
+      id: 'fixture.sprite-x',
+      label: 'fixture sprite x position',
+      machineAddress: FIXTURE_ADDRESSES.xStorage,
+      stateSchemaPath: 'registers[0]',
+      type: 'byte',
+      claim: 'the fixture sprite x coordinate. keys 4 and 6 move it by 2 per press-and-release; the program stores it to the machine address every redraw, so both pointers agree after each redraw.',
+      verification: {
+        observe: 'replay the deterministic input script; the value transitions 10 -> 20 in steps of 2 as keys 4/6 land, and both pointers agree at redraw boundaries',
+        poke: 'poke registers[0] through the mutator capability; the next redraw draws and stores the poked x',
+        fidelity: 'observe-and-poke via state-schema path; observe-only via machine address (program overwrites the stored byte each redraw)',
+      },
+    },
+    {
+      id: 'fixture.key-counter',
+      label: 'fixture key press counter',
+      machineAddress: FIXTURE_ADDRESSES.counterStorage,
+      stateSchemaPath: 'registers[2]',
+      type: 'byte',
+      claim: 'count of completed key press-and-release cycles; stored to the machine address every redraw.',
+      verification: {
+        observe: 'replay the deterministic input script; the counter reaches 10 after ten press-and-release cycles',
+        poke: 'poke registers[2] through the mutator capability; the next redraw stores the poked count',
+        fidelity: 'observe-and-poke via state-schema path; observe-only via machine address',
+      },
+    },
+  ],
+};
+
+// resolve a state-schema path against an encoded state object (the
+// shape core.getState() and snapshot.state carry). supports dotted
+// fields, registers[n] style indexing, and memory[address] through
+// the base64 decode.
+function resolveStateSchemaPath(encodedState, path) {
+  const parts = path.split('.');
+  let value = encodedState;
+  for (const part of parts) {
+    const match = /^([a-zA-Z]+)(?:\[(0x[0-9a-fA-F]+|\d+)\])?$/.exec(part);
+    if (!match) throw new Error(`bad state-schema path: ${path}`);
+    const [, field, indexText] = match;
+    if (field === 'memory' && indexText !== undefined) {
+      value = base64ToBytes(value.memory)[Number(indexText)];
+    } else if (indexText !== undefined) {
+      value = value[field][Number(indexText)];
+    } else {
+      value = value[field];
+    }
+    if (value === undefined) throw new Error(`state-schema path not present: ${path}`);
+  }
+  return value;
+}
+
+function readAtlasEntryFromState(encodedState, entry) {
+  return {
+    id: entry.id,
+    label: entry.label,
+    machineAddress: entry.machineAddress,
+    machineValue: base64ToBytes(encodedState.memory)[entry.machineAddress],
+    stateSchemaPath: entry.stateSchemaPath,
+    stateSchemaValue: resolveStateSchemaPath(encodedState, entry.stateSchemaPath),
+  };
+}
+
+// live inspection: read both pointers from a running core/runtime.
+function readAtlasEntryLive(machine, entry) {
+  return readAtlasEntryFromState(machine.getState(), entry);
+}
+
+// offline inspection: read both pointers from a snapshot alone.
+function readAtlasEntryFromSnapshot(snapshot, entry) {
+  return readAtlasEntryFromState(snapshot.state, entry);
+}
+
+// ----- src/assembly.js -----
+// default assembly profile: the curated, versioned manifest of
+// first-party components bundled for offline and enabled out of the
+// box. shipped in package, included in the bundle, and enabled in the
+// active profile are three distinct states; the default profile has
+// all three true for every component. the profile is inspectable as a
+// list (the shell displays it) and assembly is reproducible from it.
+// first-party components use the same public api as everyone else and
+// are pre-granted exactly their declared permissions here.
+
+
+const DEFAULT_ASSEMBLY_PROFILE = {
+  id: 'corebump.default',
+  version: 1,
+  kind: 'assembly-profile',
+  core: {
+    id: CHIP8_CORE_ID,
+    version: CHIP8_CORE_VERSION,
+    profile: 'vip',
+    seed: CHIP8_DEFAULT_SEED,
+  },
+  inputManifest: {
+    port: CHIP8_INPUT_MANIFEST.port,
+    extension: CHIP8_INPUT_MANIFEST.extension,
+    fields: [...CHIP8_INPUT_MANIFEST.fields],
+    hash: CHIP8_INPUT_MANIFEST.hash,
+  },
+  components: [
+    {
+      id: CHIP8_CORE_ID,
+      kind: 'core',
+      version: CHIP8_CORE_VERSION,
+      permissions: [],
+      shipped: true,
+      included: true,
+      enabled: true,
+    },
+    {
+      id: 'corebump.runtime',
+      kind: 'runtime',
+      version: RUNTIME_API_VERSION,
+      permissions: [],
+      shipped: true,
+      included: true,
+      enabled: true,
+    },
+    {
+      id: 'corebump.shell',
+      kind: 'shell',
+      version: 1,
+      permissions: ['storage'],
+      shipped: true,
+      included: true,
+      enabled: true,
+    },
+    {
+      id: 'corebump.control-surface.touch-keypad',
+      kind: 'control-surface',
+      version: 1,
+      permissions: [],
+      shipped: true,
+      included: true,
+      enabled: true,
+    },
+    {
+      id: 'corebump.control-surface.keyboard-keypad',
+      kind: 'control-surface',
+      version: 1,
+      permissions: [],
+      shipped: true,
+      included: true,
+      enabled: true,
+    },
+    {
+      id: FIXTURE_ATLAS_PACK.id,
+      kind: 'data-pack',
+      version: FIXTURE_ATLAS_PACK.version,
+      permissions: [],
+      shipped: true,
+      included: true,
+      enabled: true,
+    },
+    {
+      id: 'corebump.fixture.chip8',
+      kind: 'media',
+      version: 1,
+      permissions: [],
+      shipped: true,
+      included: true,
+      enabled: true,
+      note: 'hand-authored fixture rom, rights clean, bundled so the offline file plays before any rom is dragged in',
+    },
+  ],
+};
+
+// resolve an assembly profile into the resolved assembly the runtime
+// accepts. the runtime itself knows nothing about profiles or
+// registries beyond this object.
+function runtimeAssemblyFromProfile(profile, seedOverride) {
+  return {
+    coreId: profile.core.id,
+    coreVersion: profile.core.version,
+    profile: profile.core.profile,
+    seed: seedOverride ?? profile.core.seed,
+    inputManifest: CHIP8_INPUT_MANIFEST,
+  };
+}
+
+// ----- src/shell.js -----
+// plain dom shell wrapping the runtime: canvas rendering, keyboard
+// and touch control surfaces translating into keypad frames, drag and
+// drop rom loading, localstorage save/resume, accuracy and atlas
+// inspection panels. the shell owns storage and pacing; the core and
+// runtime know nothing about the dom.
+//
+// save/resume honesty note: chip-8 declares no persistent storage, so
+// the shell save is rom bytes + snapshot + session event log in local
+// storage, namespaced by rom hash. that is a shell library feature
+// built on the snapshot capability, not a persistent-storage
+// handshake, and it is labeled as such in the ui.
+
+
+// keyboard control surface: physical rows map onto the keypad layout
+// 123c / 456d / 789e / a0bf. translation happens before the input
+// frame exists; frames carry keypad values only.
+const KEYBOARD_CODE_TO_KEY = {
+  Digit1: 0x1, Digit2: 0x2, Digit3: 0x3, Digit4: 0xc,
+  KeyQ: 0x4, KeyW: 0x5, KeyE: 0x6, KeyR: 0xd,
+  KeyA: 0x7, KeyS: 0x8, KeyD: 0x9, KeyF: 0xe,
+  KeyZ: 0xa, KeyX: 0x0, KeyC: 0xb, KeyV: 0xf,
+};
+
+function keyboardCodeToKey(code) {
+  return Object.prototype.hasOwnProperty.call(KEYBOARD_CODE_TO_KEY, code)
+    ? KEYBOARD_CODE_TO_KEY[code]
+    : null;
+}
+
+// base pad translation: a declared subset of base pad fields maps
+// onto keypad values. unmapped base pad fields are ignored by this
+// surface and never enter a frame.
+const BASE_PAD_TO_KEYPAD = {
+  'dpad.up': 0x2,
+  'dpad.down': 0x8,
+  'dpad.left': 0x4,
+  'dpad.right': 0x6,
+  'face.1': 0x5,
+  'face.2': 0x0,
+  'face.3': 0xa,
+  'face.4': 0xb,
+  start: 0xf,
+  select: 0xe,
+};
+
+function translateBasePadToMask(basePadState) {
+  let mask = 0;
+  for (const [field, key] of Object.entries(BASE_PAD_TO_KEYPAD)) {
+    if (basePadState[field]) mask |= 1 << key;
+  }
+  return mask;
+}
+
+// touch control surface: a 4 by 4 keypad in the physical layout.
+// taps translate into the same keypad mask keyboard input produces.
+const TOUCH_KEYPAD_LAYOUT = [
+  [0x1, 0x2, 0x3, 0xc],
+  [0x4, 0x5, 0x6, 0xd],
+  [0x7, 0x8, 0x9, 0xe],
+  [0xa, 0x0, 0xb, 0xf],
+];
+
+function createTouchKeypadState() {
+  const state = {
+    mask: 0,
+    press(key) {
+      if (!Number.isInteger(key) || key < 0 || key > 15) throw new Error(`bad touch key: ${key}`);
+      state.mask |= 1 << key;
+    },
+    release(key) {
+      if (!Number.isInteger(key) || key < 0 || key > 15) throw new Error(`bad touch key: ${key}`);
+      state.mask &= ~(1 << key);
+    },
+    clear() {
+      state.mask = 0;
+    },
+  };
+  return state;
+}
+
+const SHELL_SAVE_LATEST_KEY = 'corebump.save.latest';
+
+function shellSaveKey(romHash) {
+  return `corebump.save.${romHash}`;
+}
+
+function saveSessionToStorage(storage, { romBytes, romName, snapshot, session }) {
+  const record = {
+    version: 1,
+    romName: romName ?? 'rom.ch8',
+    romHash: session.header.romHash,
+    romBase64: bytesToBase64(romBytes),
+    snapshot,
+    session,
+  };
+  storage.setItem(shellSaveKey(record.romHash), JSON.stringify(record));
+  storage.setItem(SHELL_SAVE_LATEST_KEY, record.romHash);
+  return record;
+}
+
+function loadSessionFromStorage(storage) {
+  const romHash = storage.getItem(SHELL_SAVE_LATEST_KEY);
+  if (!romHash) return null;
+  const text = storage.getItem(shellSaveKey(romHash));
+  if (!text) return null;
+  const record = JSON.parse(text);
+  if (record.version !== 1 || typeof record.romBase64 !== 'string' || !record.snapshot || !record.session) {
+    throw new Error('saved session record is malformed');
+  }
+  return { ...record, romBytes: base64ToBytes(record.romBase64) };
+}
+
+function clearSavedSession(storage) {
+  const romHash = storage.getItem(SHELL_SAVE_LATEST_KEY);
+  if (romHash) storage.removeItem(shellSaveKey(romHash));
+  storage.removeItem(SHELL_SAVE_LATEST_KEY);
+}
+
+function shellElement(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function createShell(root, options = {}) {
+  const storage = options.storage
+    ?? (typeof localStorage !== 'undefined' ? localStorage : null);
+  const profile = options.profile ?? DEFAULT_ASSEMBLY_PROFILE;
+  const accuracy = chip8AccuracyDeclaration();
+
+  let runtime = null;
+  let romBytes = null;
+  let romName = null;
+  let running = false;
+  let keyboardMask = 0;
+  const touch = createTouchKeypadState();
+  let audioContext = null;
+  let nextAudioTime = 0;
+  let lastSavedSnapshot = null;
+
+  root.textContent = '';
+  const title = shellElement('h1', null, 'corebump');
+  const subtitle = shellElement(
+    'p',
+    'corebump-subtitle',
+    `chip-8 core, vip quirk profile, accuracy tier: ${accuracy.derivedTier} (weakest area wins; per-area labels below)`,
+  );
+  const canvas = shellElement('canvas', 'corebump-canvas');
+  canvas.width = 64;
+  canvas.height = 32;
+  const status = shellElement('p', 'corebump-status', 'drag a .ch8 rom in, or load the bundled fixture rom.');
+  const controls = shellElement('div', 'corebump-controls');
+  const fileInput = shellElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = '.ch8';
+  const fixtureButton = shellElement('button', null, 'load fixture rom');
+  const pauseButton = shellElement('button', null, 'pause');
+  const stepButton = shellElement('button', null, 'step one quantum');
+  const saveButton = shellElement('button', null, 'save to local storage');
+  const resumeButton = shellElement('button', null, 'resume saved session');
+  const clearButton = shellElement('button', null, 'clear saved session');
+  controls.append(fileInput, fixtureButton, pauseButton, stepButton, saveButton, resumeButton, clearButton);
+  const keyboardHint = shellElement(
+    'p',
+    'corebump-hint',
+    'keyboard keypad rows: 1234 / qwer / asdf / zxcv map to 123c / 456d / 789e / a0bf. fixture rom: 4/6 move x, 2/8 move y, any key counts.',
+  );
+
+  const touchGrid = shellElement('div', 'corebump-touch');
+  for (const row of TOUCH_KEYPAD_LAYOUT) {
+    for (const key of row) {
+      const button = shellElement('button', 'corebump-touch-key', key.toString(16));
+      button.type = 'button';
+      const press = (event) => {
+        event.preventDefault();
+        ensureAudio();
+        touch.press(key);
+        button.classList.add('corebump-touch-down');
+      };
+      const release = (event) => {
+        event.preventDefault();
+        touch.release(key);
+        button.classList.remove('corebump-touch-down');
+      };
+      button.addEventListener('pointerdown', press);
+      button.addEventListener('pointerup', release);
+      button.addEventListener('pointerleave', release);
+      button.addEventListener('pointercancel', release);
+      touchGrid.append(button);
+    }
+  }
+
+  const accuracyPanel = shellElement('section', 'corebump-panel');
+  accuracyPanel.append(shellElement('h2', null, `accuracy: derived tier ${accuracy.derivedTier}`));
+  const accuracyList = shellElement('ul');
+  for (const area of accuracy.areas) {
+    accuracyList.append(shellElement(
+      'li',
+      null,
+      `${area.id}: ${area.effectiveLabel} — ${area.evidence}`,
+    ));
+  }
+  accuracyList.append(shellElement(
+    'li',
+    null,
+    `playability (separate field): ${accuracy.playability.label} — ${accuracy.playability.evidence}`,
+  ));
+  accuracyPanel.append(accuracyList);
+
+  const atlasPanel = shellElement('section', 'corebump-panel');
+  atlasPanel.append(shellElement('h2', null, 'inspection atlas (fixture data pack)'));
+  const atlasLive = shellElement('ul');
+  const atlasSaved = shellElement('p', null, 'snapshot values: none saved yet this visit.');
+  atlasPanel.append(atlasLive, atlasSaved);
+
+  const assemblyPanel = shellElement('section', 'corebump-panel');
+  assemblyPanel.append(shellElement(
+    'h2',
+    null,
+    `default assembly profile ${profile.id} v${profile.version}`,
+  ));
+  const assemblyList = shellElement('ul');
+  for (const component of profile.components) {
+    assemblyList.append(shellElement(
+      'li',
+      null,
+      `${component.id} (${component.kind} v${component.version}) permissions: ${component.permissions.join(', ') || 'none'}`,
+    ));
+  }
+  assemblyPanel.append(assemblyList);
+
+  root.append(title, subtitle, canvas, status, controls, keyboardHint, touchGrid, accuracyPanel, atlasPanel, assemblyPanel);
+  const context2d = canvas.getContext('2d');
+
+  function setStatus(text) {
+    status.textContent = text;
+  }
+
+  function render(frame) {
+    context2d.fillStyle = '#101418';
+    context2d.fillRect(0, 0, 64, 32);
+    context2d.fillStyle = '#e8f0e8';
+    for (let y = 0; y < 32; y += 1) {
+      for (let x = 0; x < 64; x += 1) {
+        if (frame.video.pixels[y * 64 + x]) context2d.fillRect(x, y, 1, 1);
+      }
+    }
+  }
+
+  function updateAtlasPanel() {
+    atlasLive.textContent = '';
+    if (!runtime) {
+      atlasLive.append(shellElement('li', null, 'no rom loaded.'));
+      return;
+    }
+    for (const entry of FIXTURE_ATLAS_PACK.entries) {
+      const live = readAtlasEntryLive(runtime, entry);
+      atlasLive.append(shellElement(
+        'li',
+        null,
+        `${entry.label}: machine 0x${entry.machineAddress.toString(16)} = ${live.machineValue}, ${entry.stateSchemaPath} = ${live.stateSchemaValue}`,
+      ));
+    }
+  }
+
+  function ensureAudio() {
+    if (audioContext || typeof AudioContext === 'undefined') return;
+    audioContext = new AudioContext();
+    nextAudioTime = audioContext.currentTime;
+  }
+
+  function playAudio(frame) {
+    if (!audioContext || !frame.audio.toneActive) return;
+    const buffer = audioContext.createBuffer(1, frame.audio.samples.length, frame.audio.sampleRate);
+    buffer.copyToChannel(frame.audio.samples, 0);
+    const source = audioContext.createBufferSource();
+    source.buffer = buffer;
+    source.connect(audioContext.destination);
+    nextAudioTime = Math.max(nextAudioTime, audioContext.currentTime);
+    source.start(nextAudioTime);
+    nextAudioTime += frame.audio.samples.length / frame.audio.sampleRate;
+  }
+
+  function currentMask() {
+    return (keyboardMask | touch.mask) & 0xffff;
+  }
+
+  function stepOnce() {
+    if (!runtime) return null;
+    const frame = runtime.step(keypadMaskToValues(currentMask()));
+    render(frame);
+    playAudio(frame);
+    updateAtlasPanel();
+    if (frame.fault) {
+      running = false;
+      pauseButton.textContent = 'resume';
+      setStatus(`fault: ${frame.fault.code} at pc 0x${frame.fault.pc.toString(16)}, opcode 0x${frame.fault.opcode.toString(16)}. load a rom or resume a save to continue.`);
+    }
+    return frame;
+  }
+
+  function loadRomBytes(bytes, name) {
+    ensureAudio();
+    runtime = new Runtime(runtimeAssemblyFromProfile(profile));
+    const result = runtime.loadMedia(bytes);
+    romBytes = Uint8Array.from(bytes);
+    romName = name ?? 'rom.ch8';
+    running = true;
+    pauseButton.textContent = 'pause';
+    render({
+      video: { pixels: new Uint8Array(2048) },
+    });
+    updateAtlasPanel();
+    setStatus(`loaded ${romName} (${result.romSize} bytes, rom hash ${result.romHash.slice(0, 12)}…). playing.`);
+    return result;
+  }
+
+  function save() {
+    if (!runtime || !romBytes) {
+      setStatus('nothing to save: load a rom first.');
+      return null;
+    }
+    if (!storage) {
+      setStatus('local storage is unavailable in this browser context.');
+      return null;
+    }
+    const snapshot = runtime.snapshot();
+    const session = runtime.exportSession();
+    const record = saveSessionToStorage(storage, { romBytes, romName, snapshot, session });
+    lastSavedSnapshot = snapshot;
+    const savedValues = FIXTURE_ATLAS_PACK.entries.map((entry) => {
+      const reading = readAtlasEntryFromSnapshot(snapshot, entry);
+      return `${entry.label}: machine = ${reading.machineValue}, ${entry.stateSchemaPath} = ${reading.stateSchemaValue}`;
+    });
+    atlasSaved.textContent = `snapshot values at quantum ${snapshot.header.quantumIndex}: ${savedValues.join('; ')}`;
+    setStatus(`saved ${romName} at quantum ${snapshot.header.quantumIndex} to local storage (rom + snapshot + event log; chip-8 itself has no persistent storage). close and reopen this file, then resume.`);
+    return record;
+  }
+
+  function resume() {
+    if (!storage) {
+      setStatus('local storage is unavailable in this browser context.');
+      return false;
+    }
+    const record = loadSessionFromStorage(storage);
+    if (!record) {
+      setStatus('no saved session in local storage.');
+      return false;
+    }
+    ensureAudio();
+    runtime = new Runtime(runtimeAssemblyFromProfile(profile, record.session.header.seed));
+    runtime.loadMedia(record.romBytes);
+    runtime.restore(record.snapshot);
+    runtime.importEventLog(record.session.events);
+    romBytes = record.romBytes;
+    romName = record.romName;
+    lastSavedSnapshot = record.snapshot;
+    running = true;
+    pauseButton.textContent = 'pause';
+    updateAtlasPanel();
+    setStatus(`resumed ${romName} at quantum ${record.snapshot.header.quantumIndex} from local storage.`);
+    return true;
+  }
+
+  fixtureButton.addEventListener('click', () => loadRomBytes(FIXTURE_ROM_BYTES, 'fixture.ch8'));
+  pauseButton.addEventListener('click', () => {
+    running = !running;
+    pauseButton.textContent = running ? 'pause' : 'resume';
+  });
+  stepButton.addEventListener('click', () => {
+    running = false;
+    pauseButton.textContent = 'resume';
+    stepOnce();
+  });
+  saveButton.addEventListener('click', save);
+  resumeButton.addEventListener('click', resume);
+  clearButton.addEventListener('click', () => {
+    if (storage) clearSavedSession(storage);
+    setStatus('saved session cleared.');
+  });
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    if (!file) return;
+    loadRomBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+  });
+  root.addEventListener('dragover', (event) => event.preventDefault());
+  root.addEventListener('drop', async (event) => {
+    event.preventDefault();
+    const file = event.dataTransfer?.files?.[0];
+    if (!file) return;
+    loadRomBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+  });
+  window.addEventListener('keydown', (event) => {
+    const key = keyboardCodeToKey(event.code);
+    if (key === null || event.repeat) return;
+    ensureAudio();
+    keyboardMask |= 1 << key;
+  });
+  window.addEventListener('keyup', (event) => {
+    const key = keyboardCodeToKey(event.code);
+    if (key === null) return;
+    keyboardMask &= ~(1 << key);
+  });
+
+  let lastTimestamp = null;
+  let accumulator = 0;
+  function animationFrame(timestamp) {
+    if (lastTimestamp === null) lastTimestamp = timestamp;
+    accumulator += Math.min(timestamp - lastTimestamp, 250);
+    lastTimestamp = timestamp;
+    if (running && runtime) {
+      let quanta = Math.floor(accumulator / (1000 / 60));
+      accumulator -= quanta * (1000 / 60);
+      quanta = Math.min(quanta, 5);
+      for (let index = 0; index < quanta; index += 1) stepOnce();
+    } else {
+      accumulator = 0;
+    }
+    requestAnimationFrame(animationFrame);
+  }
+  requestAnimationFrame(animationFrame);
+
+  updateAtlasPanel();
+  // offline resume path: a saved session from a previous visit is
+  // resumed on open so save, close, reopen, resume is one flow.
+  if (storage && storage.getItem(SHELL_SAVE_LATEST_KEY)) {
+    try {
+      resume();
+    } catch (error) {
+      setStatus(`saved session could not be resumed: ${error.message}`);
+    }
+  }
+
+  return {
+    loadRomBytes,
+    save,
+    resume,
+    stepOnce,
+    setRunning(value) {
+      running = Boolean(value);
+    },
+    getRuntime() {
+      return runtime;
+    },
+    getLastSavedSnapshot() {
+      return lastSavedSnapshot;
+    },
+  };
+}
+
+
+// ----- bundle boot -----
+globalThis.corebump = {
+  Chip8Core,
+  Runtime,
+  createShell,
+  chip8Declaration,
+  DEFAULT_ASSEMBLY_PROFILE,
+  FIXTURE_ROM_BYTES,
+  FIXTURE_ATLAS_PACK,
+};
+if (typeof document !== 'undefined') {
+  const corebumpRoot = document.getElementById('corebump-root');
+  if (corebumpRoot) createShell(corebumpRoot);
+}
+
+</script>
+</body>
+</html>
