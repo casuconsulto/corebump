@@ -1,0 +1,2212 @@
+// game boy (dmg) core, slice 1. built from the reader-side behavioral
+// spec (version 1, commit 9aa2bbe) and the corebump platform spec
+// only, under the formal two-team clean-room process. implements
+// exactly the mandatory core subset, plus two declared optional
+// capabilities (inspection state/memory, mutator poke) that
+// first-party tooling uses through the same public api as everyone
+// else. no reference emulator code was read or fetched.
+//
+// declared implementer choices (the spec's open choices, each also
+// declared in the manifest):
+// - audio: 48000hz stereo, point sampling at m-cycle granularity,
+//   centered-unipolar-v1 mapping, no resampling filter, no dc or
+//   high-pass modeling.
+// - snapshot encoding, pixel packing, fault code, hashes, and the
+//   sample accumulator representation: see gameboy-state-schema.js.
+// - snapshots: quantum-boundary only.
+// - error surface: thrown Error objects with a stable `code` string
+//   (load-rejected, restore-rejected, undeclared-input, and friends).
+//   rejected loads and restores never mutate the machine and name
+//   their reason.
+// - cartridge title display: the shell may surface the header title;
+//   non-printable bytes render as question marks, bytes after the
+//   first zero are ignored.
+// - subsystem advance granularity: per m-cycle, with timer, serial,
+//   sequencer, and picture events resolved inside the m-cycle where
+//   the spec makes them observable at instruction boundaries.
+// - quantum boundary: an instruction (or interrupt dispatch) that
+//   would straddle the 70224 t-cycle boundary is deferred whole to
+//   the next quantum and idle m-cycles fill the boundary, so every
+//   quantum is exactly one frame and every snapshot sits at
+//   scanline 0 dot 0. declared in the accuracy declaration.
+// - spec defects resolved as declared choices, logged for a reader
+//   revision: the nr10 read mask in the spec table (0x80) contradicts
+//   its own boot read-back value (0x80) under the stated read rule;
+//   this core uses the readable-bits mask 0x7f, which reproduces the
+//   boot table. stop has no stated duration; this core uses one
+//   m-cycle. halt-bug state may be pending at a quantum boundary
+//   when halt ends exactly on it, so the schema carries it as a real
+//   field rather than canonically false.
+
+import { gameboyAccuracyDeclaration } from './accuracy.js';
+import { sha256Hex } from './hash.js';
+import {
+  GAMEBOY_FIELDS,
+  GAMEBOY_INPUT_MANIFEST,
+  gameboyValuesToMask,
+} from './input.js';
+import {
+  GAMEBOY_AUDIO_MAPPING_ID,
+  GAMEBOY_AUDIO_SAMPLE_RATE,
+  GAMEBOY_BEHAVIORAL_SPEC_VERSION,
+  GAMEBOY_QUANTUM_T_CYCLES,
+  GAMEBOY_STATE_SCHEMA_VERSION,
+  GAMEBOY_SYSTEM_CLOCK_HZ,
+  computeGameboyStateHash,
+  decodeGameboyState,
+  encodeGameboyState,
+  gameboyChannelDacOn,
+  gameboyModeForState,
+} from './gameboy-state-schema.js';
+
+export const GAMEBOY_CORE_ID = 'corebump.gameboy';
+export const GAMEBOY_CORE_VERSION = '0.1.0';
+export const GAMEBOY_QUANTUM_HZ = GAMEBOY_SYSTEM_CLOCK_HZ / GAMEBOY_QUANTUM_T_CYCLES;
+export const GAMEBOY_VIDEO = {
+  width: 160,
+  height: 144,
+  format: 'shade-index-2bit-per-pixel',
+  shades: 4,
+  paletteRgb: [
+    [232, 240, 232],
+    [160, 176, 160],
+    [88, 104, 88],
+    [16, 20, 24],
+  ],
+};
+export const GAMEBOY_AUDIO = {
+  sampleRate: GAMEBOY_AUDIO_SAMPLE_RATE,
+  channels: 2,
+  mapping: GAMEBOY_AUDIO_MAPPING_ID,
+  sampling: 'point sampling of channel amplitudes at m-cycle granularity, interleaved stereo',
+};
+
+const GAMEBOY_CARTRIDGE_TYPES = {
+  0x00: { name: 'rom-only', ram: false, battery: false },
+  0x01: { name: 'MBC1', ram: false, battery: false },
+  0x02: { name: 'MBC1+RAM', ram: true, battery: false },
+  0x03: { name: 'MBC1+RAM+BATTERY', ram: true, battery: true },
+};
+
+// named rejections for controllers outside this slice. naming the
+// controller is required behavior; the core never runs one of these
+// as if it were MBC1 or rom-only.
+const GAMEBOY_UNSUPPORTED_CONTROLLERS = {
+  0x05: 'MBC2', 0x06: 'MBC2+BATTERY',
+  0x08: 'ROM+RAM', 0x09: 'ROM+RAM+BATTERY',
+  0x0b: 'MMM01', 0x0c: 'MMM01+RAM', 0x0d: 'MMM01+RAM+BATTERY',
+  0x0f: 'MBC3+TIMER+BATTERY', 0x10: 'MBC3+TIMER+RAM+BATTERY',
+  0x11: 'MBC3', 0x12: 'MBC3+RAM', 0x13: 'MBC3+RAM+BATTERY',
+  0x19: 'MBC5', 0x1a: 'MBC5+RAM', 0x1b: 'MBC5+RAM+BATTERY',
+  0x1c: 'MBC5+RUMBLE', 0x1d: 'MBC5+RUMBLE+RAM',
+  0x1e: 'MBC5+RUMBLE+RAM+BATTERY',
+  0x20: 'MBC6', 0x22: 'MBC7+SENSOR+RUMBLE+RAM+BATTERY',
+  0xfc: 'POCKET CAMERA', 0xfd: 'BANDAI TAMA5',
+  0xfe: 'HuC3', 0xff: 'HuC1+RAM+BATTERY',
+};
+
+const GAMEBOY_RAM_SIZES = { 0: 0, 1: 2048, 2: 8192, 3: 32768 };
+const GAMEBOY_INVALID_OPCODES = new Set([
+  0xd3, 0xdb, 0xdd, 0xe3, 0xe4, 0xeb, 0xec, 0xed, 0xf4, 0xfc, 0xfd,
+]);
+const GAMEBOY_DUTY_PATTERNS = [
+  [0, 0, 0, 0, 0, 0, 0, 1],
+  [1, 0, 0, 0, 0, 0, 0, 1],
+  [1, 0, 0, 0, 0, 1, 1, 1],
+  [0, 1, 1, 1, 1, 1, 1, 0],
+];
+const GAMEBOY_NOISE_DIVISORS = [8, 16, 32, 48, 64, 80, 96, 112];
+const GAMEBOY_TIMER_BITS = [9, 3, 5, 7];
+// readable-bits masks for audio registers; bits outside the mask
+// read as 1. nr10 uses 0x7f per the declared spec-defect resolution
+// in the file header.
+const GAMEBOY_AUDIO_READ_MASKS = {
+  nr10: 0x7f, nr11: 0xc0, nr12: 0xff, nr13: 0x00, nr14: 0x40,
+  nr21: 0xc0, nr22: 0xff, nr23: 0x00, nr24: 0x40,
+  nr30: 0x80, nr31: 0x00, nr32: 0x60, nr33: 0x00, nr34: 0x40,
+  nr41: 0x00, nr42: 0xff, nr43: 0xff, nr44: 0x40,
+  nr50: 0xff, nr51: 0xff,
+};
+
+export function gameboyDeclaration() {
+  return {
+    identity: { id: GAMEBOY_CORE_ID, name: 'corebump game boy core', version: GAMEBOY_CORE_VERSION },
+    kind: 'core',
+    system: 'Game Boy (DMG)',
+    behavioralSpecVersion: GAMEBOY_BEHAVIORAL_SPEC_VERSION,
+    mediaFormats: [
+      {
+        id: 'gameboy-cartridge-image',
+        extensions: ['.gb', '.gbc'],
+        minSize: 32768,
+        maxSize: 2097152,
+        supportedCartridgeTypes: ['0x00 rom-only', '0x01 MBC1', '0x02 MBC1+RAM', '0x03 MBC1+RAM+BATTERY'],
+        absentCartridgeTypes: 'MBC2, MBC3 (including rtc), MBC5, MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, and every other controller are absent and rejected at load with a named reason',
+        colorAndSuperGameBoy: 'absent; a color-only header (0x0143 = 0xc0) is rejected at load, a color-compatible cartridge runs in DMG mode',
+        linkCable: 'absent in this slice; serial registers behave as an unconnected port',
+        logoVerification: 'the logo area is not checked and no logo or boot rom bytes are embedded; execution starts at the declared post-boot state',
+      },
+    ],
+    inputPorts: [
+      {
+        id: 'joypad',
+        extension: GAMEBOY_INPUT_MANIFEST.extension,
+        fields: [...GAMEBOY_FIELDS],
+        manifestHash: GAMEBOY_INPUT_MANIFEST.hash,
+        sampling: 'one 8-bit joypad frame per quantum, held constant for the quantum',
+        basePadMapping: 'dpad to dpad, face.1 to button.a, face.2 to button.b, start to start, select to select; the other six face buttons are unserved. translation happens in the shell before a frame exists',
+        oppositeDirections: 'reported as supplied; the core does not sanitize opposite d-pad directions',
+      },
+    ],
+    capabilities: {
+      provided: [
+        { id: 'core.declare', apiVersion: 1, mandatory: true },
+        { id: 'core.load-media', apiVersion: 1, mandatory: true },
+        { id: 'core.set-inputs', apiVersion: 1, mandatory: true },
+        { id: 'core.run-quantum', apiVersion: 1, mandatory: true },
+        { id: 'core.emit-video-audio', apiVersion: 1, mandatory: true },
+        { id: 'core.persistent-storage-handshake', apiVersion: 1, mandatory: true, present: true },
+        { id: 'core.snapshot-restore', apiVersion: 1, mandatory: true },
+        { id: 'core.determinism', apiVersion: 1, mandatory: true },
+        { id: 'inspection.state', apiVersion: 1, mandatory: false },
+        { id: 'inspection.memory', apiVersion: 1, mandatory: false },
+        { id: 'mutator.poke', apiVersion: 1, mandatory: false },
+      ],
+      required: [],
+    },
+    accuracy: gameboyAccuracyDeclaration(),
+    quantum: {
+      definition: 'one video frame: 154 scanlines of 456 t-cycles',
+      hz: GAMEBOY_QUANTUM_HZ,
+      tCycles: GAMEBOY_QUANTUM_T_CYCLES,
+      mCycles: GAMEBOY_QUANTUM_T_CYCLES / 4,
+      boundary: 'scanline 0 dot 0, lcd in mode 2 or the equivalent phase point while the lcd is off',
+      inputSampling: 'one input frame per quantum; joypad interrupt edges occur only at quantum boundaries or on joypad select writes',
+      straddleRule: 'an instruction or interrupt dispatch that would straddle the boundary is deferred whole to the next quantum; idle m-cycles fill the boundary so every quantum is exactly 70224 t-cycles',
+    },
+    video: { ...GAMEBOY_VIDEO },
+    audio: { ...GAMEBOY_AUDIO },
+    persistentStorage: {
+      present: true,
+      handshake: 'for cartridges with ram the core exposes the full cartridge ram bytes plus a dirty signal; the shell owns storage and supplies initial bytes of exactly the declared size at load. rom-only and MBC1-without-ram cartridges declare no persistent bytes',
+      battery: 'declared per cartridge in the load result and snapshot header; the byte handshake is identical with or without battery and the shell decides whether bytes survive',
+      snapshotRule: 'snapshots carry cartridge ram contents; restoring does not by itself mark persistent bytes dirty, the first subsequent cpu write does',
+    },
+    declarations: {
+      bootState: 'declared post-boot state at pc 0x0100, no boot rom executed; registers and io read-back values as in the behavioral spec boot table',
+      bootDeviations: 'video ram, work ram, oam, high ram, and wave ram zeroed (no boot residue); divider fixed at 0xab00; audio silent with nr52 reading 0xf0 instead of the boot chime; all-zero initial cartridge ram when the shell supplies none',
+      faultModel: 'invalid_opcode only; frozen machine, no partial effects, pc stays on the faulting instruction; quanta still advance the index, emit the frozen frame, and emit silent audio at the declared sample count',
+      snapshotPhase: 'quantum-boundary only; mid-quantum snapshots are rejected',
+      snapshotCompleteness: 'complete; no core-private extension',
+      stateSchemaVersion: GAMEBOY_STATE_SCHEMA_VERSION,
+      errorSurface: 'thrown Error with a stable code string; rejected loads and restores name their reason and do not mutate the machine',
+      audioSampleRate: GAMEBOY_AUDIO_SAMPLE_RATE,
+      audioMapping: 'centered-unipolar-v1: per side, when any routed dac is on, sample = ((sum of routed amplitudes / 60) * ((side volume + 1) / 8)) * 2 - 1; exactly 0 when no routed dac is on that side or power is off. vin bits ignored',
+      audioSampling: 'point sampling at m-cycle granularity; no interpolation or resampling filter, so no filter state exists',
+      subsystemAdvanceGranularity: 'per m-cycle with in-cycle event resolution where observable at instruction boundaries',
+      cartridgeTitleDisplay: 'shell may surface the header title; non-printable bytes render as question marks and bytes after the first zero are ignored',
+      ram2kMirroring: '2 kilobyte cartridge ram is mirrored across the window in 2 kilobyte repeats (declared choice)',
+      unusableArea: '0xfea0-0xfeff reads 0xff and ignores writes (declared simplification)',
+      stopModel: 'divider resets, cpu suspends, subsystem time continues (declared inaccuracy vs hardware clock freeze); wake at the first quantum boundary with a pressed button in a selected joypad group; stop duration one m-cycle (spec leaves it unstated)',
+      nr10ReadMask: 'readable-bits mask 0x7f; the spec table value 0x80 contradicts its boot read-back table and is logged as a spec defect for reader revision',
+      mutatorPoke: 'poke-memory writes through the ordinary cpu write path at a quantum boundary (blocks and register side effects apply); poke-register indices 0..7 are a f b c d e h l, f masked to its high nibble',
+    },
+    determinism: {
+      guaranteed: true,
+      statement: 'same cartridge image, same initial persistent bytes, same declared configuration, and same sequence of input frames produce identical state at every quantum boundary, every emitted frame, and every emitted sample block, across runs and across snapshot/restore. no wall clock, no host randomness, no rendering or audio device state is an input.',
+    },
+  };
+}
+
+function gameboyError(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function gameboyHexByte(value) {
+  return `0x${value.toString(16).padStart(2, '0')}`;
+}
+
+// parse and validate a cartridge header without mutating anything.
+// throws load-rejected naming the reason. used by loadMedia and by
+// the shell-facing inspect path that sizes persistent storage.
+export function inspectGameboyCartridge(bytes) {
+  if (!(bytes instanceof Uint8Array)) {
+    throw gameboyError('load-rejected', 'cartridge image must be a Uint8Array');
+  }
+  const size = bytes.length;
+  if (size < 32768 || size > 2097152 || (size & (size - 1)) !== 0) {
+    throw gameboyError(
+      'load-rejected',
+      `cartridge image size must be a power of two between 32768 and 2097152 bytes, got ${size}`,
+    );
+  }
+  const colorFlag = bytes[0x0143];
+  if (colorFlag === 0xc0) {
+    throw gameboyError(
+      'load-rejected',
+      'cartridge declares Game Boy Color only operation (header 0x0143 = 0xc0); this core is DMG only',
+    );
+  }
+  const type = bytes[0x0147];
+  const typeInfo = GAMEBOY_CARTRIDGE_TYPES[type];
+  if (typeInfo === undefined) {
+    const named = GAMEBOY_UNSUPPORTED_CONTROLLERS[type];
+    throw gameboyError(
+      'load-rejected',
+      named === undefined
+        ? `unsupported cartridge type ${gameboyHexByte(type)}: unknown controller, this core supports rom-only and MBC1 only`
+        : `unsupported cartridge controller ${named} (type ${gameboyHexByte(type)}): this core supports rom-only and MBC1 only`,
+    );
+  }
+  const romSizeCode = bytes[0x0148];
+  if (romSizeCode > 6) {
+    throw gameboyError(
+      'load-rejected',
+      `unsupported rom size code ${gameboyHexByte(romSizeCode)}: this core accepts at most 2 megabytes (code 6), the MBC1 addressing limit`,
+    );
+  }
+  const declaredRomSize = 32768 << romSizeCode;
+  if (declaredRomSize !== size) {
+    throw gameboyError(
+      'load-rejected',
+      `rom size code ${romSizeCode} declares ${declaredRomSize} bytes but the image is ${size} bytes`,
+    );
+  }
+  const ramSizeCode = bytes[0x0149];
+  if (!(ramSizeCode in GAMEBOY_RAM_SIZES)) {
+    throw gameboyError(
+      'load-rejected',
+      `unsupported ram size code ${gameboyHexByte(ramSizeCode)}: this core supports codes 0 to 3 (none, 2, 8, or 32 kilobytes)`,
+    );
+  }
+  const ramSize = GAMEBOY_RAM_SIZES[ramSizeCode];
+  if (!typeInfo.ram && ramSizeCode !== 0) {
+    throw gameboyError(
+      'load-rejected',
+      `cartridge type ${typeInfo.name} has no ram but ram size code ${ramSizeCode} declares ${ramSize} bytes`,
+    );
+  }
+  if (typeInfo.ram && ramSizeCode === 0) {
+    throw gameboyError(
+      'load-rejected',
+      `cartridge type ${typeInfo.name} declares ram but ram size code 0 declares none`,
+    );
+  }
+  let checksum = 0;
+  for (let address = 0x0134; address <= 0x014c; address += 1) {
+    checksum = (checksum - bytes[address] - 1) & 0xff;
+  }
+  if (checksum !== bytes[0x014d]) {
+    throw gameboyError(
+      'load-rejected',
+      `header checksum mismatch: computed ${gameboyHexByte(checksum)}, header carries ${gameboyHexByte(bytes[0x014d])}`,
+    );
+  }
+  let title = '';
+  for (let address = 0x0134; address <= 0x0143; address += 1) {
+    const byte = bytes[address];
+    if (byte === 0) break;
+    title += byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : '?';
+  }
+  return {
+    type,
+    typeName: typeInfo.name,
+    battery: typeInfo.battery,
+    romSize: size,
+    romBanks: size / 16384,
+    ramSize,
+    ramSizeCode,
+    title,
+    colorCompatible: colorFlag === 0x80,
+  };
+}
+
+export class GameboyCore {
+  constructor(config = {}) {
+    if (config === null || typeof config !== 'object') {
+      throw gameboyError('bad-config', 'game boy core config must be an object');
+    }
+    this.romBytes = null;
+    this.romHash = null;
+    this.cartridge = null;
+    this.pendingInputMask = 0;
+    this.currentInputMask = 0;
+    this.state = this.freshState(new Uint8Array(0));
+  }
+
+  // declared post-boot state. cartridgeRam is the initial persistent
+  // bytes (or zeros at the declared size).
+  freshState(cartridgeRam) {
+    return {
+      loaded: false,
+      a: 0x01, b: 0x00, c: 0x13, d: 0x00, e: 0xd8, h: 0x01, l: 0x4d, f: 0xb0,
+      sp: 0xfffe, pc: 0x0100,
+      ime: false, pendingEi: false, halted: false,
+      haltBugFetchPending: false, stopped: false,
+      ieBits: 0, ifBits: 1,
+      vram: new Uint8Array(8192),
+      wram: new Uint8Array(8192),
+      oam: new Uint8Array(160),
+      hram: new Uint8Array(127),
+      cartridgeRam: Uint8Array.from(cartridgeRam),
+      mbc: { ramEnabled: false, lowBankBits: 1, highBankBits: 0, mode: 0 },
+      io: {
+        joypadSelect: 0x00, sb: 0x00, scBits: 0x00, tma: 0x00, tac: 0x00,
+        lcdc: 0x91, statEnable: 0x00, scy: 0x00, scx: 0x00, lyc: 0x00,
+        bgp: 0xfc, obp0: 0xff, obp1: 0xff, wy: 0x00, wx: 0x00, dmaLast: 0xff,
+        nr10: 0x00, nr11: 0xbf, nr12: 0xf3, nr13: 0x00, nr14: 0x00,
+        nr21: 0x3f, nr22: 0x00, nr23: 0x00, nr24: 0x00,
+        nr30: 0x00, nr31: 0x00, nr32: 0x00, nr33: 0x00, nr34: 0x00,
+        nr41: 0x3f, nr42: 0x00, nr43: 0x00, nr44: 0x00,
+        nr50: 0x77, nr51: 0xf3,
+      },
+      divider: 0xab00,
+      tima: 0,
+      timerOverflowPending: false,
+      timerOverflowRemainingT: 0,
+      serial: { active: false, bitsRemaining: 0, phaseT: 0 },
+      joypadPreviousLines: 0x0f,
+      lastInputMask: 0,
+      lcdOn: true,
+      ly: 0,
+      dot: 0,
+      mode: 2,
+      mode3EndDot: 252,
+      windowLineCounter: 0,
+      windowDrawnThisLine: false,
+      statLinePrevious: false,
+      framePixels: new Uint8Array(160 * 144),
+      dma: { active: false, sourceBase: 0xff, nextIndex: 0, startDelayM: 0 },
+      audio: {
+        power: true,
+        frameSequencerStep: 0,
+        waveRam: new Uint8Array(16),
+        ch1: {
+          active: false, dutyPosition: 0, timerCountdownT: 0, lengthCounter: 1,
+          envelopeVolume: 0, envelopeTimer: 0, sweepShadowFrequency: 0,
+          sweepTimer: 0, sweepEnabled: false, sweepNegateUsed: false,
+        },
+        ch2: {
+          active: false, dutyPosition: 0, timerCountdownT: 0, lengthCounter: 1,
+          envelopeVolume: 0, envelopeTimer: 0,
+        },
+        ch3: {
+          active: false, samplePosition: 0, timerCountdownT: 0, lengthCounter: 256,
+        },
+        ch4: {
+          active: false, lfsr: 0x7fff, timerCountdownT: 0, lengthCounter: 1,
+          envelopeVolume: 0, envelopeTimer: 0,
+        },
+        samplePhaseNumerator: 0,
+      },
+      quantumIndex: 0,
+      fault: null,
+      persistentDirty: false,
+    };
+  }
+
+  declaration() {
+    return gameboyDeclaration();
+  }
+
+  inspectMedia(bytes) {
+    const cartridge = inspectGameboyCartridge(bytes);
+    return {
+      romHash: sha256Hex(bytes),
+      romSize: cartridge.romSize,
+      cartridge,
+      persistentBytesLength: cartridge.ramSize,
+    };
+  }
+
+  loadMedia(bytes, options = {}) {
+    const cartridge = inspectGameboyCartridge(bytes);
+    const supplied = options.persistentBytes ?? null;
+    if (supplied !== null) {
+      if (!(supplied instanceof Uint8Array) || supplied.length !== cartridge.ramSize) {
+        throw gameboyError(
+          'load-rejected',
+          `initial persistent bytes must be exactly ${cartridge.ramSize} bytes for this cartridge, got ${supplied?.length ?? 'non-bytes'}`,
+        );
+      }
+    }
+    const romHash = sha256Hex(bytes);
+    const state = this.freshState(
+      supplied === null ? new Uint8Array(cartridge.ramSize) : supplied,
+    );
+    state.loaded = true;
+    this.state = state;
+    this.romBytes = Uint8Array.from(bytes);
+    this.romHash = romHash;
+    this.cartridge = cartridge;
+    this.pendingInputMask = 0;
+    this.currentInputMask = 0;
+    return {
+      romHash,
+      romSize: cartridge.romSize,
+      cartridge: { ...cartridge },
+      persistentBytesLength: cartridge.ramSize,
+    };
+  }
+
+  setInputs(portId, values) {
+    if (portId !== 'joypad') {
+      throw gameboyError('undeclared-input', `undeclared input port: ${portId}`);
+    }
+    try {
+      this.pendingInputMask = gameboyValuesToMask(values);
+    } catch (error) {
+      throw gameboyError('undeclared-input', error.message);
+    }
+  }
+
+  persistentStorageHandshake() {
+    if (this.cartridge === null || this.cartridge.ramSize === 0) {
+      return { present: false, bytes: null, dirty: false, battery: false };
+    }
+    return {
+      present: true,
+      bytes: Uint8Array.from(this.state.cartridgeRam),
+      dirty: this.state.persistentDirty,
+      battery: this.cartridge.battery,
+    };
+  }
+
+  clearPersistentDirty() {
+    this.state.persistentDirty = false;
+  }
+
+  getState() {
+    return encodeGameboyState(this.state);
+  }
+
+  cartridgeConfigForHash() {
+    if (this.cartridge === null) return null;
+    return {
+      romHash: this.romHash,
+      romSize: this.cartridge.romSize,
+      type: this.cartridge.type,
+      ramSize: this.cartridge.ramSize,
+    };
+  }
+
+  stateHash() {
+    return computeGameboyStateHash({
+      cartridge: this.cartridgeConfigForHash(),
+      encodedState: this.getState(),
+    });
+  }
+
+  snapshot() {
+    return {
+      header: {
+        coreId: GAMEBOY_CORE_ID,
+        coreVersion: GAMEBOY_CORE_VERSION,
+        romHash: this.romHash,
+        romSize: this.cartridge === null ? 0 : this.cartridge.romSize,
+        cartridgeType: this.cartridge === null ? null : this.cartridge.type,
+        cartridgeRamSize: this.cartridge === null ? 0 : this.cartridge.ramSize,
+        battery: this.cartridge === null ? false : this.cartridge.battery,
+        quantumIndex: this.state.quantumIndex,
+        inputManifestHash: GAMEBOY_INPUT_MANIFEST.hash,
+        stateSchemaVersion: GAMEBOY_STATE_SCHEMA_VERSION,
+        behavioralSpecVersion: GAMEBOY_BEHAVIORAL_SPEC_VERSION,
+        completeness: 'complete',
+        privateExtension: null,
+        timestamp: new Date().toISOString(),
+        audioSampleRate: GAMEBOY_AUDIO_SAMPLE_RATE,
+        audioMapping: GAMEBOY_AUDIO_MAPPING_ID,
+        snapshotPhase: 'quantum-boundary-only',
+      },
+      state: this.getState(),
+    };
+  }
+
+  restore(snapshot) {
+    try {
+      this.validateSnapshot(snapshot);
+      const decoded = decodeGameboyState(snapshot.state, this.cartridge);
+      if (decoded.quantumIndex !== snapshot.header.quantumIndex) {
+        throw new Error('snapshot header quantumIndex does not match state quantumIndex');
+      }
+      if (!decoded.loaded) {
+        throw new Error('snapshot state is not loaded');
+      }
+      this.state = decoded;
+      this.pendingInputMask = 0;
+      this.currentInputMask = decoded.lastInputMask;
+    } catch (error) {
+      throw gameboyError('restore-rejected', error.message);
+    }
+  }
+
+  validateSnapshot(snapshot) {
+    if (snapshot === null || typeof snapshot !== 'object' || snapshot.header === undefined) {
+      throw new Error('snapshot must carry a header and state');
+    }
+    if (this.cartridge === null) {
+      throw new Error('no cartridge loaded; load media before restoring a snapshot');
+    }
+    const header = snapshot.header;
+    const checks = [
+      ['stateSchemaVersion', header.stateSchemaVersion, GAMEBOY_STATE_SCHEMA_VERSION],
+      ['behavioralSpecVersion', header.behavioralSpecVersion, GAMEBOY_BEHAVIORAL_SPEC_VERSION],
+      ['inputManifestHash', header.inputManifestHash, GAMEBOY_INPUT_MANIFEST.hash],
+      ['completeness', header.completeness, 'complete'],
+      ['privateExtension', header.privateExtension, null],
+      ['romHash', header.romHash, this.romHash],
+      ['romSize', header.romSize, this.cartridge.romSize],
+      ['cartridgeType', header.cartridgeType, this.cartridge.type],
+      ['cartridgeRamSize', header.cartridgeRamSize, this.cartridge.ramSize],
+      ['battery', header.battery, this.cartridge.battery],
+      ['audioSampleRate', header.audioSampleRate, GAMEBOY_AUDIO_SAMPLE_RATE],
+      ['audioMapping', header.audioMapping, GAMEBOY_AUDIO_MAPPING_ID],
+      ['snapshotPhase', header.snapshotPhase, 'quantum-boundary-only'],
+    ];
+    for (const [field, actual, expected] of checks) {
+      if (actual !== expected) {
+        throw new Error(`snapshot header mismatch: ${field}`);
+      }
+    }
+  }
+
+  // declared optional mutator capability; the runtime records pokes
+  // as mutator events so replay stays honest.
+  pokeRegister(index, value) {
+    const names = ['a', 'f', 'b', 'c', 'd', 'e', 'h', 'l'];
+    if (!Number.isInteger(index) || index < 0 || index > 7
+      || !Number.isInteger(value) || value < 0 || value > 255) {
+      throw gameboyError('poke-rejected', 'pokeRegister needs index 0..7 (a f b c d e h l) and value 0..255');
+    }
+    this.state[names[index]] = names[index] === 'f' ? value & 0xf0 : value;
+  }
+
+  pokeMemory(address, value) {
+    if (!Number.isInteger(address) || address < 0 || address > 65535
+      || !Number.isInteger(value) || value < 0 || value > 255) {
+      throw gameboyError('poke-rejected', 'pokeMemory needs address 0..65535 and value 0..255');
+    }
+    this.writeMemory(address, value);
+  }
+
+  // declared optional inspection capability: cpu-path read with all
+  // access blocks applied, no side effects.
+  readMemory(address) {
+    if (!Number.isInteger(address) || address < 0 || address > 65535) {
+      throw gameboyError('inspect-rejected', 'readMemory needs address 0..65535');
+    }
+    return this.readMemoryAt(address, false);
+  }
+
+  // ---- memory map -------------------------------------------------
+
+  romBankFixed() {
+    if (this.cartridge.type === 0 || this.state.mbc.mode === 0) return 0;
+    return ((this.state.mbc.highBankBits << 5) & (this.cartridge.romBanks - 1));
+  }
+
+  romBankSwitchable() {
+    if (this.cartridge.type === 0) return 1;
+    const bank = (this.state.mbc.highBankBits << 5) | this.state.mbc.lowBankBits;
+    return bank & (this.cartridge.romBanks - 1);
+  }
+
+  cartridgeRamOffset(address) {
+    const offset = address - 0xa000;
+    const ramSize = this.cartridge.ramSize;
+    if (ramSize === 2048) return offset & 0x07ff;
+    if (ramSize === 32768) {
+      const bank = this.state.mbc.mode === 1 ? this.state.mbc.highBankBits & 3 : 0;
+      return bank * 8192 + offset;
+    }
+    return offset;
+  }
+
+  // cpu-path read. dmaSource reads bypass the vram/oam access blocks
+  // and dma contention, per the spec's declared dma simplification.
+  readMemoryAt(address, dmaSource) {
+    const state = this.state;
+    if (!dmaSource && state.dma.active
+      && !(address >= 0xff80 && address <= 0xfffe) && address !== 0xffff) {
+      return 0xff;
+    }
+    if (address < 0x4000) {
+      return this.romBytes[this.romBankFixed() * 16384 + address];
+    }
+    if (address < 0x8000) {
+      return this.romBytes[this.romBankSwitchable() * 16384 + (address - 0x4000)];
+    }
+    if (address < 0xa000) {
+      if (!dmaSource && state.lcdOn && state.mode === 3) return 0xff;
+      return state.vram[address - 0x8000];
+    }
+    if (address < 0xc000) {
+      if (this.cartridge.ramSize === 0 || !state.mbc.ramEnabled) return 0xff;
+      return state.cartridgeRam[this.cartridgeRamOffset(address)];
+    }
+    if (address < 0xe000) return state.wram[address - 0xc000];
+    if (address < 0xfe00) return state.wram[address - 0xe000];
+    if (address < 0xfea0) {
+      if (!dmaSource && state.lcdOn && (state.mode === 2 || state.mode === 3)) return 0xff;
+      return state.oam[address - 0xfe00];
+    }
+    if (address < 0xff00) return 0xff;
+    if (address < 0xff80) return this.readIo(address);
+    if (address < 0xffff) return state.hram[address - 0xff80];
+    return state.ieBits;
+  }
+
+  writeMemory(address, value) {
+    const state = this.state;
+    value &= 0xff;
+    if (state.dma.active
+      && !(address >= 0xff80 && address <= 0xfffe)
+      && address !== 0xffff && address !== 0xff46) {
+      return;
+    }
+    if (address < 0x8000) {
+      this.writeController(address, value);
+      return;
+    }
+    if (address < 0xa000) {
+      if (state.lcdOn && state.mode === 3) return;
+      state.vram[address - 0x8000] = value;
+      return;
+    }
+    if (address < 0xc000) {
+      if (this.cartridge.ramSize === 0 || !state.mbc.ramEnabled) return;
+      state.cartridgeRam[this.cartridgeRamOffset(address)] = value;
+      state.persistentDirty = true;
+      return;
+    }
+    if (address < 0xe000) {
+      state.wram[address - 0xc000] = value;
+      return;
+    }
+    if (address < 0xfe00) {
+      state.wram[address - 0xe000] = value;
+      return;
+    }
+    if (address < 0xfea0) {
+      if (state.lcdOn && (state.mode === 2 || state.mode === 3)) return;
+      state.oam[address - 0xfe00] = value;
+      return;
+    }
+    if (address < 0xff00) return;
+    if (address < 0xff80) {
+      this.writeIo(address, value);
+      return;
+    }
+    if (address < 0xffff) {
+      state.hram[address - 0xff80] = value;
+      return;
+    }
+    state.ieBits = value & 0x1f;
+  }
+
+  writeController(address, value) {
+    if (this.cartridge.type === 0) return;
+    const mbc = this.state.mbc;
+    if (address < 0x2000) {
+      mbc.ramEnabled = (value & 0x0f) === 0x0a;
+    } else if (address < 0x4000) {
+      const low = value & 0x1f;
+      mbc.lowBankBits = low === 0 ? 1 : low;
+    } else if (address < 0x6000) {
+      mbc.highBankBits = value & 0x03;
+    } else {
+      mbc.mode = value & 0x01;
+    }
+  }
+
+  // ---- joypad ------------------------------------------------------
+
+  joypadLines(mask) {
+    const select = this.state.io.joypadSelect;
+    let lines = 0x0f;
+    if ((select & 0x10) === 0) {
+      // d-pad group: bit3 down, bit2 up, bit1 left, bit0 right.
+      // mask order: up0 down1 left2 right3 a4 b5 start6 select7.
+      let group = 0x0f;
+      if (mask & 0x02) group &= ~0x08;
+      if (mask & 0x01) group &= ~0x04;
+      if (mask & 0x04) group &= ~0x02;
+      if (mask & 0x08) group &= ~0x01;
+      lines &= group;
+    }
+    if ((select & 0x20) === 0) {
+      // button group: bit3 start, bit2 select, bit1 b, bit0 a.
+      let group = 0x0f;
+      if (mask & 0x40) group &= ~0x08;
+      if (mask & 0x80) group &= ~0x04;
+      if (mask & 0x20) group &= ~0x02;
+      if (mask & 0x10) group &= ~0x01;
+      lines &= group;
+    }
+    return lines;
+  }
+
+  evaluateJoypadEdges() {
+    const state = this.state;
+    const lines = this.joypadLines(this.currentInputMask);
+    if ((state.joypadPreviousLines & ~lines) !== 0) {
+      state.ifBits |= 0x10;
+    }
+    state.joypadPreviousLines = lines;
+  }
+
+  selectedJoypadPressed(mask) {
+    return this.joypadLines(mask) !== 0x0f;
+  }
+
+  // ---- picture status line ----------------------------------------
+
+  statLineLevel() {
+    const state = this.state;
+    const enable = state.io.statEnable;
+    const coincidence = state.ly === state.io.lyc;
+    if (!state.lcdOn) {
+      // while the lcd is off only the coincidence condition can hold
+      // the stat line; picture timing generates no mode conditions.
+      return Boolean(coincidence && (enable & 0x40));
+    }
+    return Boolean(
+      (state.mode === 0 && (enable & 0x08))
+      || (state.mode === 1 && (enable & 0x10))
+      || (state.mode === 2 && (enable & 0x20))
+      || (coincidence && (enable & 0x40)),
+    );
+  }
+
+  evaluateStatLine() {
+    const state = this.state;
+    const level = this.statLineLevel();
+    if (level && !state.statLinePrevious) {
+      state.ifBits |= 0x02;
+    }
+    state.statLinePrevious = level;
+  }
+
+  refreshMode() {
+    const state = this.state;
+    state.mode = gameboyModeForState(state);
+  }
+
+  // ---- io registers ------------------------------------------------
+
+  readIo(address) {
+    const state = this.state;
+    const io = state.io;
+    switch (address) {
+      case 0xff00:
+        return 0xc0 | io.joypadSelect | this.joypadLines(this.currentInputMask);
+      case 0xff01: return io.sb;
+      case 0xff02: return 0x7e | io.scBits;
+      case 0xff04: return (state.divider >> 8) & 0xff;
+      case 0xff05: return state.tima;
+      case 0xff06: return io.tma;
+      case 0xff07: return 0xf8 | io.tac;
+      case 0xff0f: return 0xe0 | state.ifBits;
+      case 0xff40: return io.lcdc;
+      case 0xff41: {
+        const coincidence = state.ly === io.lyc ? 0x04 : 0x00;
+        return 0x80 | io.statEnable | coincidence | state.mode;
+      }
+      case 0xff42: return io.scy;
+      case 0xff43: return io.scx;
+      case 0xff44: return state.ly;
+      case 0xff45: return io.lyc;
+      case 0xff46: return io.dmaLast;
+      case 0xff47: return io.bgp;
+      case 0xff48: return io.obp0;
+      case 0xff49: return io.obp1;
+      case 0xff4a: return io.wy;
+      case 0xff4b: return io.wx;
+      case 0xff26: {
+        const status = (state.audio.ch1.active ? 0x01 : 0)
+          | (state.audio.ch2.active ? 0x02 : 0)
+          | (state.audio.ch3.active ? 0x04 : 0)
+          | (state.audio.ch4.active ? 0x08 : 0);
+        return (state.audio.power ? 0x80 : 0x00) | 0x70 | status;
+      }
+      default: break;
+    }
+    if (address >= 0xff30 && address <= 0xff3f) {
+      return state.audio.waveRam[address - 0xff30];
+    }
+    const audioField = GAMEBOY_AUDIO_IO_FIELDS[address];
+    if (audioField !== undefined) {
+      const mask = GAMEBOY_AUDIO_READ_MASKS[audioField];
+      return (io[audioField] & mask) | (~mask & 0xff);
+    }
+    return 0xff;
+  }
+
+  writeIo(address, value) {
+    const state = this.state;
+    const io = state.io;
+    switch (address) {
+      case 0xff00:
+        io.joypadSelect = value & 0x30;
+        this.evaluateJoypadEdges();
+        return;
+      case 0xff01:
+        io.sb = value;
+        return;
+      case 0xff02: {
+        io.scBits = value & 0x81;
+        if ((value & 0x80) !== 0 && (value & 0x01) !== 0) {
+          state.serial = { active: true, bitsRemaining: 8, phaseT: 0 };
+        } else {
+          // external clock never arrives, or bit 7 clear cancels.
+          state.serial = { active: false, bitsRemaining: 0, phaseT: 0 };
+        }
+        return;
+      }
+      case 0xff04:
+        this.resetDivider();
+        return;
+      case 0xff05:
+        state.tima = value;
+        if (state.timerOverflowPending) {
+          state.timerOverflowPending = false;
+          state.timerOverflowRemainingT = 0;
+        }
+        return;
+      case 0xff06:
+        io.tma = value;
+        return;
+      case 0xff07: {
+        const wasHigh = this.timerSignalHigh();
+        io.tac = value & 0x07;
+        if (wasHigh && !this.timerSignalHigh()) this.incrementTima();
+        return;
+      }
+      case 0xff0f:
+        state.ifBits = value & 0x1f;
+        return;
+      case 0xff40:
+        this.writeLcdc(value);
+        return;
+      case 0xff41:
+        io.statEnable = value & 0x78;
+        this.evaluateStatLine();
+        return;
+      case 0xff42: io.scy = value; return;
+      case 0xff43: io.scx = value; return;
+      case 0xff44: return;
+      case 0xff45:
+        io.lyc = value;
+        this.evaluateStatLine();
+        return;
+      case 0xff46:
+        io.dmaLast = value;
+        state.dma = {
+          active: true,
+          sourceBase: value,
+          nextIndex: 0,
+          // the transfer starts with the m-cycle after the writing
+          // instruction completes; runQuantum stamps the writing
+          // instruction duration here via dmaWriteDelayM.
+          startDelayM: this.dmaWriteDelayM ?? 0,
+        };
+        return;
+      case 0xff47: io.bgp = value; return;
+      case 0xff48: io.obp0 = value; return;
+      case 0xff49: io.obp1 = value; return;
+      case 0xff4a: io.wy = value; return;
+      case 0xff4b: io.wx = value; return;
+      case 0xff26:
+        this.writeAudioPower(value);
+        return;
+      default: break;
+    }
+    if (address >= 0xff30 && address <= 0xff3f) {
+      state.audio.waveRam[address - 0xff30] = value;
+      return;
+    }
+    const audioField = GAMEBOY_AUDIO_IO_FIELDS[address];
+    if (audioField !== undefined) {
+      this.writeAudioRegister(audioField, value);
+    }
+  }
+
+  writeLcdc(value) {
+    const state = this.state;
+    const wasOn = state.lcdOn;
+    state.io.lcdc = value;
+    state.lcdOn = (value & 0x80) !== 0;
+    if (wasOn && !state.lcdOn) {
+      state.ly = 0;
+      state.windowDrawnThisLine = false;
+      state.framePixels.fill(0);
+      this.refreshMode();
+      this.evaluateStatLine();
+    } else if (!wasOn && state.lcdOn) {
+      state.ly = 0;
+      state.dot = 0;
+      state.mode3EndDot = 252 + (state.io.scx & 7);
+      state.windowLineCounter = 0;
+      state.windowDrawnThisLine = false;
+      state.framePixels.fill(0);
+      this.refreshMode();
+      this.evaluateStatLine();
+    }
+  }
+
+  // ---- timers -------------------------------------------------------
+
+  timerSignalHigh() {
+    const tac = this.state.io.tac;
+    if ((tac & 0x04) === 0) return false;
+    return ((this.state.divider >> GAMEBOY_TIMER_BITS[tac & 0x03]) & 1) === 1;
+  }
+
+  incrementTima() {
+    const state = this.state;
+    if (state.tima === 0xff) {
+      state.tima = 0;
+      state.timerOverflowPending = true;
+      state.timerOverflowRemainingT = 4;
+    } else {
+      state.tima += 1;
+    }
+  }
+
+  resetDivider() {
+    const state = this.state;
+    if (this.timerSignalHigh()) this.incrementTima();
+    if (state.audio.power && (state.divider & 0x10) !== 0) {
+      this.clockFrameSequencer();
+    }
+    state.divider = 0;
+  }
+
+  // ---- scanline rendering ------------------------------------------
+
+  tileDataByte(tileIndex, row, highPlane, signedAddressing) {
+    const state = this.state;
+    let base;
+    if (signedAddressing) {
+      const signed = tileIndex > 127 ? tileIndex - 256 : tileIndex;
+      base = 0x1000 + signed * 16;
+    } else {
+      base = tileIndex * 16;
+    }
+    return state.vram[base + row * 2 + (highPlane ? 1 : 0)];
+  }
+
+  renderScanline() {
+    const state = this.state;
+    const io = state.io;
+    const ly = state.ly;
+    if (ly >= 144) return;
+    const bgEnabled = (io.lcdc & 0x01) !== 0;
+    const signedAddressing = (io.lcdc & 0x10) === 0;
+    const bgMapBase = (io.lcdc & 0x08) !== 0 ? 0x1c00 : 0x1800;
+    const windowMapBase = (io.lcdc & 0x40) !== 0 ? 0x1c00 : 0x1800;
+    const windowActive = bgEnabled && (io.lcdc & 0x20) !== 0
+      && io.wy <= ly && io.wx <= 166;
+    const windowStartX = io.wx - 7;
+    const bgColors = new Uint8Array(160);
+    let windowDrawn = false;
+
+    for (let x = 0; x < 160; x += 1) {
+      let color = 0;
+      if (bgEnabled) {
+        let mapBase;
+        let pixelX;
+        let pixelY;
+        if (windowActive && x >= windowStartX) {
+          mapBase = windowMapBase;
+          pixelX = x - windowStartX;
+          pixelY = state.windowLineCounter;
+          windowDrawn = true;
+        } else {
+          mapBase = bgMapBase;
+          pixelX = (x + io.scx) & 0xff;
+          pixelY = (ly + io.scy) & 0xff;
+        }
+        const tileIndex = state.vram[mapBase + (pixelY >> 3) * 32 + (pixelX >> 3)];
+        const row = pixelY & 7;
+        const bit = 7 - (pixelX & 7);
+        const low = (this.tileDataByte(tileIndex, row, false, signedAddressing) >> bit) & 1;
+        const high = (this.tileDataByte(tileIndex, row, true, signedAddressing) >> bit) & 1;
+        color = (high << 1) | low;
+      }
+      bgColors[x] = color;
+      state.framePixels[ly * 160 + x] = bgEnabled
+        ? (io.bgp >> (color * 2)) & 3
+        : 0;
+    }
+    state.windowDrawnThisLine = windowDrawn;
+
+    if ((io.lcdc & 0x02) === 0) return;
+    const spriteHeight = (io.lcdc & 0x04) !== 0 ? 16 : 8;
+    const selected = [];
+    for (let index = 0; index < 40 && selected.length < 10; index += 1) {
+      const spriteY = state.oam[index * 4] - 16;
+      if (ly >= spriteY && ly < spriteY + spriteHeight) {
+        selected.push(index);
+      }
+    }
+    // per-pixel winner: smallest x value, ties to the earlier entry.
+    const winners = new Array(160).fill(null);
+    for (const index of selected) {
+      const oamY = state.oam[index * 4];
+      const oamX = state.oam[index * 4 + 1];
+      const tile = state.oam[index * 4 + 2];
+      const attributes = state.oam[index * 4 + 3];
+      let rowInSprite = ly - (oamY - 16);
+      if ((attributes & 0x40) !== 0) rowInSprite = spriteHeight - 1 - rowInSprite;
+      let tileIndex;
+      let rowInTile;
+      if (spriteHeight === 16) {
+        tileIndex = (tile & 0xfe) + (rowInSprite >= 8 ? 1 : 0);
+        rowInTile = rowInSprite & 7;
+      } else {
+        tileIndex = tile;
+        rowInTile = rowInSprite;
+      }
+      const lowByte = state.vram[tileIndex * 16 + rowInTile * 2];
+      const highByte = state.vram[tileIndex * 16 + rowInTile * 2 + 1];
+      for (let column = 0; column < 8; column += 1) {
+        const screenX = oamX - 8 + column;
+        if (screenX < 0 || screenX >= 160) continue;
+        const bit = (attributes & 0x20) !== 0 ? column : 7 - column;
+        const color = (((highByte >> bit) & 1) << 1) | ((lowByte >> bit) & 1);
+        if (color === 0) continue;
+        const existing = winners[screenX];
+        if (existing === null || oamX < existing.oamX) {
+          winners[screenX] = { oamX, color, attributes };
+        }
+      }
+    }
+    for (let x = 0; x < 160; x += 1) {
+      const winner = winners[x];
+      if (winner === null) continue;
+      if ((winner.attributes & 0x80) !== 0 && bgColors[x] !== 0) continue;
+      const palette = (winner.attributes & 0x10) !== 0 ? io.obp1 : io.obp0;
+      state.framePixels[ly * 160 + x] = (palette >> (winner.color * 2)) & 3;
+    }
+  }
+
+  // ---- audio --------------------------------------------------------
+
+  audioChannel(index) {
+    const audio = this.state.audio;
+    return [audio.ch1, audio.ch2, audio.ch3, audio.ch4][index];
+  }
+
+  audioFrequency(index) {
+    const io = this.state.io;
+    if (index === 0) return ((io.nr14 & 0x07) << 8) | io.nr13;
+    if (index === 1) return ((io.nr24 & 0x07) << 8) | io.nr23;
+    return ((io.nr34 & 0x07) << 8) | io.nr33;
+  }
+
+  setAudioFrequency(index, frequency) {
+    const io = this.state.io;
+    if (index === 0) {
+      io.nr13 = frequency & 0xff;
+      io.nr14 = (io.nr14 & 0x40) | ((frequency >> 8) & 0x07);
+    } else if (index === 1) {
+      io.nr23 = frequency & 0xff;
+      io.nr24 = (io.nr24 & 0x40) | ((frequency >> 8) & 0x07);
+    }
+  }
+
+  audioLengthEnabled(index) {
+    const io = this.state.io;
+    const field = ['nr14', 'nr24', 'nr34', 'nr44'][index];
+    return (io[field] & 0x40) !== 0;
+  }
+
+  clockAudioLength(index) {
+    const channel = this.audioChannel(index);
+    if (channel.lengthCounter > 0) {
+      channel.lengthCounter -= 1;
+      if (channel.lengthCounter === 0) channel.active = false;
+    }
+  }
+
+  clockAudioEnvelope(index) {
+    const io = this.state.io;
+    const field = ['nr12', 'nr22', null, 'nr42'][index];
+    if (field === null) return;
+    const period = io[field] & 0x07;
+    if (period === 0) return;
+    const channel = this.audioChannel(index);
+    channel.envelopeTimer -= 1;
+    if (channel.envelopeTimer <= 0) {
+      channel.envelopeTimer = period;
+      if ((io[field] & 0x08) !== 0) {
+        channel.envelopeVolume = Math.min(15, channel.envelopeVolume + 1);
+      } else {
+        channel.envelopeVolume = Math.max(0, channel.envelopeVolume - 1);
+      }
+    }
+  }
+
+  sweepCalculate() {
+    const io = this.state.io;
+    const channel = this.state.audio.ch1;
+    const shift = io.nr10 & 0x07;
+    const delta = channel.sweepShadowFrequency >> shift;
+    const negate = (io.nr10 & 0x08) !== 0;
+    if (negate) channel.sweepNegateUsed = true;
+    return negate
+      ? channel.sweepShadowFrequency - delta
+      : channel.sweepShadowFrequency + delta;
+  }
+
+  clockAudioSweep() {
+    const io = this.state.io;
+    const channel = this.state.audio.ch1;
+    const period = (io.nr10 >> 4) & 0x07;
+    if (!channel.sweepEnabled || period === 0) return;
+    channel.sweepTimer -= 1;
+    if (channel.sweepTimer > 0) return;
+    channel.sweepTimer = period;
+    const shift = io.nr10 & 0x07;
+    if (shift === 0) return;
+    const next = this.sweepCalculate();
+    if (next > 2047) {
+      channel.active = false;
+      return;
+    }
+    channel.sweepShadowFrequency = next;
+    this.setAudioFrequency(0, next);
+    if (this.sweepCalculate() > 2047) {
+      channel.active = false;
+    }
+  }
+
+  clockFrameSequencer() {
+    const audio = this.state.audio;
+    const step = audio.frameSequencerStep;
+    if (step % 2 === 0) {
+      for (let index = 0; index < 4; index += 1) {
+        if (this.audioLengthEnabled(index)) this.clockAudioLength(index);
+      }
+    }
+    if (step === 2 || step === 6) this.clockAudioSweep();
+    if (step === 7) {
+      this.clockAudioEnvelope(0);
+      this.clockAudioEnvelope(1);
+      this.clockAudioEnvelope(3);
+    }
+    audio.frameSequencerStep = (step + 1) & 7;
+  }
+
+  triggerAudioChannel(index) {
+    const state = this.state;
+    const io = state.io;
+    const channel = this.audioChannel(index);
+    const lengthMax = index === 2 ? 256 : 64;
+    const lengthEnabled = this.audioLengthEnabled(index);
+    const nextStepOdd = state.audio.frameSequencerStep % 2 === 1;
+    if (channel.lengthCounter === 0) {
+      channel.lengthCounter = lengthMax;
+      if (lengthEnabled && nextStepOdd) channel.lengthCounter -= 1;
+    }
+    const envelopeField = ['nr12', 'nr22', null, 'nr42'][index];
+    if (envelopeField !== null) {
+      channel.envelopeVolume = (io[envelopeField] >> 4) & 0x0f;
+      const period = io[envelopeField] & 0x07;
+      channel.envelopeTimer = period === 0 ? 8 : period;
+    }
+    if (index === 0 || index === 1) {
+      channel.timerCountdownT = (2048 - this.audioFrequency(index)) * 4;
+    } else if (index === 2) {
+      channel.samplePosition = 0;
+      channel.timerCountdownT = (2048 - this.audioFrequency(2)) * 2;
+    } else {
+      channel.lfsr = 0x7fff;
+      channel.timerCountdownT = this.noisePeriodT();
+    }
+    channel.active = gameboyChannelDacOn(io, index);
+    if (index === 0) {
+      const period = (io.nr10 >> 4) & 0x07;
+      const shift = io.nr10 & 0x07;
+      channel.sweepShadowFrequency = this.audioFrequency(0);
+      channel.sweepTimer = period === 0 ? 8 : period;
+      channel.sweepEnabled = period !== 0 || shift !== 0;
+      channel.sweepNegateUsed = false;
+      if (shift !== 0 && this.sweepCalculate() > 2047) {
+        channel.active = false;
+      }
+    }
+  }
+
+  noisePeriodT() {
+    const io = this.state.io;
+    const divisor = GAMEBOY_NOISE_DIVISORS[io.nr43 & 0x07];
+    return divisor << ((io.nr43 >> 4) & 0x0f);
+  }
+
+  writeAudioPower(value) {
+    const state = this.state;
+    const audio = state.audio;
+    if ((value & 0x80) === 0) {
+      audio.power = false;
+      for (const field of Object.keys(GAMEBOY_AUDIO_READ_MASKS)) {
+        state.io[field] = 0;
+      }
+      audio.ch1.active = false;
+      audio.ch2.active = false;
+      audio.ch3.active = false;
+      audio.ch4.active = false;
+    } else if (!audio.power) {
+      audio.power = true;
+      audio.frameSequencerStep = 0;
+    }
+  }
+
+  writeAudioRegister(field, value) {
+    const state = this.state;
+    const io = state.io;
+    const audio = state.audio;
+    const lengthLoadFields = { nr11: 0, nr21: 1, nr31: 2, nr41: 3 };
+    if (!audio.power) {
+      // only length load fields remain writable while powered off.
+      if (field in lengthLoadFields) {
+        const index = lengthLoadFields[field];
+        if (field === 'nr31') {
+          io.nr31 = value;
+          audio.ch3.lengthCounter = 256 - value;
+        } else {
+          io[field] = value & 0x3f;
+          this.audioChannel(index).lengthCounter = 64 - (value & 0x3f);
+        }
+      }
+      return;
+    }
+    switch (field) {
+      case 'nr10': {
+        const wasNegate = (io.nr10 & 0x08) !== 0;
+        io.nr10 = value & 0x7f;
+        if (wasNegate && (value & 0x08) === 0 && audio.ch1.sweepNegateUsed) {
+          audio.ch1.active = false;
+        }
+        return;
+      }
+      case 'nr11':
+        io.nr11 = value;
+        audio.ch1.lengthCounter = 64 - (value & 0x3f);
+        return;
+      case 'nr21':
+        io.nr21 = value;
+        audio.ch2.lengthCounter = 64 - (value & 0x3f);
+        return;
+      case 'nr31':
+        io.nr31 = value;
+        audio.ch3.lengthCounter = 256 - value;
+        return;
+      case 'nr41':
+        io.nr41 = value & 0x3f;
+        audio.ch4.lengthCounter = 64 - (value & 0x3f);
+        return;
+      case 'nr12':
+        io.nr12 = value;
+        if (!gameboyChannelDacOn(io, 0)) audio.ch1.active = false;
+        return;
+      case 'nr22':
+        io.nr22 = value;
+        if (!gameboyChannelDacOn(io, 1)) audio.ch2.active = false;
+        return;
+      case 'nr42':
+        io.nr42 = value;
+        if (!gameboyChannelDacOn(io, 3)) audio.ch4.active = false;
+        return;
+      case 'nr30':
+        io.nr30 = value & 0x80;
+        if (!gameboyChannelDacOn(io, 2)) audio.ch3.active = false;
+        return;
+      case 'nr32':
+        io.nr32 = value & 0x60;
+        return;
+      case 'nr14': case 'nr24': case 'nr34': case 'nr44': {
+        const index = { nr14: 0, nr24: 1, nr34: 2, nr44: 3 }[field];
+        const wasLengthEnabled = (io[field] & 0x40) !== 0;
+        io[field] = value & (field === 'nr44' ? 0x40 : 0x47);
+        const lengthEnabled = (value & 0x40) !== 0;
+        const trigger = (value & 0x80) !== 0;
+        if (trigger) {
+          // enabling length on an odd next step is folded into the
+          // trigger reload rule when the counter was zero; when it
+          // was nonzero the extra clock still applies.
+          const counterWasZero = this.audioChannel(index).lengthCounter === 0;
+          this.triggerAudioChannel(index);
+          if (!counterWasZero && lengthEnabled && !wasLengthEnabled
+            && audio.frameSequencerStep % 2 === 1) {
+            this.clockAudioLength(index);
+          }
+        } else if (lengthEnabled && !wasLengthEnabled
+          && audio.frameSequencerStep % 2 === 1) {
+          this.clockAudioLength(index);
+        }
+        return;
+      }
+      default:
+        io[field] = value;
+    }
+  }
+
+  channelAmplitude(index) {
+    const state = this.state;
+    const io = state.io;
+    const channel = this.audioChannel(index);
+    if (!state.audio.power || !channel.active || !gameboyChannelDacOn(io, index)) {
+      return 0;
+    }
+    if (index === 0 || index === 1) {
+      const duty = (io[index === 0 ? 'nr11' : 'nr21'] >> 6) & 0x03;
+      return GAMEBOY_DUTY_PATTERNS[duty][channel.dutyPosition]
+        ? channel.envelopeVolume : 0;
+    }
+    if (index === 2) {
+      const level = (io.nr32 >> 5) & 0x03;
+      if (level === 0) return 0;
+      const byte = state.audio.waveRam[channel.samplePosition >> 1];
+      const sample = (channel.samplePosition & 1) === 0
+        ? (byte >> 4) & 0x0f : byte & 0x0f;
+      return sample >> (level - 1);
+    }
+    return (channel.lfsr & 1) === 0 ? channel.envelopeVolume : 0;
+  }
+
+  // one stereo sample under the declared centered-unipolar-v1 mapping.
+  mixSample() {
+    const state = this.state;
+    const io = state.io;
+    if (!state.audio.power) return [0, 0];
+    const amplitudes = [0, 1, 2, 3].map((index) => this.channelAmplitude(index));
+    const side = (routeBits, volume) => {
+      let sum = 0;
+      let anyDac = false;
+      for (let index = 0; index < 4; index += 1) {
+        if ((io.nr51 >> routeBits[index]) & 1) {
+          sum += amplitudes[index];
+          if (gameboyChannelDacOn(io, index)) anyDac = true;
+        }
+      }
+      if (!anyDac) return 0;
+      return ((sum / 60) * ((volume + 1) / 8)) * 2 - 1;
+    };
+    const left = side([4, 5, 6, 7], (io.nr50 >> 4) & 0x07);
+    const right = side([0, 1, 2, 3], io.nr50 & 0x07);
+    return [left, right];
+  }
+
+  advanceAudioTimers() {
+    const state = this.state;
+    const audio = state.audio;
+    for (const index of [0, 1]) {
+      const channel = this.audioChannel(index);
+      if (!channel.active) continue;
+      channel.timerCountdownT -= 4;
+      while (channel.timerCountdownT <= 0) {
+        channel.timerCountdownT += (2048 - this.audioFrequency(index)) * 4;
+        channel.dutyPosition = (channel.dutyPosition + 1) & 7;
+      }
+    }
+    if (audio.ch3.active) {
+      audio.ch3.timerCountdownT -= 4;
+      while (audio.ch3.timerCountdownT <= 0) {
+        audio.ch3.timerCountdownT += (2048 - this.audioFrequency(2)) * 2;
+        audio.ch3.samplePosition = (audio.ch3.samplePosition + 1) & 31;
+      }
+    }
+    if (audio.ch4.active) {
+      audio.ch4.timerCountdownT -= 4;
+      while (audio.ch4.timerCountdownT <= 0) {
+        audio.ch4.timerCountdownT += this.noisePeriodT();
+        const feedback = (audio.ch4.lfsr & 1) ^ ((audio.ch4.lfsr >> 1) & 1);
+        audio.ch4.lfsr = (audio.ch4.lfsr >> 1) | (feedback << 14);
+        if ((state.io.nr43 & 0x08) !== 0) {
+          audio.ch4.lfsr = (audio.ch4.lfsr & ~(1 << 6)) | (feedback << 6);
+        }
+      }
+    }
+  }
+
+  // ---- subsystem advance -------------------------------------------
+  // one m-cycle at a time. events inside the m-cycle are resolved in
+  // an order that makes them observable correctly at instruction
+  // boundaries: timer overflow reload, divider edges (timer and
+  // audio sequencer), serial shift, dma byte, picture dot/mode/line,
+  // audio channel timers, then sample capture.
+
+  advanceOneM(sampleSink) {
+    const state = this.state;
+    const io = state.io;
+
+    if (state.timerOverflowPending) {
+      state.timerOverflowRemainingT -= 4;
+      if (state.timerOverflowRemainingT <= 0) {
+        state.timerOverflowPending = false;
+        state.timerOverflowRemainingT = 0;
+        state.tima = io.tma;
+        state.ifBits |= 0x04;
+      }
+    }
+
+    const oldDivider = state.divider;
+    state.divider = (oldDivider + 4) & 0xffff;
+    if ((io.tac & 0x04) !== 0) {
+      const bit = GAMEBOY_TIMER_BITS[io.tac & 0x03];
+      const period = 1 << (bit + 1);
+      if (Math.floor((oldDivider + 4) / period) !== Math.floor(oldDivider / period)) {
+        this.incrementTima();
+      }
+    }
+    if (state.audio.power
+      && Math.floor((oldDivider + 4) / 32) !== Math.floor(oldDivider / 32)) {
+      this.clockFrameSequencer();
+    }
+
+    if (state.serial.active) {
+      state.serial.phaseT += 4;
+      while (state.serial.active && state.serial.phaseT >= 512) {
+        state.serial.phaseT -= 512;
+        io.sb = ((io.sb << 1) | 1) & 0xff;
+        state.serial.bitsRemaining -= 1;
+        if (state.serial.bitsRemaining === 0) {
+          state.serial.active = false;
+          state.serial.phaseT = 0;
+          io.scBits &= ~0x80;
+          state.ifBits |= 0x08;
+        }
+      }
+    }
+
+    if (state.dma.active) {
+      if (state.dma.startDelayM > 0) {
+        state.dma.startDelayM -= 1;
+      } else {
+        const source = (state.dma.sourceBase << 8) | state.dma.nextIndex;
+        state.oam[state.dma.nextIndex] = this.readMemoryAt(source, true);
+        state.dma.nextIndex += 1;
+        if (state.dma.nextIndex >= 160) {
+          state.dma.active = false;
+          state.dma.nextIndex = 0;
+        }
+      }
+    }
+
+    if (state.lcdOn) {
+      const oldDot = state.dot;
+      state.dot += 4;
+      if (state.ly < 144 && oldDot < 80 && state.dot >= 80) {
+        state.mode3EndDot = 252 + (io.scx & 7);
+        this.renderScanline();
+      }
+      if (state.dot >= 456) {
+        state.dot -= 456;
+        if (state.windowDrawnThisLine) {
+          state.windowLineCounter = Math.min(144, state.windowLineCounter + 1);
+          state.windowDrawnThisLine = false;
+        }
+        state.ly += 1;
+        if (state.ly === 144) state.ifBits |= 0x01;
+        if (state.ly > 153) {
+          state.ly = 0;
+          state.windowLineCounter = 0;
+        }
+      }
+      this.refreshMode();
+      this.evaluateStatLine();
+    } else {
+      state.dot = (state.dot + 4) % 456;
+      this.refreshMode();
+      this.evaluateStatLine();
+    }
+
+    this.advanceAudioTimers();
+
+    state.audio.samplePhaseNumerator += 4 * GAMEBOY_AUDIO_SAMPLE_RATE;
+    while (state.audio.samplePhaseNumerator >= GAMEBOY_SYSTEM_CLOCK_HZ) {
+      state.audio.samplePhaseNumerator -= GAMEBOY_SYSTEM_CLOCK_HZ;
+      if (sampleSink !== null) sampleSink.push(this.mixSample());
+    }
+  }
+
+  advanceMCycles(count, sampleSink) {
+    for (let index = 0; index < count; index += 1) {
+      this.advanceOneM(sampleSink);
+    }
+  }
+
+  // ---- cpu ----------------------------------------------------------
+
+  pairValue(index) {
+    const state = this.state;
+    if (index === 0) return (state.b << 8) | state.c;
+    if (index === 1) return (state.d << 8) | state.e;
+    if (index === 2) return (state.h << 8) | state.l;
+    return state.sp;
+  }
+
+  setPairValue(index, value) {
+    const state = this.state;
+    value &= 0xffff;
+    if (index === 0) { state.b = value >> 8; state.c = value & 0xff; } else if (index === 1) { state.d = value >> 8; state.e = value & 0xff; } else if (index === 2) { state.h = value >> 8; state.l = value & 0xff; } else state.sp = value;
+  }
+
+  pair2Value(index) {
+    const state = this.state;
+    if (index === 3) return (state.a << 8) | (state.f & 0xf0);
+    return this.pairValue(index);
+  }
+
+  setPair2Value(index, value) {
+    const state = this.state;
+    if (index === 3) {
+      state.a = (value >> 8) & 0xff;
+      state.f = value & 0xf0;
+    } else {
+      this.setPairValue(index, value);
+    }
+  }
+
+  push16(value) {
+    const state = this.state;
+    state.sp = (state.sp - 1) & 0xffff;
+    this.writeMemory(state.sp, (value >> 8) & 0xff);
+    state.sp = (state.sp - 1) & 0xffff;
+    this.writeMemory(state.sp, value & 0xff);
+  }
+
+  pop16() {
+    const state = this.state;
+    const low = this.readMemoryAt(state.sp, false);
+    const high = this.readMemoryAt((state.sp + 1) & 0xffff, false);
+    state.sp = (state.sp + 2) & 0xffff;
+    return (high << 8) | low;
+  }
+
+  operandR(code) {
+    const state = this.state;
+    const names = ['b', 'c', 'd', 'e', 'h', 'l', null, 'a'];
+    if (code === 6) return this.readMemoryAt(this.pairValue(2), false);
+    return state[names[code]];
+  }
+
+  setOperandR(code, value) {
+    const state = this.state;
+    const names = ['b', 'c', 'd', 'e', 'h', 'l', null, 'a'];
+    if (code === 6) this.writeMemory(this.pairValue(2), value & 0xff);
+    else state[names[code]] = value & 0xff;
+  }
+
+  setFlags(z, n, h, c) {
+    this.state.f = (z ? 0x80 : 0) | (n ? 0x40 : 0) | (h ? 0x20 : 0) | (c ? 0x10 : 0);
+  }
+
+  flagBit(bit) {
+    return (this.state.f & bit) !== 0;
+  }
+
+  conditionHolds(cc) {
+    if (cc === 0) return !this.flagBit(0x80);
+    if (cc === 1) return this.flagBit(0x80);
+    if (cc === 2) return !this.flagBit(0x10);
+    return this.flagBit(0x10);
+  }
+
+  fetchByte() {
+    const state = this.state;
+    const value = this.readMemoryAt(state.pc, false);
+    state.pc = (state.pc + 1) & 0xffff;
+    return value;
+  }
+
+  fetchWord() {
+    const low = this.fetchByte();
+    const high = this.fetchByte();
+    return (high << 8) | low;
+  }
+
+  aluOperation(operation, value) {
+    const state = this.state;
+    const a = state.a;
+    const carry = this.flagBit(0x10) ? 1 : 0;
+    if (operation === 0 || operation === 1) {
+      const addend = value + (operation === 1 ? carry : 0);
+      const result = a + addend;
+      state.a = result & 0xff;
+      this.setFlags(
+        state.a === 0, false,
+        ((a & 0x0f) + (value & 0x0f) + (operation === 1 ? carry : 0)) > 0x0f,
+        result > 0xff,
+      );
+    } else if (operation === 2 || operation === 3 || operation === 7) {
+      const subtrahend = value + (operation === 3 ? carry : 0);
+      const result = (a - subtrahend) & 0xff;
+      const halfBorrow = (a & 0x0f) < ((value & 0x0f) + (operation === 3 ? carry : 0));
+      const borrow = a < subtrahend;
+      if (operation !== 7) state.a = result;
+      this.setFlags(result === 0, true, halfBorrow, borrow);
+    } else if (operation === 4) {
+      state.a = a & value;
+      this.setFlags(state.a === 0, false, true, false);
+    } else if (operation === 5) {
+      state.a = a ^ value;
+      this.setFlags(state.a === 0, false, false, false);
+    } else {
+      state.a = a | value;
+      this.setFlags(state.a === 0, false, false, false);
+    }
+  }
+
+  spPlusOffset(offsetByte) {
+    const state = this.state;
+    const signed = offsetByte > 127 ? offsetByte - 256 : offsetByte;
+    const lowSum = (state.sp & 0xff) + offsetByte;
+    this.setFlags(
+      false, false,
+      ((state.sp & 0x0f) + (offsetByte & 0x0f)) > 0x0f,
+      lowSum > 0xff,
+    );
+    return (state.sp + signed) & 0xffff;
+  }
+
+  instructionDurationM(opcode, cbByte) {
+    if (opcode === 0xcb) {
+      const code = cbByte & 0x07;
+      const group = cbByte >> 6;
+      if (code !== 6) return 2;
+      return group === 1 ? 3 : 4;
+    }
+    if (opcode >= 0x40 && opcode <= 0x7f) {
+      if (opcode === 0x76) return 1;
+      return ((opcode >> 3) & 7) === 6 || (opcode & 7) === 6 ? 2 : 1;
+    }
+    if (opcode >= 0x80 && opcode <= 0xbf) {
+      return (opcode & 7) === 6 ? 2 : 1;
+    }
+    if ((opcode & 0xc7) === 0x06) return ((opcode >> 3) & 7) === 6 ? 3 : 2;
+    if ((opcode & 0xc7) === 0x04 || (opcode & 0xc7) === 0x05) {
+      return ((opcode >> 3) & 7) === 6 ? 3 : 1;
+    }
+    if ((opcode & 0xcf) === 0x01) return 3;
+    if ((opcode & 0xcf) === 0x03 || (opcode & 0xcf) === 0x0b
+      || (opcode & 0xcf) === 0x09) return 2;
+    if ((opcode & 0xcf) === 0xc5) return 4;
+    if ((opcode & 0xcf) === 0xc1) return 3;
+    if ((opcode & 0xc7) === 0xc7) return 4;
+    if ((opcode & 0xe7) === 0xc2) return this.conditionHolds((opcode >> 3) & 3) ? 4 : 3;
+    if ((opcode & 0xe7) === 0xc4) return this.conditionHolds((opcode >> 3) & 3) ? 6 : 3;
+    if ((opcode & 0xe7) === 0xc0) return this.conditionHolds((opcode >> 3) & 3) ? 5 : 2;
+    if ((opcode & 0xe7) === 0x20) return this.conditionHolds((opcode >> 3) & 3) ? 3 : 2;
+    const fixed = {
+      0x00: 1, 0x02: 2, 0x07: 1, 0x08: 5, 0x0a: 2, 0x0f: 1, 0x10: 1,
+      0x12: 2, 0x17: 1, 0x18: 3, 0x1a: 2, 0x1f: 1, 0x22: 2, 0x27: 1,
+      0x2a: 2, 0x2f: 1, 0x32: 2, 0x37: 1, 0x3a: 2, 0x3f: 1,
+      0xc3: 4, 0xc6: 2, 0xc9: 4, 0xcd: 6, 0xce: 2, 0xd6: 2, 0xd9: 4,
+      0xde: 2, 0xe0: 3, 0xe2: 2, 0xe6: 2, 0xe8: 4, 0xe9: 1, 0xea: 4,
+      0xee: 2, 0xf0: 3, 0xf2: 2, 0xf3: 1, 0xf6: 2, 0xf8: 3, 0xf9: 2,
+      0xfa: 4, 0xfb: 1, 0xfe: 2,
+    };
+    return fixed[opcode] ?? 1;
+  }
+
+  executeCbInstruction(cbByte) {
+    const state = this.state;
+    const group = cbByte >> 6;
+    const middle = (cbByte >> 3) & 7;
+    const code = cbByte & 7;
+    const value = this.operandR(code);
+    if (group === 1) {
+      const carry = this.flagBit(0x10);
+      this.setFlags(((value >> middle) & 1) === 0, false, true, carry);
+      return;
+    }
+    if (group === 2) {
+      this.setOperandR(code, value & ~(1 << middle));
+      return;
+    }
+    if (group === 3) {
+      this.setOperandR(code, value | (1 << middle));
+      return;
+    }
+    const carryIn = this.flagBit(0x10) ? 1 : 0;
+    let result;
+    let carryOut;
+    if (middle === 0) {
+      carryOut = (value >> 7) & 1;
+      result = ((value << 1) | carryOut) & 0xff;
+    } else if (middle === 1) {
+      carryOut = value & 1;
+      result = (value >> 1) | (carryOut << 7);
+    } else if (middle === 2) {
+      carryOut = (value >> 7) & 1;
+      result = ((value << 1) | carryIn) & 0xff;
+    } else if (middle === 3) {
+      carryOut = value & 1;
+      result = (value >> 1) | (carryIn << 7);
+    } else if (middle === 4) {
+      carryOut = (value >> 7) & 1;
+      result = (value << 1) & 0xff;
+    } else if (middle === 5) {
+      carryOut = value & 1;
+      result = (value >> 1) | (value & 0x80);
+    } else if (middle === 6) {
+      carryOut = 0;
+      result = ((value & 0x0f) << 4) | (value >> 4);
+    } else {
+      carryOut = value & 1;
+      result = value >> 1;
+    }
+    this.setOperandR(code, result);
+    this.setFlags(result === 0, false, false, carryOut === 1);
+  }
+
+  executeInstruction(opcode) {
+    const state = this.state;
+    if (opcode === 0xcb) {
+      this.executeCbInstruction(this.fetchByte());
+      return;
+    }
+    if (opcode >= 0x40 && opcode <= 0x7f && opcode !== 0x76) {
+      this.setOperandR((opcode >> 3) & 7, this.operandR(opcode & 7));
+      return;
+    }
+    if (opcode >= 0x80 && opcode <= 0xbf) {
+      this.aluOperation((opcode >> 3) & 7, this.operandR(opcode & 7));
+      return;
+    }
+    if ((opcode & 0xc7) === 0x06) {
+      this.setOperandR((opcode >> 3) & 7, this.fetchByte());
+      return;
+    }
+    if ((opcode & 0xc7) === 0x04) {
+      const code = (opcode >> 3) & 7;
+      const result = (this.operandR(code) + 1) & 0xff;
+      const carry = this.flagBit(0x10);
+      this.setOperandR(code, result);
+      this.setFlags(result === 0, false, (result & 0x0f) === 0, carry);
+      return;
+    }
+    if ((opcode & 0xc7) === 0x05) {
+      const code = (opcode >> 3) & 7;
+      const before = this.operandR(code);
+      const result = (before - 1) & 0xff;
+      const carry = this.flagBit(0x10);
+      this.setOperandR(code, result);
+      this.setFlags(result === 0, true, (before & 0x0f) === 0, carry);
+      return;
+    }
+    if ((opcode & 0xcf) === 0x01) {
+      this.setPairValue((opcode >> 4) & 3, this.fetchWord());
+      return;
+    }
+    if ((opcode & 0xcf) === 0x03) {
+      const index = (opcode >> 4) & 3;
+      this.setPairValue(index, this.pairValue(index) + 1);
+      return;
+    }
+    if ((opcode & 0xcf) === 0x0b) {
+      const index = (opcode >> 4) & 3;
+      this.setPairValue(index, this.pairValue(index) - 1);
+      return;
+    }
+    if ((opcode & 0xcf) === 0x09) {
+      const hl = this.pairValue(2);
+      const addend = this.pairValue((opcode >> 4) & 3);
+      const result = hl + addend;
+      const zero = this.flagBit(0x80);
+      this.setPairValue(2, result);
+      this.setFlags(zero, false, ((hl & 0x0fff) + (addend & 0x0fff)) > 0x0fff, result > 0xffff);
+      return;
+    }
+    if ((opcode & 0xcf) === 0xc5) {
+      this.push16(this.pair2Value((opcode >> 4) & 3));
+      return;
+    }
+    if ((opcode & 0xcf) === 0xc1) {
+      this.setPair2Value((opcode >> 4) & 3, this.pop16());
+      return;
+    }
+    if ((opcode & 0xc7) === 0xc7) {
+      this.push16(state.pc);
+      state.pc = opcode & 0x38;
+      return;
+    }
+    if ((opcode & 0xe7) === 0xc2) {
+      const address = this.fetchWord();
+      if (this.conditionHolds((opcode >> 3) & 3)) state.pc = address;
+      return;
+    }
+    if ((opcode & 0xe7) === 0xc4) {
+      const address = this.fetchWord();
+      if (this.conditionHolds((opcode >> 3) & 3)) {
+        this.push16(state.pc);
+        state.pc = address;
+      }
+      return;
+    }
+    if ((opcode & 0xe7) === 0xc0) {
+      if (this.conditionHolds((opcode >> 3) & 3)) state.pc = this.pop16();
+      return;
+    }
+    if ((opcode & 0xe7) === 0x20) {
+      const offsetByte = this.fetchByte();
+      if (this.conditionHolds((opcode >> 3) & 3)) {
+        const signed = offsetByte > 127 ? offsetByte - 256 : offsetByte;
+        state.pc = (state.pc + signed) & 0xffff;
+      }
+      return;
+    }
+    const aluImmediate = {
+      0xc6: 0, 0xce: 1, 0xd6: 2, 0xde: 3, 0xe6: 4, 0xee: 5, 0xf6: 6, 0xfe: 7,
+    };
+    if (opcode in aluImmediate) {
+      this.aluOperation(aluImmediate[opcode], this.fetchByte());
+      return;
+    }
+    switch (opcode) {
+      case 0x00: return;
+      case 0x02: this.writeMemory(this.pairValue(0), state.a); return;
+      case 0x12: this.writeMemory(this.pairValue(1), state.a); return;
+      case 0x0a: state.a = this.readMemoryAt(this.pairValue(0), false); return;
+      case 0x1a: state.a = this.readMemoryAt(this.pairValue(1), false); return;
+      case 0x22: {
+        const hl = this.pairValue(2);
+        this.writeMemory(hl, state.a);
+        this.setPairValue(2, hl + 1);
+        return;
+      }
+      case 0x32: {
+        const hl = this.pairValue(2);
+        this.writeMemory(hl, state.a);
+        this.setPairValue(2, hl - 1);
+        return;
+      }
+      case 0x2a: {
+        const hl = this.pairValue(2);
+        state.a = this.readMemoryAt(hl, false);
+        this.setPairValue(2, hl + 1);
+        return;
+      }
+      case 0x3a: {
+        const hl = this.pairValue(2);
+        state.a = this.readMemoryAt(hl, false);
+        this.setPairValue(2, hl - 1);
+        return;
+      }
+      case 0x08: {
+        const address = this.fetchWord();
+        this.writeMemory(address, state.sp & 0xff);
+        this.writeMemory((address + 1) & 0xffff, (state.sp >> 8) & 0xff);
+        return;
+      }
+      case 0x07: {
+        const carry = (state.a >> 7) & 1;
+        state.a = ((state.a << 1) | carry) & 0xff;
+        this.setFlags(false, false, false, carry === 1);
+        return;
+      }
+      case 0x0f: {
+        const carry = state.a & 1;
+        state.a = (state.a >> 1) | (carry << 7);
+        this.setFlags(false, false, false, carry === 1);
+        return;
+      }
+      case 0x17: {
+        const carryIn = this.flagBit(0x10) ? 1 : 0;
+        const carryOut = (state.a >> 7) & 1;
+        state.a = ((state.a << 1) | carryIn) & 0xff;
+        this.setFlags(false, false, false, carryOut === 1);
+        return;
+      }
+      case 0x1f: {
+        const carryIn = this.flagBit(0x10) ? 1 : 0;
+        const carryOut = state.a & 1;
+        state.a = (state.a >> 1) | (carryIn << 7);
+        this.setFlags(false, false, false, carryOut === 1);
+        return;
+      }
+      case 0x27: {
+        let a = state.a;
+        let carry = this.flagBit(0x10);
+        if (!this.flagBit(0x40)) {
+          if (carry || a > 0x99) {
+            a = (a + 0x60) & 0xff;
+            carry = true;
+          }
+          if (this.flagBit(0x20) || (a & 0x0f) > 9) {
+            a = (a + 0x06) & 0xff;
+          }
+        } else {
+          if (carry) a = (a - 0x60) & 0xff;
+          if (this.flagBit(0x20)) a = (a - 0x06) & 0xff;
+        }
+        state.a = a;
+        this.setFlags(a === 0, this.flagBit(0x40), false, carry);
+        return;
+      }
+      case 0x2f:
+        state.a = (~state.a) & 0xff;
+        this.setFlags(this.flagBit(0x80), true, true, this.flagBit(0x10));
+        return;
+      case 0x37:
+        this.setFlags(this.flagBit(0x80), false, false, true);
+        return;
+      case 0x3f:
+        this.setFlags(this.flagBit(0x80), false, false, !this.flagBit(0x10));
+        return;
+      case 0x18: {
+        const offsetByte = this.fetchByte();
+        const signed = offsetByte > 127 ? offsetByte - 256 : offsetByte;
+        state.pc = (state.pc + signed) & 0xffff;
+        return;
+      }
+      case 0xc3:
+        state.pc = this.fetchWord();
+        return;
+      case 0xcd: {
+        const address = this.fetchWord();
+        this.push16(state.pc);
+        state.pc = address;
+        return;
+      }
+      case 0xc9:
+        state.pc = this.pop16();
+        return;
+      case 0xd9:
+        state.pc = this.pop16();
+        state.ime = true;
+        state.pendingEi = false;
+        return;
+      case 0xe9:
+        state.pc = this.pairValue(2);
+        return;
+      case 0xe0:
+        this.writeMemory(0xff00 + this.fetchByte(), state.a);
+        return;
+      case 0xf0:
+        state.a = this.readMemoryAt(0xff00 + this.fetchByte(), false);
+        return;
+      case 0xe2:
+        this.writeMemory(0xff00 + state.c, state.a);
+        return;
+      case 0xf2:
+        state.a = this.readMemoryAt(0xff00 + state.c, false);
+        return;
+      case 0xea:
+        this.writeMemory(this.fetchWord(), state.a);
+        return;
+      case 0xfa:
+        state.a = this.readMemoryAt(this.fetchWord(), false);
+        return;
+      case 0xe8:
+        state.sp = this.spPlusOffset(this.fetchByte());
+        return;
+      case 0xf8:
+        this.setPairValue(2, this.spPlusOffset(this.fetchByte()));
+        return;
+      case 0xf9:
+        state.sp = this.pairValue(2);
+        return;
+      case 0xf3:
+        state.ime = false;
+        state.pendingEi = false;
+        return;
+      case 0xfb:
+        state.pendingEi = true;
+        this.eiJustSet = true;
+        return;
+      case 0x76: {
+        const pending = (state.ieBits & state.ifBits) !== 0;
+        if (!state.ime && pending) {
+          state.haltBugFetchPending = true;
+        } else if (!pending) {
+          state.halted = true;
+        }
+        return;
+      }
+      case 0x10: {
+        this.fetchByte();
+        this.resetDivider();
+        if (!this.selectedJoypadPressed(this.currentInputMask)) {
+          state.stopped = true;
+        }
+        return;
+      }
+      default:
+        // unreachable: invalid opcodes fault before execution, and
+        // every other opcode is decoded above.
+        throw gameboyError('internal', `undecoded opcode ${gameboyHexByte(opcode)}`);
+    }
+  }
+
+  dispatchInterrupt(sampleSink) {
+    const state = this.state;
+    const pending = state.ieBits & state.ifBits;
+    let bit = 0;
+    while (((pending >> bit) & 1) === 0) bit += 1;
+    state.ifBits &= ~(1 << bit);
+    state.ime = false;
+    state.pendingEi = false;
+    this.push16(state.pc);
+    state.pc = 0x40 + bit * 8;
+    this.advanceMCycles(5, sampleSink);
+    return 5;
+  }
+
+  // one cpu step. returns m-cycles consumed, 0 when the next step
+  // would straddle the quantum boundary and is deferred whole, or
+  // -1 on fault.
+  stepCpu(elapsedM, totalM, sampleSink) {
+    const state = this.state;
+    if (state.stopped) {
+      const remaining = totalM - elapsedM;
+      this.advanceMCycles(remaining, sampleSink);
+      return remaining;
+    }
+    const pending = (state.ieBits & state.ifBits) !== 0;
+    if (state.halted) {
+      if (!pending) {
+        this.advanceMCycles(1, sampleSink);
+        return 1;
+      }
+      state.halted = false;
+      if (state.ime) {
+        if (elapsedM + 5 > totalM) {
+          state.halted = true;
+          return 0;
+        }
+        return this.dispatchInterrupt(sampleSink);
+      }
+      // ime clear: resume at the instruction after halt, below.
+    } else if (state.ime && pending) {
+      const opcode = this.readMemoryAt(state.pc, false);
+      if (opcode === 0x76 && !state.haltBugFetchPending) {
+        // halt never suspends; the handler returns to the instruction
+        // after halt, per the behavioral spec.
+        if (elapsedM + 5 > totalM) return 0;
+        state.pc = (state.pc + 1) & 0xffff;
+        return this.dispatchInterrupt(sampleSink);
+      }
+      if (elapsedM + 5 > totalM) return 0;
+      return this.dispatchInterrupt(sampleSink);
+    }
+
+    const opcodeAddress = state.pc;
+    const opcode = this.readMemoryAt(opcodeAddress, false);
+    if (GAMEBOY_INVALID_OPCODES.has(opcode)) {
+      state.fault = { code: 'invalid_opcode', pc: opcodeAddress, opcode };
+      return -1;
+    }
+    const cbByte = opcode === 0xcb
+      ? this.readMemoryAt((opcodeAddress + 1) & 0xffff, false) : 0;
+    const duration = this.instructionDurationM(opcode, cbByte);
+    if (elapsedM + duration > totalM) return 0;
+
+    if (state.haltBugFetchPending) {
+      state.haltBugFetchPending = false;
+      // the opcode fetch fails to advance pc; operand fetches and
+      // the next opcode fetch proceed from the un-advanced pc.
+    } else {
+      state.pc = (state.pc + 1) & 0xffff;
+    }
+    this.eiJustSet = false;
+    this.dmaWriteDelayM = duration;
+    this.executeInstruction(opcode);
+    this.dmaWriteDelayM = null;
+    if (state.pendingEi && !this.eiJustSet) {
+      state.ime = true;
+      state.pendingEi = false;
+    }
+    this.eiJustSet = false;
+    this.advanceMCycles(duration, sampleSink);
+    return duration;
+  }
+
+  runQuantum() {
+    const state = this.state;
+    if (!state.loaded) {
+      throw gameboyError('no-media', 'load media before running a quantum');
+    }
+    const mask = this.pendingInputMask & 0xff;
+    this.currentInputMask = mask;
+    state.lastInputMask = mask;
+    const quantumIndex = state.quantumIndex;
+    const totalM = GAMEBOY_QUANTUM_T_CYCLES / 4;
+    const expectedSamples = Math.floor(
+      (state.audio.samplePhaseNumerator
+        + GAMEBOY_QUANTUM_T_CYCLES * GAMEBOY_AUDIO_SAMPLE_RATE)
+        / GAMEBOY_SYSTEM_CLOCK_HZ,
+    );
+    const sampleSink = [];
+
+    if (state.fault !== null) {
+      state.audio.samplePhaseNumerator = (
+        state.audio.samplePhaseNumerator
+        + GAMEBOY_QUANTUM_T_CYCLES * GAMEBOY_AUDIO_SAMPLE_RATE
+      ) % GAMEBOY_SYSTEM_CLOCK_HZ;
+      while (sampleSink.length < expectedSamples) sampleSink.push([0, 0]);
+    } else {
+      this.evaluateJoypadEdges();
+      if (state.stopped && this.selectedJoypadPressed(mask)) {
+        state.stopped = false;
+      }
+      let elapsedM = 0;
+      while (elapsedM < totalM) {
+        const consumed = this.stepCpu(elapsedM, totalM, sampleSink);
+        if (consumed < 0) {
+          const remainingM = totalM - elapsedM;
+          state.audio.samplePhaseNumerator = (
+            state.audio.samplePhaseNumerator
+            + remainingM * 4 * GAMEBOY_AUDIO_SAMPLE_RATE
+          ) % GAMEBOY_SYSTEM_CLOCK_HZ;
+          while (sampleSink.length < expectedSamples) sampleSink.push([0, 0]);
+          break;
+        }
+        if (consumed === 0) {
+          this.advanceMCycles(totalM - elapsedM, sampleSink);
+          elapsedM = totalM;
+          break;
+        }
+        elapsedM += consumed;
+      }
+    }
+
+    const samples = new Float32Array(sampleSink.length * 2);
+    sampleSink.forEach(([left, right], index) => {
+      samples[index * 2] = left;
+      samples[index * 2 + 1] = right;
+    });
+    const frame = {
+      quantumIndex,
+      video: {
+        width: GAMEBOY_VIDEO.width,
+        height: GAMEBOY_VIDEO.height,
+        format: GAMEBOY_VIDEO.format,
+        pixels: Uint8Array.from(state.framePixels),
+      },
+      audio: {
+        sampleRate: GAMEBOY_AUDIO_SAMPLE_RATE,
+        channels: 2,
+        mapping: GAMEBOY_AUDIO_MAPPING_ID,
+        samples,
+      },
+      fault: state.fault === null ? null : { ...state.fault },
+      persistentDirty: state.persistentDirty,
+    };
+    state.quantumIndex += 1;
+    return frame;
+  }
+}
+
+const GAMEBOY_AUDIO_IO_FIELDS = {
+  0xff10: 'nr10', 0xff11: 'nr11', 0xff12: 'nr12', 0xff13: 'nr13', 0xff14: 'nr14',
+  0xff16: 'nr21', 0xff17: 'nr22', 0xff18: 'nr23', 0xff19: 'nr24',
+  0xff1a: 'nr30', 0xff1b: 'nr31', 0xff1c: 'nr32', 0xff1d: 'nr33', 0xff1e: 'nr34',
+  0xff20: 'nr41', 0xff21: 'nr42', 0xff22: 'nr43', 0xff23: 'nr44',
+  0xff24: 'nr50', 0xff25: 'nr51',
+};
