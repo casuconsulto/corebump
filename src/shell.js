@@ -28,6 +28,7 @@ import {
 } from './cores.js';
 import { base64ToBytes, bytesToBase64, sha256Hex } from './hash.js';
 import { Runtime } from './runtime.js';
+import { ToolSession, createDevConsole } from './tools.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
 
@@ -208,6 +209,9 @@ export function createShell(root, options = {}) {
 
   let descriptor = CORE_REGISTRY[0];
   let runtime = null;
+  let toolSession = null;
+  let devConsole = null;
+  const fileLogEntries = [];
   let romBytes = null;
   let romName = null;
   let running = false;
@@ -269,7 +273,23 @@ export function createShell(root, options = {}) {
   }
   assemblyPanel.append(assemblyList);
 
-  root.append(title, subtitle, canvas, status, controls, keyboardHint, touchGrid, accuracyPanel, atlasPanel, assemblyPanel);
+  // dev console: js repl with machine api bound + registry pane
+  // inserting dsl into the repl. one substrate (src/tools.js); the
+  // shell only renders panes. log.file collects structured entries
+  // for download; log.stream writes into the console output.
+  const consolePanel = shellElement('section', 'corebump-panel corebump-console');
+  consolePanel.append(shellElement('h2', null, 'dev console (machine api + registry)'));
+  const consoleOutput = shellElement('pre', 'corebump-console-output', 'load a rom, then try: machine.quantum · machine.pokeRegister(0, 42) · breakpoint(pred.session(\'quantum\').gte(600))');
+  const consoleInput = shellElement('input', 'corebump-console-input');
+  consoleInput.type = 'text';
+  consoleInput.placeholder = 'machine.state · define(\'x-big\', \'x big\', pred.machine(\'registers[0]\').gt(30)) · exportModule()';
+  const consoleRun = shellElement('button', null, 'run');
+  const consoleExport = shellElement('button', null, 'export predicate module');
+  const consoleLogs = shellElement('button', null, 'download log.file entries');
+  const registryList = shellElement('ul', 'corebump-registry');
+  consolePanel.append(consoleOutput, consoleInput, consoleRun, consoleExport, consoleLogs, registryList);
+
+  root.append(title, subtitle, canvas, status, controls, keyboardHint, touchGrid, accuracyPanel, atlasPanel, consolePanel, assemblyPanel);
   const context2d = canvas.getContext('2d');
 
   function setStatus(text) {
@@ -427,9 +447,81 @@ export function createShell(root, options = {}) {
     return values;
   }
 
+  function renderRegistryPane() {
+    registryList.textContent = '';
+    if (!devConsole) {
+      registryList.append(shellElement('li', null, 'registry: load a rom to open the tool session.'));
+      return;
+    }
+    for (const row of devConsole.registryPane()) {
+      const item = shellElement('li');
+      const button = shellElement('button', null, `${row.kind}: ${row.name} — ${row.label}${row.overlay ? ' (local overlay)' : ''}${row.translatable === false ? ' (js, untranslatable)' : ''}`);
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        consoleInput.value = row.snippet;
+        consoleInput.focus();
+      });
+      item.append(button);
+      registryList.append(item);
+    }
+  }
+
+  function attachToolSession() {
+    toolSession = new ToolSession(runtime, {
+      atlasPack: descriptor.id === FIXTURE_ATLAS_PACK.coreId ? FIXTURE_ATLAS_PACK : null,
+      permissions: ['log.console', 'log.file', 'log.stream'],
+      sinks: {
+        'log.file': fileLogEntries,
+        'log.stream': (entry) => {
+          consoleOutput.textContent += `\n[log.stream q${entry.quantum}] ${entry.message}`;
+        },
+      },
+    });
+    devConsole = createDevConsole(toolSession);
+    renderRegistryPane();
+  }
+
+  function downloadText(name, text) {
+    const blob = new Blob([text], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = shellElement('a');
+    link.href = url;
+    link.download = name;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function runConsoleLine() {
+    if (!devConsole) {
+      consoleOutput.textContent += '\nno tool session: load a rom first.';
+      return;
+    }
+    const code = consoleInput.value.trim();
+    if (!code) return;
+    const result = devConsole.evalLine(code);
+    consoleOutput.textContent += `\n> ${code}\n${result.text}`;
+    consoleInput.value = '';
+    renderRegistryPane();
+    updateAtlasPanel();
+    if (toolSession.paused) {
+      running = false;
+      pauseButton.textContent = 'resume';
+    }
+  }
+
   function stepOnce() {
     if (!runtime) return null;
-    const frame = runtime.step(currentInputValues());
+    const frame = toolSession
+      ? toolSession.step(currentInputValues())
+      : runtime.step(currentInputValues());
+    if (frame === null) {
+      // breakpoint surfaced: pause-and-surface
+      running = false;
+      pauseButton.textContent = 'resume';
+      const surfaced = toolSession.surfaced[toolSession.surfaced.length - 1];
+      if (surfaced) setStatus(`breakpoint surfaced: ${surfaced.label} at quantum ${surfaced.quantum}. resume from the console (machine.resume()) or the pause button.`);
+      return null;
+    }
     render(frame);
     playAudio(frame);
     // persistent-storage pickup on the shell's schedule: every
@@ -477,6 +569,7 @@ export function createShell(root, options = {}) {
     romBytes = Uint8Array.from(bytes);
     romName = name ?? `rom${nextDescriptor.mediaExtensions[0]}`;
     applyDescriptor(nextDescriptor);
+    attachToolSession();
     running = true;
     pauseButton.textContent = 'pause';
     updateAtlasPanel();
@@ -568,6 +661,7 @@ export function createShell(root, options = {}) {
     romName = record.romName;
     lastSavedSnapshot = record.snapshot;
     applyDescriptor(nextDescriptor);
+    attachToolSession();
     running = true;
     pauseButton.textContent = 'pause';
     updateAtlasPanel();
@@ -577,6 +671,7 @@ export function createShell(root, options = {}) {
 
   fixtureButton.addEventListener('click', () => loadFixture(fixturePicker.value));
   pauseButton.addEventListener('click', () => {
+    if (!running && toolSession?.paused) toolSession.resume();
     running = !running;
     pauseButton.textContent = running ? 'pause' : 'resume';
   });
@@ -603,7 +698,20 @@ export function createShell(root, options = {}) {
     if (!file) return;
     loadRomBytes(new Uint8Array(await file.arrayBuffer()), file.name);
   });
+  consoleRun.addEventListener('click', runConsoleLine);
+  consoleInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') runConsoleLine();
+    event.stopPropagation();
+  });
+  consoleExport.addEventListener('click', () => {
+    if (!toolSession) return;
+    downloadText('corebump-predicate-module.json', JSON.stringify(toolSession.exportPredicateModule(), null, 2));
+  });
+  consoleLogs.addEventListener('click', () => {
+    downloadText('corebump-log-file.json', JSON.stringify(fileLogEntries, null, 2));
+  });
   window.addEventListener('keydown', (event) => {
+    if (event.target === consoleInput) return;
     const field = descriptor.controls.keyboard[event.code];
     if (field === undefined || event.repeat) return;
     if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
@@ -658,6 +766,12 @@ export function createShell(root, options = {}) {
     },
     getRuntime() {
       return runtime;
+    },
+    getToolSession() {
+      return toolSession;
+    },
+    getDevConsole() {
+      return devConsole;
     },
     getDescriptor() {
       return descriptor;

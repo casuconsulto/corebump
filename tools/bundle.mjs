@@ -32,6 +32,7 @@ export const BUNDLE_FILES = [
   'fixtures/gameboy-fixture-rom.js',
   'src/atlas.js',
   'src/assembly.js',
+  'src/tools.js',
   'src/shell.js',
 ];
 
@@ -64,6 +65,10 @@ globalThis.corebump = {
   SpectatorSession,
   createTransportPair,
   createShell,
+  ToolSession,
+  createDevConsole,
+  pred,
+  act,
   chip8Declaration,
   gameboyDeclaration,
   CORE_REGISTRY,
@@ -101,6 +106,8 @@ if (typeof document !== 'undefined') {
   .corebump-touch-key { min-width: 3.5rem; height: 3.5rem; padding: 0 0.75rem; font-size: 1.1rem; touch-action: none; }
   .corebump-touch-down { outline: 3px solid #e8f0e8; }
   .corebump-panel { max-width: 60rem; }
+  .corebump-console-output { white-space: pre-wrap; max-height: 16rem; overflow: auto; background: #101418; padding: 0.5rem; }
+  .corebump-console-input { width: min(92vw, 40rem); }
   button { cursor: pointer; }
 </style>
 </head>
