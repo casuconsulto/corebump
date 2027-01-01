@@ -66,3 +66,99 @@ reading:
   formal clean-room process with disclosed tooling", not "provably
   uninfluenced".
 - repeat per first-party core before any release claim, per roadmap.
+
+# clean-room similarity check — game boy core, slice 1
+
+run 2027-01-01, after implementation, same method as the chip-8
+check above. reference code was fetched (shallow clones) to a
+scratch directory outside this repo for comparison only; no
+reference code, structure, or text was copied into the repo. this
+section records method and result, not reference content.
+
+## references compared
+
+four public game boy implementations, core files each:
+
+- chlik/GameBoy-Online (commit `b756f47`) — `js/GameBoyCore.js`,
+  the grant galitz javascript core (69,729 tokens)
+- Two9A/jsGB (commit `9b93fd1`) — `js/z80.js`, `js/mmu.js`,
+  `js/gpu.js`, `js/timer.js`, `js/key.js` (38,546 tokens)
+- juchi/gameboy.js (commit `542a1ac`) — `src/` core, 21 files,
+  rom readers and debug excluded (29,681 tokens)
+- roblouie/gameboy-emulator (commit `3089bf8`) — `emulator/src/`
+  core, 55 files, spec/example/debug excluded (27,636 tokens)
+
+the first two are plain javascript; the last two are typescript
+sources, tokenized identically (type annotations are extra tokens
+the subject does not have, which if anything depresses the match).
+
+subject: `src/gameboy-core.js` plus `src/gameboy-state-schema.js`
+(19,684 tokens combined; the state schema is part of the game boy
+manifest component, so it is checked with the core).
+
+## method
+
+- tokenize (comments stripped): identifiers, numbers, string
+  literals (one token each), operators, punctuation.
+- raw mode: tokens as written. abstract mode: identifiers -> ID,
+  numbers -> NUM, strings -> STR, keywords kept — measures
+  structural shape only.
+- 8-token n-gram jaccard similarity and shared count, longest
+  common contiguous token run, and exact shared source lines over
+  12 chars (trimmed).
+
+## results
+
+| reference | raw 8-gram jaccard | raw shared 8-grams | longest raw run | abstract jaccard | exact shared lines |
+|---|---|---|---|---|---|
+| chlik/GameBoy-Online | 0.0002 | 11 | 10 | 0.0468 | 1 (`switch (address) {`) |
+| Two9A/jsGB | 0.0000 | 0 | 7 | 0.0357 | 0 |
+| juchi/gameboy.js | 0.0002 | 9 | 11 | 0.0452 | 1 (`if (color === 0) continue;`) |
+| roblouie/gameboy-emulator | 0.0032 | 115 | 76 | 0.0670 | 3 (`this.cartridge = cartridge;`, `switch (address) {`, `return value;`) |
+
+reading:
+
+- raw similarity is near zero against three of four. the longest
+  raw token runs there are 7–11 tokens — idiom-length fragments
+  (mask/shift/branch shapes the instruction set forces), not copied
+  passages. Two9A/jsGB shares not one raw 8-gram with the subject.
+- the roblouie numbers are higher and are accounted for by
+  hardware-constant tables. its longest raw run (76 tokens) is the
+  four-row pulse duty-pattern table, identical in any
+  implementation that writes the patterns as bit rows; the next
+  longest (19) is the noise channel divisor table. removing those
+  two tables from the subject drops the shared 8-grams from 115 to
+  64 and the longest remaining raw run to 15 tokens, a memory-map
+  write shape (region array indexed by address minus region base,
+  assigned the written value, return) that the memory map plus the
+  obvious identifier names force. most of the remaining shared
+  8-grams are the same address-range dispatch shape at other region
+  bases.
+- exact shared lines are five trivial lines total across all four
+  references; none carries implementation content.
+- abstract jaccard (0.036–0.067) sits above the chip-8 floor
+  because the shared machine is bigger: 512 opcodes, a memory map
+  with named regions, register and boot-value tables. the longest
+  abstract runs (33–86 tokens) are those tables again — name:number
+  tables, the duty-pattern table with numbers abstracted, and
+  case-dispatch over register addresses — shapes any correct
+  implementation of the same machine shares.
+- no concerning matches. nothing here suggests copied code or
+  carried-over structure beyond what the machine definition
+  dictates.
+
+## limits, stated plainly
+
+- four references is a sample, not the space of all game boy
+  implementations. a match against an uncompared implementation
+  would not be caught by this check.
+- two of the four references are typescript, not javascript; the
+  token method carries over, but a javascript-only sample of the
+  same size would be a slightly different check.
+- token metrics catch textual/structural copying, not influence.
+  the standing disclosure stands: two-team ensures process
+  separation, not memory separation; the claim remains "built under
+  formal clean-room process with disclosed tooling", not "provably
+  uninfluenced".
+- repeat per first-party core before any release claim, per
+  roadmap.

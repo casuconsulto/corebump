@@ -136,7 +136,7 @@ test('game boy manifest generation carries every required field', () => {
   assert.equal(signature.value, canonicalHashHex(unsigned));
 });
 
-test('game boy manifest provenance: two-team, spec commit, similarity owed', () => {
+test('game boy manifest provenance: two-team, spec commit, similarity done', () => {
   const { provenance } = generateGameboyManifest(rootDir);
   assert.equal(provenance.regime, 'formal two-team clean-room');
   assert.equal(provenance.behavioralSpec.version, 1);
@@ -145,8 +145,11 @@ test('game boy manifest provenance: two-team, spec commit, similarity owed', () 
   assert.ok(provenance.exclusions.some((entry) => entry.includes('no boot rom')));
   assert.ok(provenance.modelInvolvement.includes('llm'));
   assert.ok(provenance.modelInvolvement.includes('not provably uninfluenced'));
-  assert.equal(provenance.similarityCheck.status, 'owed until coordinator check');
-  assert.equal(provenance.similarityCheck.run, null);
+  assert.equal(provenance.similarityCheck.status, 'done');
+  assert.equal(provenance.similarityCheck.run, '2027-01-01');
+  assert.equal(provenance.similarityCheck.doc, 'docs/provenance-similarity.md');
+  assert.equal(provenance.similarityCheck.references.length, 4);
+  assert.ok(provenance.similarityCheck.result.includes('no concerning matches'));
   assert.equal(provenance.testResults.command, 'node --test');
   assert.equal(provenance.testResults.fail, 0);
   assert.equal(provenance.logHash.length, 64);

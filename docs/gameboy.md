@@ -12,10 +12,10 @@ or declaration data.
 built under the formal two-team clean-room process: the implementer
 team worked from `docs/gameboy-behavioral-spec.md` (reader-side,
 version 1, commit `9aa2bbe`) and the corebump platform design spec
-only. no reference emulator code was read or fetched. the provenance
-log, including model-involvement disclosure and the similarity check
-owed until the coordinator runs it, ships in
-`manifest.gameboy.json`.
+only. no reference emulator code was read or fetched by the
+implementer team. the provenance log, including model-involvement
+disclosure and the coordinator similarity check (run 2027-01-01,
+`docs/provenance-similarity.md`), ships in `manifest.gameboy.json`.
 
 ## layout
 
@@ -144,9 +144,10 @@ no area claims cycle-verified.
   to the source core, save/reopen/resume included at the storage
   boundary), but no human has yet done it in a real browser. that
   eyeball is owed and is not claimed.
-- clean-room similarity check against reference implementations,
-  owed until the coordinator runs it; the provenance log says so
-  and no release claim precedes it.
+- clean-room similarity check against reference implementations:
+  run 2027-01-01 against four public implementations, no concerning
+  matches; method, results, and limits in
+  `docs/provenance-similarity.md`.
 - license text: construction declared in `LICENSE.md`; a lawyer
   read is owed before license text governs a real release.
 - registry review state is `unreviewed`, labeled as such.
