@@ -48,6 +48,9 @@ export function normalizeServerCatalog(payload) {
     configured: payload.configured !== false,
     entries,
     refused: payload.refused ?? [],
+    scannedAt: payload.scannedAt ?? null,
+    scanning: payload.scanning === true,
+    refreshError: payload.refreshError ?? null,
   };
 }
 

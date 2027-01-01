@@ -1750,16 +1750,27 @@ export function createShell(root, options = {}) {
   // catalog answers (bare html file / offline). bundled base and
   // local directory layers work regardless.
   if (typeof globalThis.fetch === 'function' && /^https?:$/.test(globalThis.location?.protocol ?? '')) {
-    fetchServerCatalog(globalThis.fetch.bind(globalThis))
-      .then((catalog) => {
-        serverEntries = catalog.entries;
-        serverAbsentReason = catalog.absentReason ?? null;
-        if (catalog.configured) {
-          libraryProgress.textContent = `server library layer: ${catalog.entries.length} roms deposited on this host (operator-provided; corebump ships none). bundled below, yours on top.`;
-        }
-        renderLibrary();
-      })
-      .catch(() => { serverAbsentReason = 'server catalog check failed'; });
+    // deposits appear automatically: server watches the shelf,
+    // shell re-checks the catalog on a timer and re-renders when
+    // the scan timestamp moves. no manual refresh.
+    let serverScannedAt = undefined;
+    const pollServerCatalog = () => {
+      fetchServerCatalog(globalThis.fetch.bind(globalThis))
+        .then((catalog) => {
+          serverAbsentReason = catalog.absentReason ?? null;
+          if (catalog.configured && catalog.scannedAt !== serverScannedAt) {
+            serverScannedAt = catalog.scannedAt;
+            serverEntries = catalog.entries;
+            libraryProgress.textContent = catalog.scanning && !catalog.scannedAt
+              ? 'server library layer: first scan running in the background; deposits appear here automatically.'
+              : `server library layer: ${catalog.entries.length} roms deposited on this host (operator-provided; corebump ships none)${catalog.scannedAt ? `, scanned ${catalog.scannedAt}` : ''}. bundled below, yours on top.`;
+            renderLibrary();
+          }
+        })
+        .catch(() => { serverAbsentReason = 'server catalog check failed'; });
+    };
+    pollServerCatalog();
+    setInterval(pollServerCatalog, 5000);
   } else {
     serverAbsentReason = 'no server (offline bundle): server library layer absent';
   }

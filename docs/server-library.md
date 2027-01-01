@@ -63,12 +63,20 @@ exposure per environment is a deliberate config call.
 deposit target on the canonical instance:
 
 ```sh
-scp -i <ec2 key> ./thing.gb ubuntu@54.204.96.124:/srv/corebump/library/
+scp -P 2222 ./thing.gb oz@44.217.154.1:/srv/corebump/library/
 ```
 
-recursive scan, subdirectories and zips fine, catalog rescans
-per request — no restart after deposit. refresh the dev or
-preview host and the game appears as a ▣ server entry.
+recursive scan, subdirectories and zips fine. deposits appear
+automatically — no manual refresh, no restart: the server
+watches the shelf (debounced fs.watch, periodic fallback
+rescan `COREBUMP_LIBRARY_REFRESH_MS`, default 60s) and
+rescans incrementally (size+mtime unchanged files reused
+unread, `.git` never walked, rom bytes read from disk on
+demand, never held in memory). the catalog endpoint answers
+immediately from the last-known-good scan with `scannedAt`,
+`scanning`, and `refreshError` named, so a slow first scan
+never blocks it; the shell re-checks on a timer and
+re-renders when the scan timestamp moves.
 
 ## rights and custody
 

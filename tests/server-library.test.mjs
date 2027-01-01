@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -10,7 +10,7 @@ import {
   libraryLayerMark,
   normalizeServerCatalog,
 } from '../src/server-library.js';
-import { createCorebumpServer, scanServerLibrary, serverLibraryConfig } from '../tools/server.mjs';
+import { createCorebumpServer, scanServerLibrary, serverLibraryConfig, ServerLibraryCatalog } from '../tools/server.mjs';
 import { sha256Hex } from '../src/hash.js';
 
 function fixtureDir() {
@@ -114,7 +114,11 @@ test('server endpoints: unconfigured serves no roms; configured catalog + rom by
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
     try {
-      const catalog = await fetchServerCatalog(fetch, base);
+      let catalog = await fetchServerCatalog(fetch, base);
+      for (let i = 0; libraryDir && !catalog.scannedAt && i < 100; i += 1) {
+        await new Promise((r) => setTimeout(r, 20));
+        catalog = await fetchServerCatalog(fetch, base);
+      }
       if (libraryDir === null) {
         assert.equal(catalog.configured, false);
         assert.equal(catalog.entries.length, 0);
@@ -128,5 +132,67 @@ test('server endpoints: unconfigured serves no roms; configured catalog + rom by
     } finally {
       server.close();
     }
+  }
+});
+
+test('incremental scan: unchanged reused unread, changed/deleted/new handled, .git skipped, no bytes held', async () => {
+  const { dir, gb } = fixtureDir();
+  mkdirSync(join(dir, '.git', 'objects'), { recursive: true });
+  writeFileSync(join(dir, '.git', 'objects', 'hidden.gb'), gb);
+  const first = await scanServerLibrary(dir);
+  assert.equal(first.stats.dirsSkipped, 1);
+  assert.ok(!first.entries.some((e) => e.paths.some((p) => p.includes('.git'))), '.git never cataloged');
+  assert.equal(first.bytesByHash, undefined, 'catalog holds locations, not rom bytes');
+  assert.ok(first.locationsByHash.get(sha256Hex(gb)).full.endsWith('.gb'));
+  assert.ok(first.stats.filesRead > 0);
+
+  const second = await scanServerLibrary(dir, undefined, first.cache);
+  assert.equal(second.stats.filesRead, 0, 'unchanged files reused unread');
+  assert.equal(second.stats.filesReused, second.stats.filesSeen);
+
+  // deposit + delete + touch: only the new/changed are read
+  const nes = readFileSync(new URL('../fixtures/fixture.nes', import.meta.url));
+  writeFileSync(join(dir, 'new.nes'), nes);
+  rmSync(join(dir, 'nested', 'copy.gb'));
+  const later = new Date(Date.now() + 5000);
+  utimesSync(join(dir, 'fixture.gb'), later, later);
+  const third = await scanServerLibrary(dir, undefined, second.cache);
+  assert.equal(third.stats.filesRemoved, 1);
+  assert.equal(third.stats.filesRead, 2, 'new deposit + touched file only');
+  assert.ok(third.entries.some((e) => e.name === 'new.nes'));
+  assert.deepEqual(third.entries.find((e) => e.hash === sha256Hex(gb)).paths, ['fixture.gb']);
+});
+
+test('watch: deposit appears automatically, catalog serves last-known-good with timestamp', async () => {
+  const { dir, gb } = fixtureDir();
+  const catalog = new ServerLibraryCatalog(dir, { refreshMs: 0, watchDebounceMs: 30 });
+  catalog.start();
+  try {
+    const deadline = Date.now() + 5000;
+    while (!catalog.snapshot().scannedAt && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const snap = catalog.snapshot();
+    assert.ok(snap.scannedAt, 'first scan timestamped');
+    assert.ok(snap.entries.some((e) => e.hash === sha256Hex(gb)));
+
+    const nes = readFileSync(new URL('../fixtures/fixture.nes', import.meta.url));
+    writeFileSync(join(dir, 'deposited.nes'), nes);
+    while (!catalog.snapshot().entries.some((e) => e.name === 'deposited.nes') && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.ok(catalog.snapshot().entries.some((e) => e.name === 'deposited.nes'),
+      'deposit found by watch, no manual refresh/restart');
+
+    // scan failure keeps last-known-good, error named
+    renameSync(dir, `${dir}-gone`);
+    await catalog.refresh();
+    const stale = catalog.snapshot();
+    assert.ok(stale.entries.length > 0, 'last-known-good still served');
+    assert.ok(stale.refreshError, 'refresh error named');
+    assert.equal(stale.scannedAt, catalog.result.scannedAt);
+    renameSync(`${dir}-gone`, dir);
+  } finally {
+    catalog.close();
   }
 });
