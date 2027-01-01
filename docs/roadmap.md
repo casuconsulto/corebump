@@ -3,7 +3,9 @@
 status: ratified by oz, 2027-01-01. autonomy contract in force. design spec:
 casuconsulto/specs `corebump.md`. slice zero landed `a0722e3`; slice 1 game boy landed `2c81437`;
 slice 2 netplay + link cable landed `eb1a8b3` (99/99 tests);
-slice 3 tools/console landed (see docs/tools.md).
+slice 3 tools/console landed (see docs/tools.md);
+slice 4 atlas ingestion + llm scenario landed (see docs/atlas.md,
+docs/scenario.md).
 
 ## how slices work
 
@@ -161,8 +163,8 @@ depends: slice 3 (bindings/predicates are the substrate).
   facts, labels rewritten, source recorded), llm labeling as
   proposal-only, tas-style route sharing.
 - open question carried: suites shareable as data packs vs
-  local-only — decide in slice, oz call if it changes trust
-  surface.
+  local-only — decided in slice: shareable declarative data packs,
+  js entries labeled and refused on import (docs/scenario.md).
 - not in slice: auto-promotion of unverified entries, ever.
 
 ## slice 5 — library, registry, governance
