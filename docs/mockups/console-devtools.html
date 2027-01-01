@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>corebump console — devtools sketches</title>
+<style>
+:root{--bg:#101014;--panel:#1a1a21;--panel2:#22222c;--ink:#f2f2ea;--mut:#b8b8ae;--line:#3a3a48;--acc:#37e08b;--acc2:#ff5da2;--acc3:#39c6e8;--warn:#ffb84d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 ui-monospace,Menlo,Consolas,monospace}
+header,main{max-width:1180px;margin:auto;padding:16px}h1{font-size:22px;margin:0}h2{font-size:17px;margin:8px 0}small{color:var(--mut)}
+.banner{border:2px dashed var(--warn);padding:8px 12px;margin:12px 0;background:repeating-linear-gradient(45deg,#1d1a12 0 12px,#17150f 12px 24px)}
+nav{display:flex;gap:6px;flex-wrap:wrap;position:sticky;top:0;background:var(--bg);padding:10px 16px;z-index:5;border-bottom:1px solid var(--line);max-width:1180px;margin:auto}
+button{background:var(--panel);color:var(--ink);border:1px solid var(--line);padding:8px 12px;font:inherit;cursor:pointer}
+button[aria-selected=true]{border-color:var(--acc);box-shadow:inset 0 -3px 0 var(--acc);text-decoration:underline}
+section{display:none}section.on{display:block}.tag{border:1px solid var(--acc3);padding:1px 7px;font-size:12px}
+.window{border:2px solid var(--line);background:#0b0b0f;margin:12px 0;overflow:hidden}
+.titlebar{display:flex;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid var(--line);background:var(--panel);font-size:13px;flex-wrap:wrap}
+.game{aspect-ratio:16/7;background:repeating-linear-gradient(0deg,#8bac0f 0 6px,#9bbc0f 6px 12px);display:grid;place-items:center;color:#0f380f;font-weight:700;text-align:center;padding:10px}
+.game.small{aspect-ratio:auto;min-height:150px}.split{display:grid;grid-template-columns:1.2fr .8fr}.split>.game{aspect-ratio:auto;min-height:340px}
+.devtools{border-top:3px solid var(--acc3);background:#121218}.devtools.right{border-top:0;border-left:3px solid var(--acc3)}
+.tabstrip{display:flex;gap:2px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:5px 6px;align-items:center}
+.tabstrip span{padding:5px 9px;border:1px solid transparent;font-size:13px}.tabstrip .on{border-color:var(--acc);text-decoration:underline;background:var(--panel2)}
+.tabstrip .spacer{flex:1}.anchor{font-size:12px}.anchor b{border:1px solid var(--acc);padding:1px 5px}
+pre{margin:0;padding:10px 12px;overflow:auto;font-size:13px;white-space:pre-wrap}.prompt{border-top:1px solid var(--line);padding:9px 12px}.prompt b{color:var(--acc)}
+.k{color:var(--acc3)}.s{color:var(--warn)}.c{color:var(--mut)}.err{color:var(--acc2)}
+.paused{border:2px solid var(--warn);margin:8px;padding:8px;background:repeating-linear-gradient(45deg,#211a0d 0 10px,#171208 10px 20px)}
+.tree{padding:10px 12px;font-size:13px}.tree div{padding:2px 0}.tree .indent{margin-left:18px}.tree .sel{outline:1px solid var(--acc);text-decoration:underline}
+.chip{display:inline-block;border:1px solid var(--line);padding:2px 8px;margin:2px;font-size:12px}.chip.on{border-color:var(--acc);text-decoration:underline}
+.steer{border-left:4px solid var(--acc2);padding:8px 12px;background:var(--panel);margin:16px 0}ul{margin:6px 0;padding-left:20px}
+.phone{max-width:340px;margin:12px auto;border:2px solid var(--line);border-radius:24px;overflow:hidden;background:#0b0b0f}.phone .game{aspect-ratio:10/9}
+kbd{border:1px solid var(--line);border-bottom-width:3px;padding:0 5px;background:var(--panel2)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}.card{background:var(--panel);border:1px solid var(--line);padding:13px}
+@media(max-width:700px){.split{grid-template-columns:1fr}.devtools.right{border-left:0;border-top:3px solid var(--acc3)}}
+</style></head><body>
+<header><h1>corebump console — devtools sketches</h1>
+<div class="banner"><strong>sketches for steering, not the product.</strong> nothing wired. console as devtools-shaped shell: tabs, anchors, popout, repl-first. shape + label carry meaning, never color alone.</div>
+<p><small>shared substrate all directions: one repl session, one registry, game keeps running, breakpoint pauses surface in place. anchor switcher everywhere: ⬇ bottom · ➡ right · ⬅ left · ⧉ undock.</small></p></header>
+<nav role="tablist">
+<button aria-selected="true" data-t="a">a · bottom drawer</button>
+<button aria-selected="false" data-t="b">b · right inspector</button>
+<button aria-selected="false" data-t="c">c · undocked / standalone</button>
+<button aria-selected="false" data-t="phone">phone</button>
+<button aria-selected="false" data-t="keys">keys + flows</button>
+</nav>
+<main>
+<section id="a" class="on"><span class="tag">direction a</span><h2>bottom drawer, devtools tab strip</h2>
+<div class="window"><div class="titlebar"><span>▶ libbet.gb — running · q 12,408</span><span>⏸ pause · ⏭ step · ⛶ fullscreen · ⌘ console <kbd>`</kbd></span></div>
+<div class="game">game stage<br><small>drawer opens over lower half, stage shrinks — never covered blind</small></div>
+<div class="devtools"><div class="tabstrip"><span class="on">⌘ console</span><span>▦ registry</span><span>◉ watch</span><span>≡ trace</span><span>◎ atlas</span><span>⚗ analyzer</span><span class="spacer"></span><span class="anchor">anchor <b>⬇ bottom</b> ➡ ⬅ ⧉ ✕</span></div>
+<pre><span class="c">// repl: history ↑↓ · completion tab · objects expand ▸</span>
+<span class="k">&gt;</span> machine.registers
+<span class="c">▸</span> { pc: 0x0150, sp: 0xfffe, a: 0x01, f: 0xb0, … }
+<span class="k">&gt;</span> atlas.lives
+<span class="c">←</span> 3 <small>(observed · bundled layer · 0xc0a4)</small>
+<span class="k">&gt;</span> poke(atlas.lives, 9)
+<span class="c">←</span> poked at next quantum boundary · ephemeral mutator · [promote to binding]</pre>
+<div class="paused">■ breakpoint hit — <b>machine.pc == 0x0150</b> · q 12,409 · game paused, drawer raised · [▶ resume] [⏭ step quantum] [◉ watch pc]</div>
+<div class="prompt"><b>&gt;</b> pred.machine.pc.eq(0x150)▌ <small>tab completes · enter runs · ctrl+l clears</small></div>
+</div></div>
+<div class="steer"><b>steer:</b> drawer height drag-resize + remembered? tab order? console tab always first, or last-used tab remembered?</div></section>
+
+<section id="b"><span class="tag">direction b</span><h2>right-docked inspector, elements-style state tree</h2>
+<div class="window"><div class="titlebar"><span>▶ tobu.gb — running</span><span>anchor ⬇ <b>➡ right</b> ⬅ ⧉ ✕</span></div>
+<div class="split"><div class="game">game stage<br><small>full height, inspector beside it</small></div>
+<div class="devtools right"><div class="tabstrip"><span class="on">◉ inspect</span><span>⌘ console</span><span>■ breakpoints</span><span>⚡ actions</span></div>
+<div class="tree">
+<div>▾ <b>machine</b> <small>gameboy · q 8,201</small></div>
+<div class="indent">▾ registers</div>
+<div class="indent sel">&nbsp;&nbsp;pc&nbsp; 0x34c3 <small>[poke] [watch] [break]</small></div>
+<div class="indent">&nbsp;&nbsp;sp&nbsp; 0xdffe · ime 1 · halted no</div>
+<div class="indent">▸ memory <small>wram/vram/oam regions</small></div>
+<div class="indent">▾ atlas <small>bundled + yours</small></div>
+<div class="indent">&nbsp;&nbsp;lives 3 · score 012400 · room 0x07</div>
+<div class="indent">▸ input <small>port 1 · dpad+a/b/start/select</small></div>
+<div>▸ session <small>trace 8,201 events · 137 checkpoints</small></div></div>
+<pre><span class="c">// split console under tree, same repl</span>
+<span class="k">&gt;</span> watch(atlas.score)
+<span class="c">←</span> ◉ watching score · fires on change</pre>
+<div class="prompt"><b>&gt;</b> ▌</div></div></div></div>
+<div class="steer"><b>steer:</b> tree-first or console-first on right dock? tree rows poke inline, or click row → console command drafted? both?</div></section>
+
+<section id="c"><span class="tag">direction c</span><h2>undocked popout / standalone window</h2>
+<div class="grid"><div class="card"><h2>⧉ popout window</h2>
+<div class="window"><div class="titlebar"><span>corebump console — libbet.gb</span><span>⬇ dock bottom · ✕</span></div>
+<div class="devtools" style="border-top:0"><div class="tabstrip"><span class="on">⌘ console</span><span>▦ registry</span><span>◉ watch</span><span>≡ trace</span><span>◎ atlas</span><span>⚗ analyzer</span></div>
+<pre><span class="k">&gt;</span> session.trace.filter(e =&gt; e.kind === 'poke')
+<span class="c">▸</span> [ { q: 12041, target: 'atlas.lives', value: 9 } ]
+<span class="k">&gt;</span> exportModule('my-predicates')
+<span class="c">←</span> saved predicate module · declarative form included</pre>
+<div class="prompt"><b>&gt;</b> ▌ <small>game window separate, both live</small></div></div></div>
+<p><small>same session moved, not copied — history, watches, breakpoints travel. closing popout re-docks.</small></p></div>
+<div class="card"><h2>standalone page</h2>
+<div class="window"><div class="titlebar"><span>corebump.casuconsulto.click/console</span><span>⧉</span></div>
+<div class="game small">no game here — attach to running session<br><small>or load rom + core headless, console is the surface</small></div>
+<div class="devtools"><div class="tabstrip"><span class="on">⌘ console</span><span>⚗ analyzer</span><span>◎ atlas</span></div>
+<pre><span class="k">&gt;</span> attach('libbet session')
+<span class="c">←</span> attached · q 12,408 · repl live</pre>
+<div class="prompt"><b>&gt;</b> ▌</div></div></div>
+<p><small>analyzer/atlas work without play surface. runner-bridge sessions attach here too.</small></p></div></div>
+<div class="steer"><b>steer:</b> popout via window.open same-origin, or picture-in-picture style? standalone attach needs pairing code, or same-browser only first?</div></section>
+
+<section id="phone"><span class="tag">phone</span><h2>phone: bottom sheet, tabs scroll</h2>
+<div class="phone"><div class="titlebar"><span>▶ libbet.gb</span><span>⌘ <kbd>`</kbd></span></div>
+<div class="game">game stage</div>
+<div class="devtools"><div class="tabstrip"><span class="on">⌘ console</span><span>◉ watch</span><span>■ breaks</span><span>▸ more</span></div>
+<pre><span class="k">&gt;</span> atlas.lives
+<span class="c">←</span> 3</pre>
+<div class="prompt"><b>&gt;</b> ▌ <small>sheet drags: peek / half / full</small></div></div></div>
+<p><small>anchor right/left collapse to bottom sheet on narrow screens; undock hidden on phone, standalone page still reachable.</small></p>
+<div class="steer"><b>steer:</b> phone console worth full repl, or watch/breakpoints/poke only with repl desktop?</div></section>
+
+<section id="keys"><span class="tag">keys + flows</span><h2>shortcuts + poke/promote flow</h2>
+<div class="grid"><div class="card"><h2>keyboard</h2><ul>
+<li><kbd>`</kbd> toggle drawer · <kbd>esc</kbd> close / resume from breakpoint</li>
+<li><kbd>ctrl+`</kbd> focus repl · <kbd>↑</kbd><kbd>↓</kbd> history · <kbd>tab</kbd> completion</li>
+<li><kbd>ctrl+shift+d</kbd> cycle anchor bottom→right→left→undock</li>
+<li><kbd>f8</kbd> resume · <kbd>f10</kbd> step quantum <small>(devtools muscle memory)</small></li>
+<li>game keys never fire while typing in repl</li></ul></div>
+<div class="card"><h2>poke → promote</h2><ul>
+<li>poke anywhere (repl, tree row, atlas) = ephemeral mutator, next quantum boundary, logged in trace</li>
+<li>[promote] turns poke into named binding: hook × condition → action, declarative form shown before save</li>
+<li>promoted bindings join registry tab, exportable predicate module</li>
+<li>breakpoint = binding with pause-and-surface action; hit raises drawer wherever anchored</li></ul></div></div>
+<div class="steer"><b>steer:</b> f8/f10 devtools keys, or corebump-native keys? promote flow inline, or registry tab form?</div></section>
+</main>
+<script>
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+ document.querySelectorAll('nav button').forEach(x=>x.setAttribute('aria-selected','false'));
+ b.setAttribute('aria-selected','true');
+ document.querySelectorAll('main section').forEach(s=>s.classList.toggle('on',s.id===b.dataset.t));
+});
+</script></body></html>
