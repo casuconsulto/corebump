@@ -80,3 +80,15 @@ test('bundle logic runs headless and hashes identically to the source core', () 
   sourceCore.restore(snapshot);
   assert.equal(sourceCore.stateHash(), bundleCore.stateHash());
 });
+
+test('bundle layout css contains overflow and sizes stage', () => {
+  const html = readFileSync(bundlePath, 'utf8');
+  assert.match(html, /box-sizing: border-box/);
+  assert.match(html, /overflow-x: clip/);
+  assert.match(html, /\.corebump-stage \{ position: relative; width: min\(100%, 900px\)/);
+  assert.equal((html.match(/\.corebump-stage \{/g) ?? []).length, 1, 'single stage rule, no fit-content override');
+  assert.ok(!html.includes('width: fit-content'));
+  assert.ok(!html.includes('96vw'));
+  assert.match(html, /\.corebump-controls > \* \{ max-width: 100%; min-width: 0; \}/);
+  assert.match(html, /@media \(max-width: 480px\)/);
+});

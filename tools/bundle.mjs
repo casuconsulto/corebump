@@ -214,12 +214,20 @@ if (typeof document !== 'undefined') {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>corebump — chip-8, game boy, game boy color, nes, and snes</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 1rem; background: #161a1f; color: #e8f0e8; }
-  .corebump-stage { position: relative; width: min(96vw, 900px); background: #000; }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { max-width: 100%; overflow-x: clip; }
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 1rem; background: #161a1f; color: #e8f0e8; }
+  #corebump-root { max-width: 72rem; margin: 0 auto; min-width: 0; }
+  #corebump-root :is(p, li, h1, h2, span, label) { overflow-wrap: anywhere; }
+  .corebump-stage { position: relative; width: min(100%, 900px); max-width: 100%; background: #000; }
   .corebump-stage:fullscreen { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
-  .corebump-canvas { width: 100%; height: auto; max-height: 100%; aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; display: block; }
-  .corebump-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; align-items: center; }
-  .corebump-touch-overlay { position: absolute; inset: 0; pointer-events: none; }
+  .corebump-stage:fullscreen .corebump-canvas { width: auto; max-width: 100%; max-height: 100%; }
+  .corebump-canvas { width: 100%; height: auto; max-width: 100%; aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; display: block; }
+  .corebump-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; align-items: center; max-width: 100%; }
+  .corebump-controls > * { max-width: 100%; min-width: 0; }
+  .corebump-controls select { flex: 1 1 12rem; text-overflow: ellipsis; }
+  .corebump-controls input[type="file"] { flex: 0 1 16rem; }
+  .corebump-touch-overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
   .corebump-touch-key { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; touch-action: none; background: rgba(16,20,24,0.32); color: #e8f0e8; border: 2px solid rgba(232,240,232,0.75); font-size: clamp(0.65rem, 2vw, 1rem); padding: 0; }
   .corebump-touch-round { border-radius: 50%; }
   .corebump-touch-pill { border-radius: 999px; }
@@ -230,18 +238,20 @@ if (typeof document !== 'undefined') {
   .corebump-stage[data-overlay-style="handheld"] .corebump-touch-round { border-width: 3px; }
   .corebump-stage[data-overlay-style="diamond-pad"] .corebump-touch-round { border-style: double; border-width: 4px; }
   .corebump-touch-down { outline: 3px solid #e8f0e8; background: rgba(232,240,232,0.45); }
-  .corebump-cockpit { position: absolute; top: 0.5rem; left: 0.5rem; background: rgba(10,13,16,0.82); border: 1px solid #e8f0e8; padding: 0.4rem 0.6rem; font-family: ui-monospace, monospace; font-size: 0.8rem; pointer-events: auto; }
+  .corebump-cockpit { position: absolute; top: 0.5rem; left: 0.5rem; max-width: calc(100% - 1rem); max-height: calc(100% - 1rem); overflow: auto; background: rgba(10,13,16,0.82); border: 1px solid #e8f0e8; padding: 0.4rem 0.6rem; font-family: ui-monospace, monospace; font-size: 0.8rem; pointer-events: auto; }
   .corebump-cockpit-rows { list-style: none; margin: 0; padding: 0; }
-  .corebump-cockpit-actions { display: flex; gap: 0.35rem; margin-top: 0.4rem; }
-  .corebump-panel { max-width: 60rem; }
-  .corebump-console-output { white-space: pre-wrap; max-height: 16rem; overflow: auto; background: #101418; padding: 0.5rem; }
-  .corebump-console-input { width: min(92vw, 40rem); }
-  .corebump-tabs { display: flex; gap: 0.5rem; margin: 0.75rem 0; }
-  .corebump-stage { position: relative; width: fit-content; max-width: 100%; }
+  .corebump-cockpit-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.4rem; }
+  .corebump-panel { max-width: 100%; min-width: 0; }
+  .corebump-library-list { max-width: 100%; }
+  .corebump-library-list button { max-width: 100%; overflow-wrap: anywhere; }
+  .corebump-console-output { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16rem; overflow: auto; background: #101418; padding: 0.5rem; max-width: 100%; }
+  .corebump-console-input { flex: 1 1 16rem; width: auto; }
+  .corebump-tabs { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; max-width: 100%; }
   .corebump-console-drawer { position: absolute; left: 0; right: 0; bottom: 0; max-height: 75%; overflow: auto; background: rgba(16,20,24,0.94); border-top: 2px solid #e8f0e8; padding: 0.5rem; }
-  .corebump-console-panels details { margin: 0.5rem 0; max-width: 60rem; }
+  .corebump-console-panels details { margin: 0.5rem 0; max-width: 100%; }
   .corebump-console-panels summary { cursor: pointer; font-weight: 600; }
   .corebump-console-panels ul { max-height: 14rem; overflow: auto; }
+  @media (max-width: 480px) { body { padding: 0.5rem; } .corebump-controls > button, .corebump-controls > select { flex: 1 1 auto; } }
   button { cursor: pointer; }
 </style>
 </head>
