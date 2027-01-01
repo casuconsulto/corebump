@@ -1836,3 +1836,150 @@ which covers both documents. no emulator implementation was
 fetched, read, or consulted for this amendment; the existing
 corebump implementations were not read; alignment is to the
 published specs and the DMG amendment only.
+
+## amendment 2: MBC2 and its internal ram on the CGB core
+
+status: reader-side amendment to spec version 1, companion to
+amendment 2 of the DMG spec (`docs/gameboy-behavioral-spec.md`),
+which is the normative statement of MBC2 behavior: cartridge
+types `0x05` and `0x06`, the address-bit-8 register decode
+across `0x0000`–`0x3fff`, the four-bit rom bank register with
+zero selecting bank 1 and masking modulo the image banks, the
+512 four-bit internal ram cells at `0xa000`–`0xa1ff` mirrored
+across `0xa000`–`0xbfff`, low-nibble writes and `0xf0` or-ed
+reads, the 512-byte one-nibble-per-byte persistent shape, the
+header consistency rules (rom codes 0–3, ram code 0 only),
+snapshot fields, acceptance criteria, and labeled
+uncertainties. this amendment does not restate that behavior;
+it states what changes on the CGB core and which parts of the
+text above it supersedes. where the two amendments could be
+read to conflict on controller behavior, the DMG amendment
+governs and the conflict is a spec defect to log, not
+implementer discretion.
+
+superseded in the text above, for MBC2 only:
+
+- purpose and scope: MBC2 leaves the declared real-or-absent
+  list. it is real on this core, in both machine modes, not
+  an implementer option and not absent by default. MBC3 was
+  already promoted by amendment 1; the other controllers
+  named there keep their declarations.
+- cartridge controllers: the MBC2 summary bullet under
+  "other controllers" is replaced by the DMG amendment plus
+  the deltas below. the summary's sketch — bit-8 decode,
+  512 nibble cells, mirroring, `0xf0` read-back, 512-byte
+  persistence with canonically zero high nibbles, state as
+  enabled/bank/cells — is confirmed and made exact by the
+  DMG amendment, with one refinement: the summary said
+  battery types persist the cells, and the DMG amendment
+  applies the handshake to both types identically, battery
+  declared in the manifest-facing description, exactly as
+  MBC1 types `0x02` and `0x03` already behave in this
+  family. where the summary was silent — decode extent
+  across the whole `0x0000`–`0x3fff` range, bank masking and
+  unmasked storage, dirty rules, supplied-byte masking,
+  header strictness — the DMG amendment's declared choices
+  govern.
+- cartridge header and load validation delta: the type
+  table row for `0x05`–`0x06` reads real, not declared. the
+  load-validation sentences conditioned on MBC2 being real
+  ("MBC2 256 kilobytes if real", "MBC2 code 0 if real",
+  "MBC2's 512 bytes … if those are real") apply
+  unconditionally, with the DMG amendment's exact rules:
+  rom codes 0–3 agreeing with the image size, ram code 0
+  only with any nonzero code rejecting by name, persistent
+  size exactly 512 bytes on both types.
+- complete machine state delta: the controller union gains
+  the MBC2 member with exactly the fields and canonical
+  forms the DMG amendment enumerates (ram enabled, rom bank
+  1–15 stored unmasked, 512 nibble cells with high nibbles
+  canonically zero in a byte encoding; canonical disabled/
+  bank 1/cells zero on other controllers). the declared
+  ram size in the snapshot header is 512 for MBC2, not
+  conditioned on a declaration. adding the member is a
+  state-schema version bump under this spec's existing
+  rule; a snapshot needing MBC2 is refused by name on a
+  core that declares it absent, per the
+  optional-controller declaration field, which now records
+  MBC2 as real for this core.
+- manifest declarations: MBC2 (plus battery on `0x06`) is
+  declared real by name; it is no longer listed among the
+  controllers declared real-or-absent, and open choice 1
+  no longer offers it as an implementer option.
+  persistent storage declares the 512-byte nibble shape
+  unconditionally.
+- accuracy areas: the cartridge area measures MBC2
+  alongside MBC1, MBC3, and MBC5 — address-bit-8 decode,
+  nibble semantics, mirroring, enable, handshake — with
+  the DMG amendment's ceiling. the acceptance tests gain
+  the MBC2 criteria from the DMG amendment and the
+  CGB-specific checks below.
+
+deltas on this core, stated in full:
+
+- machine mode does not change the controller. an MBC2
+  cartridge with a DMG flag runs in compat mode with full
+  MBC2 banking and internal ram; with flag `0x80` or `0xc0`
+  it runs in CGB mode with the same controller behavior.
+  the family contract is unchanged: a `0xc0` MBC2 cartridge
+  is rejected by name on the DMG core and runs here; mode
+  is selected by the flag alone, never by cartridge type.
+- cpu speed does not change the controller. the register
+  decode, window, and dirty rules are per memory access at
+  either speed; MBC2 has no clock, so there is no
+  dot-versus-t-cycle denomination question of the kind
+  amendment 1 had to settle for MBC3.
+- vram dma reads from the cartridge window follow the
+  window read rules: a gdma or hdma source in `0xa000`–
+  `0xbfff` reads `0xf0` or-ed with the mirrored cell, or
+  `0xff` while the window is disabled, exactly as a cpu
+  read would, with no dirty or other side effects. the DMG
+  amendment's dma sentence covers oam dma; this extends it
+  to vram dma sources, as amendment 1 did for MBC3.
+- compat-mode canonical pins do not pin the controller:
+  MBC2 fields are live state in compat mode exactly as in
+  CGB mode, and a compat snapshot with the window enabled,
+  an unmasked stored bank, and nonzero cells is canonical
+  and must round-trip. only the CGB-only fields listed in
+  the state delta are pinned in compat mode.
+- boot state is unchanged by the controller: window
+  disabled, rom bank 1, cells as supplied or zero hold in
+  both modes, as the DMG amendment states. no CGB boot
+  register value depends on cartridge type.
+
+CGB-specific acceptance checks, in addition to the DMG
+amendment's criteria, objective and fixture-based as there:
+
+1. an MBC2 fixture with flag `0x00`, `0x80`, and `0xc0`
+   loads in compat, CGB, and CGB mode respectively, with
+   identical decode, banking, window, and nibble behavior
+   in each; the `0xc0` image is the one the DMG core
+   rejects by name.
+2. a gdma transfer sourced from the window with the window
+   enabled copies `0xf0` or-ed cell bytes through the
+   mirrors, with the window disabled copies `0xff` bytes,
+   and neither transfer sets the dirty signal.
+3. snapshot round-trip and restore-continue hash equality
+   for an MBC2 cartridge in compat mode and in CGB mode at
+   double speed, with the window enabled, stored bank
+   unmasked on a small image, and cells nonzero; a
+   snapshot with a nonzero high nibble in a stored cell
+   rejects without mutation in both modes.
+4. load rejections are mode-independent: ram code nonzero,
+   rom code 4, and a 256-byte packed persistent supply
+   reject by name under flag `0x00` and flag `0xc0` alike,
+   leaving the previous machine untouched.
+
+uncertainties: inherited from the DMG amendment's labeled
+list, unchanged. this amendment adds no new hardware claim:
+the mode, speed, dma, and canonical-pin rules follow from
+this spec's own machine-mode and timing model. where the DMG
+amendment declares a choice rather than verified hardware
+behavior, the same choice and the same accuracy ceiling
+apply here.
+
+provenance: as the DMG amendment's provenance subsection,
+which covers both documents. no emulator implementation was
+fetched, read, or consulted for this amendment; the existing
+corebump implementations were not read; alignment is to the
+published specs and the DMG amendment only.

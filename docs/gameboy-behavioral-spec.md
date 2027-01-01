@@ -2231,3 +2231,450 @@ range clock values, halt before setting the time).
   known to the reader is declared in the text, and that
   implementer questions will be answered as logged revisions
   rather than side-channel guidance.
+
+## amendment 2: MBC2 and its internal ram
+
+status: reader-side amendment to spec version 1, written from
+public hardware documentation knowledge only (see the provenance
+subsection at the end of this amendment). MBC2 is real in this
+core from this amendment on; it is not declared absent, and a
+cartridge declaring an MBC2 type must not be rejected as an
+unsupported controller or run as MBC1 or rom-only. the companion
+amendment 2 of the color spec (`docs/gameboy-color-behavioral-spec.md`)
+carries MBC2 onto the CGB core; this amendment is the normative
+statement of controller behavior.
+
+MBC2 in one paragraph: a small banking controller with no
+external cartridge ram at all. instead the controller chip
+itself carries 512 four-bit memory cells — 512 nibbles, 256
+bytes' worth of information — reached through the cartridge
+ram window. it banks at most 256 kilobytes of rom (16 banks)
+with a four-bit bank register. its two registers share one
+write range and are told apart by a single address bit, which
+is the controller's one real quirk and the thing fixtures must
+pin down.
+
+this amendment supersedes exactly these parts of the text above,
+for MBC2 cartridges only; everything else in this spec governs
+unchanged, including amendment 1 (MBC3):
+
+- purpose and scope: MBC2 moves from the absent list to in
+  scope. the other controllers named there stay absent.
+- the memory map row for `0xa000`–`0xbfff`: on MBC2 the window
+  shows the internal nibble ram, mirrored, per the window
+  section below, not a selected external ram bank.
+- cartridge header and load validation: the cartridge-type,
+  rom-size, and ram-size rows and the load-validation list gain
+  the MBC2 values and consistency rules below.
+- persistent storage: the byte count is 512 for both MBC2
+  types, in the one-nibble-per-byte shape below.
+- complete machine state: the memory-and-cartridge fields gain
+  the MBC2 fields below. adding them is a state-schema version
+  bump; a snapshot for an MBC2 cartridge must carry them, and a
+  core declaring MBC2 absent must refuse such a snapshot by
+  name rather than restore it without the controller state.
+- manifest declarations and accuracy areas: the supported-type
+  list, the persistent-storage declaration, and the cartridge
+  accuracy row gain MBC2 as stated below.
+
+### cartridge types and header consistency
+
+| type | controller | internal ram | battery |
+| --- | --- | --- | --- |
+| `0x05` | MBC2 | 512 nibbles | no |
+| `0x06` | MBC2 | 512 nibbles | yes |
+
+there is no MBC2 variant without the internal ram and no
+variant with external ram: the 512 nibble cells exist on both
+types, and the battery is the only difference between them.
+battery versus no battery is declared in the manifest-facing
+cartridge description so the shell can present it honestly,
+and the persistent-storage handshake is identical either way,
+exactly as type `0x03` versus `0x02` on MBC1: the core offers
+the bytes either way and the shell decides whether they
+survive.
+
+header consistency for MBC2, all checked at load before any
+mutation, rejection naming its reason as elsewhere in this
+spec:
+
+- rom size code `0x0148`: codes 0–3 accepted (32, 64, 128,
+  and 256 kilobytes; 2, 4, 8, and 16 banks of 16 kilobytes),
+  agreeing with the actual image size. 256 kilobytes is the
+  MBC2 limit: the four-bit rom bank register addresses at
+  most 16 banks. codes 4–8 (512 kilobytes to 8 megabytes)
+  and the special codes `0x52`–`0x54` are load rejections on
+  MBC2, even though the family header table defines them for
+  other controllers. a 32-kilobyte image (code 0, two banks)
+  is legal and banks between its two halves.
+- ram size code `0x0149`: code 0, and only code 0, on both
+  types. the header ram code counts external cartridge ram,
+  and MBC2 has none; the internal nibble ram is part of the
+  controller and is never declared in the header. any nonzero
+  code — including code 1, whose 2 kilobytes might look like
+  a rounding of the internal ram — is a load rejection naming
+  the inconsistent ram size, never silently ignored and never
+  treated as external ram bolted onto the window. this
+  strictness is a declared choice, labeled in the
+  uncertainties below: documentation describes the code as 0
+  for MBC2, and this spec follows the family rule that a
+  header disagreeing with the type rejects rather than being
+  repaired.
+- the declared ram size the core reports for an MBC2
+  cartridge — in the manifest-facing description, the
+  snapshot header configuration, and the persistent-storage
+  handshake — is 512 bytes, the storage shape below, even
+  though the header code is 0. the two numbers answer
+  different questions (external ram declared in the header
+  versus bytes the handshake carries) and a fixture or shell
+  must not conflate them.
+- initial persistent bytes, if supplied, are exactly 512 or
+  the load rejects, as with every controller.
+
+### controller registers: the address-bit-8 decode
+
+MBC2 has two write-only registers, and they share one write
+range. writes to `0x0000`–`0x3fff` are decoded on address bit
+8 — the least significant bit of the high address byte — and
+on nothing else in the address:
+
+| write condition | register | behavior |
+| --- | --- | --- |
+| `0x0000`–`0x3fff`, address bit 8 clear | ram enable | the internal ram window is enabled exactly when the low nibble of the written value is `0x0a`; any other low nibble disables it. |
+| `0x0000`–`0x3fff`, address bit 8 set | rom bank | low four bits of the written value select the rom bank shown at `0x4000`–`0x7fff`. writing zero in those bits selects bank 1: the stored bank is never zero, so bank 0 cannot be shown in the switchable area. |
+| `0x4000`–`0x7fff` | — | no register; writes are ignored. there is no banking mode register and no ram bank register. |
+
+consequences of the decode, stated exactly because they are
+where an implementation written from the MBC1 shape goes
+wrong:
+
+- the enable and bank registers alternate every 256 bytes
+  across the whole `0x0000`–`0x3fff` range. `0x0000` and
+  `0x0200` are enable writes; `0x0100` and `0x0300` are bank
+  writes; `0x1f00` is a bank write even though it sits in
+  what is the enable range on MBC1, and `0x2000` is an enable
+  write even though it sits in what is the bank range on
+  MBC1. neither the low address byte nor address bits 9–13
+  participate. a program that writes the conventional
+  addresses (`0x0000` to enable, `0x2100`-style addresses
+  with bit 8 set to bank) works; a program that writes
+  `0x2000` expecting a bank change has instead written the
+  enable register, and this core reproduces that, it does
+  not helpfully reinterpret it.
+- one write hits exactly one register. there is no address
+  that sets enable and bank together, and a bank write never
+  disturbs the enable state, nor an enable write the bank.
+- the fixed area `0x0000`–`0x3fff` always shows rom bank 0.
+  there is no mode in which it moves.
+- the stored rom bank is 1–15 (a written zero is normalized
+  to 1 at write time; bits above the low four are discarded).
+  the switchable area shows the stored bank masked modulo
+  the number of 16-kilobyte banks in the image, so on a
+  small image a large stored bank wraps, and the wrap can
+  land on bank 0 in the switchable area even though bank 0
+  is not directly selectable — on a 32-kilobyte image, stored
+  banks 2, 4, 6, … all show bank 0 there. the stored value
+  itself is not masked; snapshots carry it unmasked so equal
+  register states encode equally. this is the same masking
+  rule as MBC1 and MBC3, with a four-bit stored value.
+- controller register writes land regardless of the enable
+  state: disabling the window does not freeze the rom bank.
+  the enable gates only the window itself.
+- power-on controller state: window disabled, rom bank 1.
+  so the switchable area initially shows bank 1 and the
+  fixed area bank 0, matching a plain 32-kilobyte image. the
+  internal ram cells hold the supplied persistent nibbles,
+  or zero if none were supplied (see persistent storage);
+  all-zero power-on contents are the same declared
+  deterministic choice as external ram elsewhere in this
+  spec, hardware contents being arbitrary.
+
+### the internal ram window
+
+reads and writes at `0xa000`–`0xbfff` reach the 512 nibble
+cells, resolved as follows:
+
+- only the low nine address bits are decoded. cell index is
+  the address modulo 512, so the cells occupy `0xa000`–
+  `0xa1ff` directly and are mirrored in 512-byte repeats
+  across the whole window: `0xa200`, `0xa400`, …, `0xbe00`
+  all reach the same cell as `0xa000`, sixteen mirrors in
+  all, and likewise for every other offset. there is no
+  address in the window that maps nothing while the window
+  is enabled, and no bank select that changes what the
+  window shows.
+- each cell holds four bits. a write stores the low nibble
+  of the written value and discards the high nibble; the
+  high nibble of the written byte is not stored anywhere
+  and cannot be read back. a read returns the stored nibble
+  in the low four bits with the high four bits all set:
+  `0xf0` or-ed with the cell. so writing `0x3c` and reading
+  back yields `0xfc`, and writing `0xfc` also yields `0xfc`;
+  the two writes are indistinguishable afterward, in the
+  window, in persistent bytes, and in snapshots.
+- window disabled: reads return `0xff` and writes are
+  ignored, exactly as a disabled external ram window
+  elsewhere in this spec. note the disabled read value
+  `0xff` is also what an enabled cell holding `0x0f` reads
+  as; the two states are distinguishable only by writing
+  and re-reading, which is hardware's ambiguity, reproduced
+  rather than resolved. stored nibbles are preserved across
+  disable/enable cycles.
+- a write that lands — window enabled, any mirror address —
+  sets the persistent dirty signal, including a write of
+  the nibble the cell already holds, following the family
+  rule that any cpu write landing in cartridge ram sets it.
+  a write to a disabled window sets nothing.
+- dma reads from the window follow the same read rules as
+  cpu reads (`0xf0` or-ed with the cell, or `0xff` while
+  disabled) and have no side effects. instruction fetch
+  from the window likewise reads whatever the window
+  currently shows, high nibbles and all.
+
+### persistent storage handshake
+
+the DMG handshake governs, at a fixed size and in a fixed
+shape:
+
+- persistent size: 512 bytes on both types, `0x05` and
+  `0x06`. the handshake always applies to an MBC2 cartridge;
+  there is no MBC2 type that declares no persistent bytes,
+  because the internal ram always exists. battery (`0x06`)
+  versus no battery (`0x05`) changes only the manifest-
+  facing declaration, never the byte count or the rules.
+- shape, recommended and hereby fixed: one nibble per byte,
+  512 bytes, byte *i* holding cell *i* in window address
+  order (`0xa000` first), low nibble significant, high
+  nibble canonically zero in every byte string the core
+  hands out. the alternative — packing two cells per byte
+  into 256 bytes — is rejected for this family: it saves
+  256 bytes and buys a nibble-order question (which cell of
+  the pair is the high nibble) that every shell, fixture,
+  and save editor would have to answer identically forever,
+  plus read-modify-write on any partial pickup. one byte
+  per cell makes the persistent string addressable exactly
+  like the window's first mirror, makes canonicalization a
+  per-byte mask, and matches the 512-byte shape the color
+  spec's MBC2 summary already stated. an implementer must
+  not substitute the packed shape; a shell that wants
+  packed storage on disk packs after pickup and unpacks
+  before supply, outside the core.
+- the `0xf0` high nibble is a read rule, not stored data:
+  it never appears in persistent bytes or snapshots. bytes
+  supplied at load are masked to their low nibble rather
+  than rejected, so a save written by a tool that stored
+  the read-back form (`0xf0` or-ed cells) still loads with
+  its meaning intact; wrong total size still rejects. this
+  mirrors amendment 1's masking of supplied clock bytes.
+- at load, supplied bytes seed the cells; no supply means
+  all-zero cells. the dirty signal starts clear, is set by
+  a landing window write as above, and is not set by
+  enable or bank writes, by reads, or by snapshot restore
+  itself (the existing restore rule; the first landing
+  write after a restore sets it). the shell reads the 512
+  bytes and clears the signal on its own schedule.
+
+### snapshot state
+
+the MBC2 fields below join the mutable machine state. ranges
+are part of the schema; out-of-range or non-canonical fields
+reject the restore without mutation, as elsewhere.
+
+| field | range / shape | notes |
+| --- | --- | --- |
+| MBC2 ram enabled | boolean | |
+| MBC2 rom bank | 1 to 15 | stored unmasked, never zero |
+| MBC2 internal ram | 512 nibble cells | each 0–15; in a byte encoding, one byte per cell, high nibble canonically zero — the same shape as the persistent bytes |
+
+- cartridge ram in snapshots is the 512 cells above for
+  MBC2; there is no additional external ram field. the
+  snapshot header's cartridge configuration (type, declared
+  ram size 512) distinguishes MBC2 from a 2-kilobyte MBC1
+  cartridge and from rom-only, so a snapshot cannot restore
+  against the wrong controller shape.
+- canonical form: on other controllers the MBC2 fields hold
+  their canonical values (disabled, bank 1, cells zero),
+  and on an MBC2 cartridge the other controllers' fields
+  hold theirs, following the controller-union
+  canonicalization the color spec states for its schema and
+  amendment 1 follows for MBC3. a snapshot whose non-live
+  members are non-canonical, or whose live cells carry a
+  nonzero high nibble in a byte encoding, is rejected, not
+  repaired.
+- restore-continue must be exact across enable toggles and
+  bank writes: the enabled flag and the unmasked stored
+  bank are state, not derived from the window contents, and
+  a snapshot taken while disabled with stored bank 14 on a
+  64-kilobyte image restores to exactly that, wrap and all.
+
+### manifest and accuracy declarations
+
+in addition to the manifest list above, updated for MBC2:
+
+- supported cartridge types now include `0x05` and `0x06`
+  (MBC2, and MBC2 plus battery); MBC2 is declared real, not
+  absent. the remaining controllers stay declared absent.
+- persistent storage: 512 bytes for both MBC2 types, one
+  nibble per byte, low nibble significant, high nibble
+  canonically zero, dirty rules as above; battery declared
+  per type.
+- accuracy: the cartridge area now measures MBC1, MBC2, and
+  MBC3 banking, the MBC2 address-bit-8 register decode,
+  nibble read/write/mirror behavior, enable behavior, and
+  the persistent handshake at each controller's size.
+  ceiling from this amendment: banking, decode, mirroring,
+  and nibble semantics are exact as specified; the declared
+  choices in the next subsection cap the area below
+  hardware-verified wherever they apply.
+
+### acceptance criteria
+
+objective and checkable; done means these pass with evidence,
+by hand-authored fixtures and core-level assertions, not by
+inspection of internals. fixtures follow the fixture guidance
+above (distinct marker byte per rom bank, header checksum
+computed, no commercial bytes).
+
+1. load matrix: types `0x05` and `0x06` load with ram code
+   0 and each rom code 0–3; ram codes 1–5, rom codes 4–8
+   and `0x52`–`0x54`, and persistent supplies of any size
+   other than 512 (including 256, the packed shape) reject
+   by name and leave the previous machine untouched.
+2. rom banking: on a 256-kilobyte fixture, writing bank
+   `0x0f` at a bit-8-set address shows bank 15's marker at
+   `0x4000` and bank 0's marker at `0x0000`; writing 0
+   shows bank 1; writing `0x1f` and `0xf3` show banks 15
+   and 3 (bits above the low four discarded). on a
+   64-kilobyte fixture, writing bank 6 shows bank 2 (6
+   modulo 4) and writing bank 4 shows bank 0 in the
+   switchable area.
+3. address-bit-8 decode: with a value whose low nibble is
+   `0x0a`, writes at `0x0000` and `0x0200` and `0x2000`
+   enable the window and do not change the bank; writes at
+   `0x0100`, `0x1f00`, and `0x2100` change the bank and do
+   not change the enable state, proven by enabling, banking
+   via `0x1f00`, and reading the window still enabled, and
+   by disabling via `0x2000` while the bank marker at
+   `0x4000` stays put. writes at `0x4000` and `0x7fff`
+   change neither.
+4. enable: before any enable write the window reads `0xff`
+   and writes land nowhere, proven after enabling; writing
+   `0x0a`, `0x1a`, and `0xfa` enables (low nibble compared,
+   high nibble ignored); writing `0x00`, `0x0b`, and `0xa0`
+   disables. contents survive disable/enable cycles.
+5. nibble semantics: writing `0x3c` to a cell reads back
+   `0xfc`; writing `0x00` reads `0xf0`; writing `0xff`
+   reads `0xff`; every enabled read has its high nibble
+   `0xf`. two cells written with values differing only in
+   the high nibble read identically and produce identical
+   persistent bytes.
+6. mirroring: a nibble written at `0xa000` reads back at
+   `0xa200`, `0xa400`, and `0xbe00`; a nibble written at
+   `0xb1ff` reads back at `0xa1ff`; writing through one
+   mirror and reading through another observes the write;
+   all 512 cells hold distinct values simultaneously
+   (written and read back through the first mirror), so no
+   two offsets within `0xa000`–`0xa1ff` alias.
+7. persistent handshake: declared size is 512 for both
+   types; dirty is set by a landing window write (including
+   through a mirror and including rewriting the same
+   nibble), and is not set by enable writes, bank writes,
+   disabled window writes, reads, or snapshot restore;
+   picked-up bytes are one nibble per byte in cell order
+   with high nibbles zero; reloading from picked-up bytes
+   restores the cells exactly; supplying bytes with high
+   nibbles set (`0xf0` or-ed form) loads masked to the same
+   cells; supplying no bytes starts from zero cells.
+8. battery declaration: the manifest-facing description
+   distinguishes `0x05` from `0x06` while the handshake
+   bytes and rules are identical for both.
+9. snapshot: round-trip and restore-continue hash equality
+   with the window disabled, stored bank unmasked on a
+   small image, and cells nonzero; a snapshot with a
+   nonzero high nibble in a stored cell, bank 0, or bank
+   above 15 rejects without mutation; an MBC2 snapshot
+   refused by name on a core declaring MBC2 absent.
+10. determinism: two runs from the same image, same initial
+    persistent bytes, and same input frames produce
+    identical cells, bank, enable state, and state hash at
+    every quantum boundary checked, including across a
+    snapshot/restore in one of them.
+
+### uncertainties and declared choices
+
+hardware behavior this amendment fixes by declaration rather
+than by verified knowledge. each is a place a hardware test
+could prove the core wrong; none affects a program that
+follows the documented protocol (enable by writing `0x0a` at
+a bit-8-clear address, bank by writing 1–15 at a bit-8-set
+address, treat the window as 512 nibbles at `0xa000`–
+`0xa1ff`).
+
+- enable decode: only the low nibble is compared, following
+  this spec's MBC1 rule. documentation states the enabling
+  value as `0x0a` in the low nibble; whether the hardware
+  compares more bits is not verified here.
+- bank register width: only the low four bits are stored,
+  so writing `0x1f` selects bank 15. documentation gives a
+  four-bit register; whether higher written bits are truly
+  discarded on hardware, rather than ignored only because
+  no cartridge wires them to anything, is not verified
+  here, and on a 16-bank image the two readings agree.
+- register decode extent: the bit-8 decode is applied
+  across the whole `0x0000`–`0x3fff` range, as
+  documentation describes the decode. a narrower reading —
+  enable only in `0x0000`–`0x1fff`, bank only in `0x2000`–
+  `0x3fff`, each still split by bit 8 — would differ only
+  for writes like an enable at `0x2000` or a bank write at
+  `0x1f00`, which documented-protocol programs do not make;
+  criterion 3 pins this spec's reading so the choice is
+  testable rather than folklore.
+- mirror extent: the cells are mirrored across the full
+  `0xa000`–`0xbfff` window by decoding only the low nine
+  address bits, as documentation describes. whether every
+  mirror is equally real on hardware, versus the upper
+  mirrors being partially decoded, is not verified here;
+  programs using only `0xa000`–`0xa1ff` cannot tell.
+- header strictness: a nonzero ram size code on an MBC2
+  type rejects. documentation describes the code as 0 for
+  MBC2; if a real cartridge were found declaring otherwise,
+  this rule would need a logged revision, and until then
+  the family consistency rule governs.
+- power-on contents are zero when no persistent bytes are
+  supplied, and the window starts disabled with bank 1.
+  hardware cell contents at power-on are arbitrary; the
+  enable and bank power-on values follow the family
+  convention stated for MBC1 and MBC3.
+
+### provenance of this amendment
+
+- sources: model knowledge of public hardware documentation
+  for the Game Boy cartridge controllers — the community
+  hardware reference tradition represented by Pan Docs and
+  the GBDev community documentation (MBC2 cartridge type
+  codes `0x05`/`0x06`, the address-bit-8 register decode,
+  the four-bit rom bank register and 256-kilobyte limit,
+  the 512 four-bit internal ram cells at `0xa000`–`0xa1ff`
+  with mirroring and `0xf0` read-back, header rom and ram
+  size codes) — restated in the reader team's own words,
+  plus this spec's own persistent-storage, snapshot, and
+  load-validation rules, which the 512-byte shape is chosen
+  to fit. no web sources were consulted for this amendment.
+- exclusions: no existing Game Boy emulator implementation,
+  in any language, was fetched, read, or consulted for this
+  amendment, and no code, pseudocode, comments, or code
+  structure from any implementation is reproduced. the
+  existing corebump implementations were not read. no
+  commercial cartridge image was consulted. where the
+  documentation knowledge runs out, the amendment declares
+  a fixed behavior and labels it above rather than
+  presenting a guess as hardware fact.
+- model involvement and attestation: as in the sources
+  section above, this amendment was authored by an llm
+  (Muse Spark, in the reader team role) under the two-team
+  clean-room process, with the same disclosed limits. the
+  reader team attests that the amendment describes
+  observable behavior only, that every simplification and
+  uncertainty known to the reader is declared in the text,
+  and that implementer questions will be answered as logged
+  revisions rather than side-channel guidance.
