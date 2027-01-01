@@ -18,7 +18,13 @@ shell code paths: a new core is new descriptor data.
   measured ms against the 8ms main-thread budget from the scheduler
   fix. actions: step one quantum, rewind 60 quanta (checkpoint
   restore + replay), state readout.
-- **touch overlay**: transparent buttons over the frame, positions
+- **touch overlay**: shown by default only on touch-capable /
+  coarse-pointer devices; keyboard-first desktop starts hidden
+  (oz 2027-01-01: keypad covering the canvas by default is weird).
+  play-bar "touch controls" toggle persists the choice
+  (`touchOverlay` in `corebump.play.prefs`, tri-state: unset =
+  device decides, explicit choice always wins). transparent
+  buttons over the frame, positions
   and shapes from descriptor data matching the emulated system
   within reason — game boy dpad left with a/b diagonal, nes rect
   pad, snes diamond with l/r shoulders top, chip-8 keypad grid,
@@ -52,7 +58,8 @@ cockpit state/fps read paused/0 while backgrounded.
 
 `tests/play-surface.test.mjs`: descriptor overlay data for every
 core (fields declared, placement sanity), layout persistence +
-clamping per system, minimal-default/cockpit persistence, game
+clamping per system, minimal-default/cockpit persistence,
+touch-overlay device default + persisted-choice-wins, game
 skin never-default-unless-saved, cockpit row shape. offline bundle
 carries the surface; bundle check covers it.
 

@@ -66,6 +66,7 @@ import {
   loadPlayPrefs,
   resolvePlayLayout,
   resolvePlaySkin,
+  resolveTouchOverlayVisible,
   saveGameDefault,
   saveLayoutOverrides,
   savePlayPrefs,
@@ -293,6 +294,11 @@ export function createShell(root, options = {}) {
   // cockpit toggleable overlay, per-game skin saved-default only,
   // transparent touch overlay, configurable positions.
   let playPrefs = loadPlayPrefs(storage);
+  const touchOverlayVisible = () => resolveTouchOverlayVisible({
+    prefs: playPrefs,
+    coarsePointer: Boolean(window.matchMedia?.('(pointer: coarse)')?.matches),
+    touchCapable: (navigator.maxTouchPoints ?? 0) > 0 || 'ontouchstart' in window,
+  });
   let sessionSkin = null;
   let sessionLayoutOverrides = null;
   let editingLayout = false;
@@ -308,6 +314,7 @@ export function createShell(root, options = {}) {
   const canvas = shellElement('canvas', 'corebump-canvas');
   const stage = shellElement('div', 'corebump-stage');
   const touchOverlay = shellElement('div', 'corebump-touch-overlay');
+  touchOverlay.style.display = 'none'; // refresh decides; no desktop flash
   const cockpit = shellElement('div', 'corebump-cockpit');
   cockpit.style.display = 'none';
   const cockpitList = shellElement('ul', 'corebump-cockpit-rows');
@@ -327,12 +334,13 @@ export function createShell(root, options = {}) {
     option.value = skin.id;
     skinPicker.append(option);
   }
+  const touchOverlayButton = shellElement('button', null, '✋ touch controls');
   const editLayoutButton = shellElement('button', null, '✥ move touch controls');
   const resetLayoutButton = shellElement('button', null, 'reset layout');
   const saveGameDefaultButton = shellElement('button', null, 'save skin+layout as default for this game');
   const clearGameDefaultButton = shellElement('button', null, 'clear this game\'s saved default');
   const playSurfaceNote = shellElement('span', 'corebump-hint');
-  playBar.append(fullscreenButton, cockpitButton, skinPicker, editLayoutButton, resetLayoutButton, saveGameDefaultButton, clearGameDefaultButton, playSurfaceNote);
+  playBar.append(fullscreenButton, cockpitButton, touchOverlayButton, skinPicker, editLayoutButton, resetLayoutButton, saveGameDefaultButton, clearGameDefaultButton, playSurfaceNote);
   const status = shellElement(
     'p',
     'corebump-status',
@@ -883,6 +891,11 @@ export function createShell(root, options = {}) {
     skinPicker.value = skin.skin;
     cockpit.style.display = playPrefs.cockpit ? '' : 'none';
     cockpitButton.textContent = playPrefs.cockpit ? '[▭ cockpit]' : '▭ cockpit';
+    const touchVisible = editingLayout || touchOverlayVisible();
+    touchOverlay.style.display = touchVisible ? '' : 'none';
+    touchOverlayButton.textContent = touchVisible ? '[✋ touch controls]' : '✋ touch controls';
+    touchOverlayButton.setAttribute('aria-pressed', String(touchVisible));
+    if (!touchVisible) touchPressed.clear();
     editLayoutButton.textContent = editingLayout ? '[✥ moving — drag controls]' : '✥ move touch controls';
     playSurfaceNote.textContent = `skin: ${skin.skin} (${skin.source}) · layout: ${layout.source}${editingLayout ? ' · drag a control, position saves for this system' : ''}`;
     touchOverlay.textContent = '';
@@ -1571,12 +1584,22 @@ export function createShell(root, options = {}) {
     savePlayPrefs(storage, playPrefs);
     refreshPlaySurface();
   });
+  touchOverlayButton.addEventListener('click', () => {
+    playPrefs = { ...playPrefs, touchOverlay: !touchOverlayVisible() };
+    savePlayPrefs(storage, playPrefs);
+    if (!playPrefs.touchOverlay) editingLayout = false;
+    refreshPlaySurface();
+  });
   skinPicker.addEventListener('change', () => {
     sessionSkin = skinPicker.value;
     refreshPlaySurface();
   });
   editLayoutButton.addEventListener('click', () => {
     editingLayout = !editingLayout;
+    if (editingLayout && !touchOverlayVisible()) {
+      playPrefs = { ...playPrefs, touchOverlay: true };
+      savePlayPrefs(storage, playPrefs);
+    }
     refreshPlaySurface();
   });
   resetLayoutButton.addEventListener('click', () => {

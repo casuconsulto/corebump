@@ -108,11 +108,17 @@ export function clearLayoutOverrides(storage, coreId) {
 
 // play prefs: cockpit visibility is a user toggle persisted across
 // visits; minimal (cockpit off) is the default for a fresh profile.
+// touchOverlay is tri-state: null = no explicit choice yet, so the
+// device decides (shown only on touch-capable / coarse-pointer
+// devices, hidden on keyboard-first desktop — oz 2027-01-01, chip-8
+// keypad covering the canvas by default on desktop is weird);
+// true/false = persisted user choice, which always wins.
 export function loadPlayPrefs(storage) {
   const parsed = readJson(storage, PLAY_PREFS_KEY);
   return {
     cockpit: parsed?.cockpit === true,
     skin: PLAY_SKINS.some((skin) => skin.id === parsed?.skin) ? parsed.skin : 'system',
+    touchOverlay: typeof parsed?.touchOverlay === 'boolean' ? parsed.touchOverlay : null,
   };
 }
 
@@ -121,8 +127,16 @@ export function savePlayPrefs(storage, prefs) {
   storage.setItem(PLAY_PREFS_KEY, JSON.stringify({
     cockpit: prefs.cockpit === true,
     skin: PLAY_SKINS.some((skin) => skin.id === prefs.skin) ? prefs.skin : 'system',
+    touchOverlay: typeof prefs.touchOverlay === 'boolean' ? prefs.touchOverlay : null,
   }));
   return true;
+}
+
+// default visibility: explicit persisted choice wins; otherwise
+// only touch-capable or coarse-pointer devices get the overlay.
+export function resolveTouchOverlayVisible({ prefs = null, coarsePointer = false, touchCapable = false } = {}) {
+  if (typeof prefs?.touchOverlay === 'boolean') return prefs.touchOverlay;
+  return Boolean(coarsePointer || touchCapable);
 }
 
 // a saved game default is the only way a game-specific skin/layout

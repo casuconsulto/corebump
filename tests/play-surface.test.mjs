@@ -12,6 +12,7 @@ import {
   resolveOverlayLayout,
   resolvePlayLayout,
   resolvePlaySkin,
+  resolveTouchOverlayVisible,
   saveGameDefault,
   saveLayoutOverrides,
   savePlayPrefs,
@@ -77,11 +78,27 @@ test('layout overrides persist per system and clamp inside the stage', () => {
 
 test('minimal is default; cockpit toggle persists', () => {
   const storage = fakeStorage();
-  assert.deepEqual(loadPlayPrefs(storage), { cockpit: false, skin: 'system' });
+  assert.deepEqual(loadPlayPrefs(storage), { cockpit: false, skin: 'system', touchOverlay: null });
   savePlayPrefs(storage, { cockpit: true, skin: 'ghost' });
-  assert.deepEqual(loadPlayPrefs(storage), { cockpit: true, skin: 'ghost' });
+  assert.deepEqual(loadPlayPrefs(storage), { cockpit: true, skin: 'ghost', touchOverlay: null });
   savePlayPrefs(storage, { cockpit: false, skin: 'bogus' });
-  assert.deepEqual(loadPlayPrefs(storage), { cockpit: false, skin: 'system' });
+  assert.deepEqual(loadPlayPrefs(storage), { cockpit: false, skin: 'system', touchOverlay: null });
+});
+
+test('touch overlay defaults hidden on desktop, shown coarse/touch, persisted choice wins', () => {
+  const storage = fakeStorage();
+  const fresh = loadPlayPrefs(storage);
+  assert.equal(resolveTouchOverlayVisible({ prefs: fresh }), false, 'keyboard-first desktop unobstructed');
+  assert.equal(resolveTouchOverlayVisible({ prefs: fresh, coarsePointer: true }), true);
+  assert.equal(resolveTouchOverlayVisible({ prefs: fresh, touchCapable: true }), true);
+  savePlayPrefs(storage, { ...fresh, touchOverlay: true });
+  assert.equal(resolveTouchOverlayVisible({ prefs: loadPlayPrefs(storage) }), true, 'desktop opt-in persists');
+  savePlayPrefs(storage, { ...fresh, touchOverlay: false });
+  assert.equal(
+    resolveTouchOverlayVisible({ prefs: loadPlayPrefs(storage), coarsePointer: true, touchCapable: true }),
+    false,
+    'touch opt-out persists',
+  );
 });
 
 test('game skin is never default unless saved for that game', () => {
