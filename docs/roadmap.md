@@ -230,7 +230,60 @@ slice 2 if capacity allows, roster order still nes before snes.
 - stretch: super fx / sa-1 / dsp capabilities, spc700 depth.
 - not in slice: cycle-verified claims without cycle evidence.
 
-## slice 8+ — classics by verification
+## slice 8 — game boy color core
+
+oz ruling 2027-01-01: gbc and gba are early citizens, queued
+ahead of classics-by-verification, after snes under the autonomy
+contract. roadmap only at ruling time; build starts when its
+turn comes, no separate ask needed.
+
+goal: color machine as extension of the game boy core family,
+not a fork — one family, declared capability differences.
+depends: slice 1 (dmg core, link cable), slice 7 landed or
+explicitly reordered by oz.
+
+- blockers: core blockers for gbc; reader behavioral spec
+  first (two-team); declared capabilities for color palettes/
+  attributes, double-speed mode, vram bank 1, wram banks,
+  hdma/gdma, and mbc5 (plus mbc2/3/6/7/huc/camera each declared
+  real or absent by name, never silently half-run); dmg
+  compatibility mode declared and tested (dmg roms on gbc core,
+  gbc-only roms refused by name on dmg core); state schema
+  versioned extension of the gb schema with round-trip +
+  restore-continue hash equality; link cable capability carried
+  over or declared absent honestly; honest granular tier —
+  color/double-speed/hdma areas capped at whatever evidence
+  earns.
+- stretch: infrared port, gbc atlas pack, accuracy push.
+- not in slice: gba, super game boy, cycle-verified claims
+  without cycle evidence.
+
+## slice 9 — game boy advance core
+
+oz ruling 2027-01-01: early citizen, immediately after gbc.
+
+goal: own core, arm7tdmi machine, same mandatory subset.
+depends: slice 8 landed or explicitly reordered by oz.
+
+- blockers: core blockers for gba; reader behavioral spec
+  first (two-team); arm + thumb instruction sets declared with
+  per-area accuracy; ppu modes 0-5 declared real or absent by
+  name; dma channels, timers, sound (psg + direct sound)
+  declared per area; backup types (sram, flash 64k/128k,
+  eeprom) as declared capabilities with persistent-storage
+  handshake shell-owned, unsupported backup refused by name;
+  input subset declared against the eight-button base pad
+  (dpad, a/b, l/r, start/select — extra face buttons unserved);
+  bios/boot behavior declared (no copyrighted bios bytes, ever;
+  skip-boot state documented as simplification if taken);
+  honest granular tier.
+- stretch: link/multiplayer serial, solar/gyro/tilt cartridge
+  sensors as input extensions, gba atlas pack.
+- not in slice: ds, enhancement-chip-style add-ons beyond
+  declared cartridge hardware, cycle-verified claims without
+  cycle evidence.
+
+## slice 10+ — classics by verification
 
 c64, ataris, intellivision, sega systems, and whatever else,
 open-ended, ordered by verification quality: whichever system
