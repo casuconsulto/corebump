@@ -4350,9 +4350,12 @@ class GameboyCore {
     if (this.cartridge === null || this.cartridge.ramSize === 0) {
       return { present: false, bytes: null, dirty: false, battery: false };
     }
+    const ramBytes = this.state.cartridgeRam;
     return {
       present: true,
-      bytes: Uint8Array.from(this.state.cartridgeRam),
+      // lazy: shell pickup polls every quantum; copying ram
+      // each poll (128kb gbc) ate cycles. copy on read only.
+      get bytes() { return Uint8Array.from(ramBytes); },
       dirty: this.state.persistentDirty,
       battery: this.cartridge.battery,
     };
@@ -6072,9 +6075,20 @@ class GameboyCore {
     // audio timers and sample capture advance per dot, not per
     // m-cycle, so emitted samples are speed-independent in double
     // speed (an m-cycle is 2 dots there, 4 at normal speed).
-    for (let dotIndex = 0; dotIndex < dots; dotIndex += 1) {
-      this.advanceAudioTimers(1);
-      state.audio.samplePhaseNumerator += GAMEBOY_AUDIO_SAMPLE_RATE;
+    // batched in exact segments: advance to the dot where the next
+    // sample falls due, capture, then the remainder — identical
+    // sample stream, without 70k per-dot calls per quantum
+    // (oz 2027-01-01 fixture eating cycles / beep gaps).
+    let remainingDots = dots;
+    while (remainingDots > 0) {
+      const dotsToSample = Math.max(1, Math.ceil(
+        (GAMEBOY_SYSTEM_CLOCK_HZ - state.audio.samplePhaseNumerator)
+          / GAMEBOY_AUDIO_SAMPLE_RATE,
+      ));
+      const segment = Math.min(remainingDots, dotsToSample);
+      this.advanceAudioTimers(segment);
+      state.audio.samplePhaseNumerator += GAMEBOY_AUDIO_SAMPLE_RATE * segment;
+      remainingDots -= segment;
       while (state.audio.samplePhaseNumerator >= GAMEBOY_SYSTEM_CLOCK_HZ) {
         state.audio.samplePhaseNumerator -= GAMEBOY_SYSTEM_CLOCK_HZ;
         if (sampleSink !== null) this.mixSample(sampleSink);
@@ -8271,9 +8285,12 @@ class NesCore {
     if (this.cartridge === null || !this.cartridge.battery) {
       return { present: false, bytes: null, dirty: false, battery: false };
     }
+    const ramBytes = this.state.prgRam;
     return {
       present: true,
-      bytes: Uint8Array.from(this.state.prgRam),
+      // lazy: shell pickup polls every quantum; copying ram
+      // each poll (128kb gbc) ate cycles. copy on read only.
+      get bytes() { return Uint8Array.from(ramBytes); },
       dirty: this.state.persistentDirty,
       battery: true,
     };
@@ -10706,9 +10723,12 @@ class SnesCore {
     if (this.cartridge === null || !this.cartridge.battery) {
       return { present: false, bytes: null, dirty: false, battery: false };
     }
+    const ramBytes = this.state.sram;
     return {
       present: true,
-      bytes: Uint8Array.from(this.state.sram),
+      // lazy: shell pickup polls every quantum; copying ram
+      // each poll (128kb gbc) ate cycles. copy on read only.
+      get bytes() { return Uint8Array.from(ramBytes); },
       dirty: this.state.persistentDirty,
       battery: true,
     };
@@ -18331,6 +18351,7 @@ const CORE_REGISTRY = [
     controls: {
       keyboard: GAMEBOY_KEYBOARD,
       touchLayout: GAMEBOY_TOUCH_LAYOUT,
+      overlay: GAMEBOY_OVERLAY,
       hint: 'keyboard: arrows or wasd for the d-pad, x for a, z for b, enter for start, shift for select. fixture rom: right/left move the sprite, a counts presses.',
     },
   },
@@ -25761,8 +25782,8 @@ function clearLayoutOverrides(storage, coreId) {
 // play prefs: cockpit visibility is a user toggle persisted across
 // visits; minimal (cockpit off) is the default for a fresh profile.
 // touchOverlay is tri-state: null = no explicit choice yet, so the
-// device decides (shown only on touch-capable / coarse-pointer
-// devices, hidden on keyboard-first desktop — oz 2027-01-01, chip-8
+// device decides (shown only when the primary pointer is coarse,
+// hidden on keyboard-first desktop — oz 2027-01-01, chip-8
 // keypad covering the canvas by default on desktop is weird);
 // true/false = persisted user choice, which always wins.
 function loadPlayPrefs(storage) {
@@ -25785,10 +25806,13 @@ function savePlayPrefs(storage, prefs) {
 }
 
 // default visibility: explicit persisted choice wins; otherwise
-// only touch-capable or coarse-pointer devices get the overlay.
-function resolveTouchOverlayVisible({ prefs = null, coarsePointer = false, touchCapable = false } = {}) {
+// only a coarse primary pointer gets the overlay. mere touch
+// capability is not enough: touchscreen laptops report touch
+// points while oz drives them keyboard-first (2027-01-01 gbc
+// overlay on desktop), so touchCapable alone stays hidden.
+function resolveTouchOverlayVisible({ prefs = null, coarsePointer = false } = {}) {
   if (typeof prefs?.touchOverlay === 'boolean') return prefs.touchOverlay;
-  return Boolean(coarsePointer || touchCapable);
+  return Boolean(coarsePointer);
 }
 
 // a saved game default is the only way a game-specific skin/layout
@@ -25878,6 +25902,11 @@ function cockpitRows(stats = {}) {
       glyph: '⬢',
       label: 'hash',
       value: stats.stateHash ? `${String(stats.stateHash).slice(0, 10)}…` : '—',
+    },
+    {
+      glyph: '⚡',
+      label: 'perf',
+      value: stats.perfMode ?? 'full render',
     },
     {
       glyph: '♪',
@@ -27059,7 +27088,6 @@ function createShell(root, options = {}) {
   const touchOverlayVisible = () => resolveTouchOverlayVisible({
     prefs: playPrefs,
     coarsePointer: Boolean(window.matchMedia?.('(pointer: coarse)')?.matches),
-    touchCapable: (navigator.maxTouchPoints ?? 0) > 0 || 'ontouchstart' in window,
   });
   let sessionSkin = null;
   let sessionLayoutOverrides = null;
@@ -27068,6 +27096,15 @@ function createShell(root, options = {}) {
   let cockpitFps = null;
   let cockpitFrameMs = null;
   let cockpitUpdatedAt = 0;
+  // perf headroom (oz 2027-01-01 battery-throttled sluggishness):
+  // rendering is skippable, simulation + audio never are. stage
+  // offscreen (browsing library below) skips canvas work; on
+  // battery / sustained over-budget quanta, render every other
+  // quantum, labeled in cockpit as perf mode.
+  let stageVisible = true;
+  let onBattery = false;
+  let renderSkip = 1;
+  let quantaSinceRender = 0;
   const backgroundGate = createBackgroundGate();
 
   root.textContent = '';
@@ -27196,6 +27233,7 @@ function createShell(root, options = {}) {
   libraryControls.append(dirButton, dirFallbackInput, dirCancelButton, storeBytesLabel);
   libraryPanel.append(libraryControls, libraryProgress, libraryViewBar, librarySystemBar, libraryList, libraryRefused);
   let libraryView = 'poster';
+  let libraryShowAll = false;
   let librarySystem = null;
   let importedEntries = [];
   let serverEntries = [];
@@ -27765,6 +27803,11 @@ function createShell(root, options = {}) {
       saveDirty,
       frameMs: cockpitFrameMs,
       budgetMs: 8,
+      perfMode: !stageVisible
+        ? 'stage offscreen: render skipped, sim+audio full'
+        : renderSkip > 1
+          ? `${onBattery ? 'battery' : 'over-budget'}: render 1/${renderSkip}, sim+audio full`
+          : 'full render',
     });
     cockpitList.textContent = '';
     for (const row of rows) {
@@ -27857,10 +27900,6 @@ function createShell(root, options = {}) {
       nextAudioTime = now + AUDIO_CUSHION_SECONDS;
       return;
     }
-    if (!frame.audio.samples.some((sample) => sample !== 0)) {
-      nextAudioTime += duration;
-      return;
-    }
     const buffer = audioContext.createBuffer(channels, frames, frame.audio.sampleRate);
     // declared sample formats convert generically: float samples are
     // already centered; int16-unipolar samples center around half
@@ -27870,12 +27909,19 @@ function createShell(root, options = {}) {
       : frame.audio.sampleFormat === 'int16'
         ? (sample) => sample / 32768
         : (sample) => sample;
+    let nonzero = false;
     for (let channel = 0; channel < channels; channel += 1) {
-      const data = new Float32Array(frames);
+      const data = buffer.getChannelData(channel);
       for (let index = 0; index < frames; index += 1) {
-        data[index] = convert(frame.audio.samples[index * channels + channel]);
+        const sample = frame.audio.samples[index * channels + channel];
+        if (sample !== 0) nonzero = true;
+        data[index] = convert(sample);
       }
-      buffer.copyToChannel(data, channel);
+    }
+    if (!nonzero) {
+      // silent quantum: advance the timeline, schedule nothing.
+      nextAudioTime += duration;
+      return;
     }
     const source = audioContext.createBufferSource();
     source.buffer = buffer;
@@ -27988,7 +28034,7 @@ function createShell(root, options = {}) {
     }
   }
 
-  function stepOnce() {
+  function stepOnce({ renderFrame = true } = {}) {
     if (!runtime) return null;
     const frame = toolSession
       ? toolSession.step(currentInputValues())
@@ -28003,7 +28049,7 @@ function createShell(root, options = {}) {
       renderConsolePlacement(true);
       return null;
     }
-    render(frame);
+    if (renderFrame && stageVisible) render(frame);
     playAudio(frame);
     saveDirty = true;
     if (playPrefs.cockpit) updateCockpit();
@@ -28274,7 +28320,9 @@ function createShell(root, options = {}) {
     libraryList.style.gap = '0.5rem';
     libraryList.style.maxHeight = '20rem';
     libraryList.style.overflow = 'auto';
-    for (const entry of group?.entries ?? []) {
+    const allEntries = group?.entries ?? [];
+    const shownEntries = libraryShowAll ? allEntries : allEntries.slice(0, 240);
+    for (const entry of shownEntries) {
       const mark = libraryLayerMark(entry) + (entry.shadowedLayers?.length ? ` (over ${entry.shadowedLayers.join(', ')})` : '');
       const text = libraryView === 'catalog'
         ? `${mark} · ${entry.label ?? entry.name} · ${entry.size} bytes · ${entry.paths.join(' · ')}${entry.reason ? ` · ${entry.reason}` : ''}`
@@ -28286,8 +28334,16 @@ function createShell(root, options = {}) {
       button.style.textAlign = 'left';
       if (libraryView === 'poster') button.style.width = '11rem';
       if (libraryView === 'catalog') button.style.display = 'block';
+      button.style.contentVisibility = 'auto';
+      button.style.containIntrinsicSize = 'auto 3rem';
       button.addEventListener('click', () => loadLibraryEntry(entry));
       libraryList.append(button);
+    }
+    if (!libraryShowAll && allEntries.length > shownEntries.length) {
+      const more = shellElement('button', 'corebump-library-entry',
+        `show all ${allEntries.length} entries (${shownEntries.length} shown; windowed for scroll)`);
+      more.addEventListener('click', () => { libraryShowAll = true; renderLibrary(); });
+      libraryList.append(more);
     }
   }
 
@@ -28562,7 +28618,12 @@ function createShell(root, options = {}) {
       quanta = Math.min(quanta, 5);
       const deadline = performance.now() + 8;
       for (let index = 0; index < quanta; index += 1) {
-        stepOnce();
+        quantaSinceRender += 1;
+        const lastInBatch = index === quanta - 1;
+        stepOnce({
+          renderFrame: lastInBatch && quantaSinceRender >= renderSkip,
+        });
+        if (lastInBatch && quantaSinceRender >= renderSkip) quantaSinceRender = 0;
         if (performance.now() >= deadline) {
           // budget spent: keep remaining quantum debt for next raf
           // (capped) instead of dropping it — dropped quanta are
@@ -28572,6 +28633,9 @@ function createShell(root, options = {}) {
         }
       }
       cockpitFrameMs = performance.now() - frameStart;
+      // adaptive: sustained over-budget (battery throttling) skips
+      // rendering, never simulation or audio.
+      renderSkip = (onBattery || cockpitFrameMs > 12) ? 2 : 1;
       updateCockpit();
     } else {
       accumulator = 0;
@@ -28579,6 +28643,16 @@ function createShell(root, options = {}) {
     requestAnimationFrame(animationFrame);
   }
   requestAnimationFrame(animationFrame);
+  if (typeof IntersectionObserver !== 'undefined') {
+    new IntersectionObserver((entries) => {
+      stageVisible = entries.some((entry) => entry.isIntersecting);
+    }).observe(stage);
+  }
+  navigator.getBattery?.().then((battery) => {
+    const update = () => { onBattery = !battery.charging; };
+    update();
+    battery.addEventListener?.('chargingchange', update);
+  }).catch(() => {});
 
   function enterBackground(reason) {
     const result = backgroundGate.enter(reason, running);

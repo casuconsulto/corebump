@@ -18,8 +18,9 @@ shell code paths: a new core is new descriptor data.
   measured ms against the 8ms main-thread budget from the scheduler
   fix. actions: step one quantum, rewind 60 quanta (checkpoint
   restore + replay), state readout.
-- **touch overlay**: shown by default only on touch-capable /
-  coarse-pointer devices; keyboard-first desktop starts hidden
+- **touch overlay**: shown by default only when the primary
+  pointer is coarse; keyboard-first desktop (incl. touchscreen
+  laptops reporting touch points) starts hidden
   (oz 2027-01-01: keypad covering the canvas by default is weird).
   play-bar "touch controls" toggle persists the choice
   (`touchOverlay` in `corebump.play.prefs`, tri-state: unset =

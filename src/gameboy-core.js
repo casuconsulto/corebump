@@ -783,9 +783,12 @@ export class GameboyCore {
     if (this.cartridge === null || this.cartridge.ramSize === 0) {
       return { present: false, bytes: null, dirty: false, battery: false };
     }
+    const ramBytes = this.state.cartridgeRam;
     return {
       present: true,
-      bytes: Uint8Array.from(this.state.cartridgeRam),
+      // lazy: shell pickup polls every quantum; copying ram
+      // each poll (128kb gbc) ate cycles. copy on read only.
+      get bytes() { return Uint8Array.from(ramBytes); },
       dirty: this.state.persistentDirty,
       battery: this.cartridge.battery,
     };
@@ -2505,9 +2508,20 @@ export class GameboyCore {
     // audio timers and sample capture advance per dot, not per
     // m-cycle, so emitted samples are speed-independent in double
     // speed (an m-cycle is 2 dots there, 4 at normal speed).
-    for (let dotIndex = 0; dotIndex < dots; dotIndex += 1) {
-      this.advanceAudioTimers(1);
-      state.audio.samplePhaseNumerator += GAMEBOY_AUDIO_SAMPLE_RATE;
+    // batched in exact segments: advance to the dot where the next
+    // sample falls due, capture, then the remainder — identical
+    // sample stream, without 70k per-dot calls per quantum
+    // (oz 2027-01-01 fixture eating cycles / beep gaps).
+    let remainingDots = dots;
+    while (remainingDots > 0) {
+      const dotsToSample = Math.max(1, Math.ceil(
+        (GAMEBOY_SYSTEM_CLOCK_HZ - state.audio.samplePhaseNumerator)
+          / GAMEBOY_AUDIO_SAMPLE_RATE,
+      ));
+      const segment = Math.min(remainingDots, dotsToSample);
+      this.advanceAudioTimers(segment);
+      state.audio.samplePhaseNumerator += GAMEBOY_AUDIO_SAMPLE_RATE * segment;
+      remainingDots -= segment;
       while (state.audio.samplePhaseNumerator >= GAMEBOY_SYSTEM_CLOCK_HZ) {
         state.audio.samplePhaseNumerator -= GAMEBOY_SYSTEM_CLOCK_HZ;
         if (sampleSink !== null) this.mixSample(sampleSink);

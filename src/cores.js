@@ -342,6 +342,7 @@ export const CORE_REGISTRY = [
     controls: {
       keyboard: GAMEBOY_KEYBOARD,
       touchLayout: GAMEBOY_TOUCH_LAYOUT,
+      overlay: GAMEBOY_OVERLAY,
       hint: 'keyboard: arrows or wasd for the d-pad, x for a, z for b, enter for start, shift for select. fixture rom: right/left move the sprite, a counts presses.',
     },
   },

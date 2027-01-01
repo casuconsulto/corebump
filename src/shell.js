@@ -395,7 +395,6 @@ export function createShell(root, options = {}) {
   const touchOverlayVisible = () => resolveTouchOverlayVisible({
     prefs: playPrefs,
     coarsePointer: Boolean(window.matchMedia?.('(pointer: coarse)')?.matches),
-    touchCapable: (navigator.maxTouchPoints ?? 0) > 0 || 'ontouchstart' in window,
   });
   let sessionSkin = null;
   let sessionLayoutOverrides = null;
@@ -404,6 +403,15 @@ export function createShell(root, options = {}) {
   let cockpitFps = null;
   let cockpitFrameMs = null;
   let cockpitUpdatedAt = 0;
+  // perf headroom (oz 2027-01-01 battery-throttled sluggishness):
+  // rendering is skippable, simulation + audio never are. stage
+  // offscreen (browsing library below) skips canvas work; on
+  // battery / sustained over-budget quanta, render every other
+  // quantum, labeled in cockpit as perf mode.
+  let stageVisible = true;
+  let onBattery = false;
+  let renderSkip = 1;
+  let quantaSinceRender = 0;
   const backgroundGate = createBackgroundGate();
 
   root.textContent = '';
@@ -532,6 +540,7 @@ export function createShell(root, options = {}) {
   libraryControls.append(dirButton, dirFallbackInput, dirCancelButton, storeBytesLabel);
   libraryPanel.append(libraryControls, libraryProgress, libraryViewBar, librarySystemBar, libraryList, libraryRefused);
   let libraryView = 'poster';
+  let libraryShowAll = false;
   let librarySystem = null;
   let importedEntries = [];
   let serverEntries = [];
@@ -1101,6 +1110,11 @@ export function createShell(root, options = {}) {
       saveDirty,
       frameMs: cockpitFrameMs,
       budgetMs: 8,
+      perfMode: !stageVisible
+        ? 'stage offscreen: render skipped, sim+audio full'
+        : renderSkip > 1
+          ? `${onBattery ? 'battery' : 'over-budget'}: render 1/${renderSkip}, sim+audio full`
+          : 'full render',
     });
     cockpitList.textContent = '';
     for (const row of rows) {
@@ -1193,10 +1207,6 @@ export function createShell(root, options = {}) {
       nextAudioTime = now + AUDIO_CUSHION_SECONDS;
       return;
     }
-    if (!frame.audio.samples.some((sample) => sample !== 0)) {
-      nextAudioTime += duration;
-      return;
-    }
     const buffer = audioContext.createBuffer(channels, frames, frame.audio.sampleRate);
     // declared sample formats convert generically: float samples are
     // already centered; int16-unipolar samples center around half
@@ -1206,12 +1216,19 @@ export function createShell(root, options = {}) {
       : frame.audio.sampleFormat === 'int16'
         ? (sample) => sample / 32768
         : (sample) => sample;
+    let nonzero = false;
     for (let channel = 0; channel < channels; channel += 1) {
-      const data = new Float32Array(frames);
+      const data = buffer.getChannelData(channel);
       for (let index = 0; index < frames; index += 1) {
-        data[index] = convert(frame.audio.samples[index * channels + channel]);
+        const sample = frame.audio.samples[index * channels + channel];
+        if (sample !== 0) nonzero = true;
+        data[index] = convert(sample);
       }
-      buffer.copyToChannel(data, channel);
+    }
+    if (!nonzero) {
+      // silent quantum: advance the timeline, schedule nothing.
+      nextAudioTime += duration;
+      return;
     }
     const source = audioContext.createBufferSource();
     source.buffer = buffer;
@@ -1324,7 +1341,7 @@ export function createShell(root, options = {}) {
     }
   }
 
-  function stepOnce() {
+  function stepOnce({ renderFrame = true } = {}) {
     if (!runtime) return null;
     const frame = toolSession
       ? toolSession.step(currentInputValues())
@@ -1339,7 +1356,7 @@ export function createShell(root, options = {}) {
       renderConsolePlacement(true);
       return null;
     }
-    render(frame);
+    if (renderFrame && stageVisible) render(frame);
     playAudio(frame);
     saveDirty = true;
     if (playPrefs.cockpit) updateCockpit();
@@ -1610,7 +1627,9 @@ export function createShell(root, options = {}) {
     libraryList.style.gap = '0.5rem';
     libraryList.style.maxHeight = '20rem';
     libraryList.style.overflow = 'auto';
-    for (const entry of group?.entries ?? []) {
+    const allEntries = group?.entries ?? [];
+    const shownEntries = libraryShowAll ? allEntries : allEntries.slice(0, 240);
+    for (const entry of shownEntries) {
       const mark = libraryLayerMark(entry) + (entry.shadowedLayers?.length ? ` (over ${entry.shadowedLayers.join(', ')})` : '');
       const text = libraryView === 'catalog'
         ? `${mark} · ${entry.label ?? entry.name} · ${entry.size} bytes · ${entry.paths.join(' · ')}${entry.reason ? ` · ${entry.reason}` : ''}`
@@ -1622,8 +1641,16 @@ export function createShell(root, options = {}) {
       button.style.textAlign = 'left';
       if (libraryView === 'poster') button.style.width = '11rem';
       if (libraryView === 'catalog') button.style.display = 'block';
+      button.style.contentVisibility = 'auto';
+      button.style.containIntrinsicSize = 'auto 3rem';
       button.addEventListener('click', () => loadLibraryEntry(entry));
       libraryList.append(button);
+    }
+    if (!libraryShowAll && allEntries.length > shownEntries.length) {
+      const more = shellElement('button', 'corebump-library-entry',
+        `show all ${allEntries.length} entries (${shownEntries.length} shown; windowed for scroll)`);
+      more.addEventListener('click', () => { libraryShowAll = true; renderLibrary(); });
+      libraryList.append(more);
     }
   }
 
@@ -1898,7 +1925,12 @@ export function createShell(root, options = {}) {
       quanta = Math.min(quanta, 5);
       const deadline = performance.now() + 8;
       for (let index = 0; index < quanta; index += 1) {
-        stepOnce();
+        quantaSinceRender += 1;
+        const lastInBatch = index === quanta - 1;
+        stepOnce({
+          renderFrame: lastInBatch && quantaSinceRender >= renderSkip,
+        });
+        if (lastInBatch && quantaSinceRender >= renderSkip) quantaSinceRender = 0;
         if (performance.now() >= deadline) {
           // budget spent: keep remaining quantum debt for next raf
           // (capped) instead of dropping it — dropped quanta are
@@ -1908,6 +1940,9 @@ export function createShell(root, options = {}) {
         }
       }
       cockpitFrameMs = performance.now() - frameStart;
+      // adaptive: sustained over-budget (battery throttling) skips
+      // rendering, never simulation or audio.
+      renderSkip = (onBattery || cockpitFrameMs > 12) ? 2 : 1;
       updateCockpit();
     } else {
       accumulator = 0;
@@ -1915,6 +1950,16 @@ export function createShell(root, options = {}) {
     requestAnimationFrame(animationFrame);
   }
   requestAnimationFrame(animationFrame);
+  if (typeof IntersectionObserver !== 'undefined') {
+    new IntersectionObserver((entries) => {
+      stageVisible = entries.some((entry) => entry.isIntersecting);
+    }).observe(stage);
+  }
+  navigator.getBattery?.().then((battery) => {
+    const update = () => { onBattery = !battery.charging; };
+    update();
+    battery.addEventListener?.('chargingchange', update);
+  }).catch(() => {});
 
   function enterBackground(reason) {
     const result = backgroundGate.enter(reason, running);

@@ -85,12 +85,12 @@ test('minimal is default; cockpit toggle persists', () => {
   assert.deepEqual(loadPlayPrefs(storage), { cockpit: false, skin: 'system', touchOverlay: null });
 });
 
-test('touch overlay defaults hidden on desktop, shown coarse/touch, persisted choice wins', () => {
+test('touch overlay defaults hidden on desktop incl touchscreen laptops, shown coarse, persisted choice wins', () => {
   const storage = fakeStorage();
   const fresh = loadPlayPrefs(storage);
   assert.equal(resolveTouchOverlayVisible({ prefs: fresh }), false, 'keyboard-first desktop unobstructed');
   assert.equal(resolveTouchOverlayVisible({ prefs: fresh, coarsePointer: true }), true);
-  assert.equal(resolveTouchOverlayVisible({ prefs: fresh, touchCapable: true }), true);
+  assert.equal(resolveTouchOverlayVisible({ prefs: fresh, touchCapable: true }), false, 'touchscreen laptop keyboard-first stays hidden');
   savePlayPrefs(storage, { ...fresh, touchOverlay: true });
   assert.equal(resolveTouchOverlayVisible({ prefs: loadPlayPrefs(storage) }), true, 'desktop opt-in persists');
   savePlayPrefs(storage, { ...fresh, touchOverlay: false });
@@ -144,16 +144,16 @@ test('cockpit rows carry glyph + label + value, budget as labeled bar', () => {
     budgetMs: 8,
   });
   assert.deepEqual(rows.map((row) => row.label),
-    ['state', 'fps', 'quantum', 'hash', 'audio', 'save', 'frame budget']);
+    ['state', 'fps', 'quantum', 'hash', 'perf', 'audio', 'save', 'frame budget']);
   for (const row of rows) {
     assert.ok(row.glyph.length > 0, row.label);
     assert.ok(row.value.length > 0, row.label);
   }
-  assert.match(rows[5].value, /dirty/);
-  assert.match(rows[6].value, /▰{10} 12\.4\/8ms over/);
+  assert.match(rows[6].value, /dirty/);
+  assert.match(rows[7].value, /▰{10} 12\.4\/8ms over/);
   const idle = cockpitRows({});
-  assert.match(idle[6].value, /▱{10} —\/8ms/);
-  assert.match(idle[5].value, /clean/);
+  assert.match(idle[7].value, /▱{10} —\/8ms/);
+  assert.match(idle[6].value, /clean/);
 });
 
 test('background gate pauses, remembers running, no resume for user pause', async () => {

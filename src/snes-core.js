@@ -604,9 +604,12 @@ export class SnesCore {
     if (this.cartridge === null || !this.cartridge.battery) {
       return { present: false, bytes: null, dirty: false, battery: false };
     }
+    const ramBytes = this.state.sram;
     return {
       present: true,
-      bytes: Uint8Array.from(this.state.sram),
+      // lazy: shell pickup polls every quantum; copying ram
+      // each poll (128kb gbc) ate cycles. copy on read only.
+      get bytes() { return Uint8Array.from(ramBytes); },
       dirty: this.state.persistentDirty,
       battery: true,
     };
