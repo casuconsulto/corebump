@@ -1,7 +1,8 @@
 # corebump roadmap — slices, blockers, autonomy
 
 status: ratified by oz, 2027-01-01. autonomy contract in force. design spec:
-casuconsulto/specs `corebump.md`. slice zero landed `a0722e3`.
+casuconsulto/specs `corebump.md`. slice zero landed `a0722e3`; slice 1 game boy landed `2c81437`;
+slice 2 netplay + link cable landed `eb1a8b3` (99/99 tests).
 
 ## how slices work
 
