@@ -112,8 +112,8 @@ test('load rejections name their reason and never mutate the machine', () => {
 
   const mbc5 = makeGameboyImage({ type: 0x19, code: PARK });
   assert.throws(() => core.loadMedia(mbc5), /MBC5/);
-  const mbc3 = makeGameboyImage({ type: 0x13, ramSizeCode: 3, code: PARK });
-  assert.throws(() => core.loadMedia(mbc3), /MBC3\+RAM\+BATTERY/);
+  const mbc6 = makeGameboyImage({ type: 0x20, code: PARK });
+  assert.throws(() => core.loadMedia(mbc6), /MBC6/);
   const colorOnly = makeGameboyImage({ colorFlag: 0xc0, code: PARK });
   assert.throws(() => core.loadMedia(colorOnly), /Color only/);
   const badChecksum = makeGameboyImage({ code: PARK });

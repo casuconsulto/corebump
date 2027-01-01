@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "d950b25938c108c4599c7e50ce12eec5501026b128a35e112ce9d6301dcfc02f",
+  "contentHash": "7d0f0660368c7af42375fc2c52178916bffdc04b4a2b1e919ce8dbd2da5bc800",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -34,6 +34,11 @@
         "0x01 MBC1",
         "0x02 MBC1+RAM",
         "0x03 MBC1+RAM+BATTERY",
+        "0x0f MBC3+TIMER+BATTERY",
+        "0x10 MBC3+TIMER+RAM+BATTERY",
+        "0x11 MBC3",
+        "0x12 MBC3+RAM",
+        "0x13 MBC3+RAM+BATTERY",
         "0x19 MBC5",
         "0x1a MBC5+RAM",
         "0x1b MBC5+RAM+BATTERY",
@@ -41,8 +46,8 @@
         "0x1d MBC5+RUMBLE+RAM",
         "0x1e MBC5+RUMBLE+RAM+BATTERY"
       ],
-      "absentCartridgeTypes": "MBC2, MBC3 (including rtc), MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, rom-plus-ram (0x08/0x09), bandai tama5, and every unassigned type are absent and rejected at load naming the controller",
-      "capabilities": "color palettes (8 bg + 8 obj, palette ram via bcps/bcpd/ocps/ocpd), tile attributes from vram bank 1, double-speed mode (key1 + stop), vram bank 1 (vbk), wram banks 0-7 (svbk), gdma/hdma vram dma, mbc5 with 9-bit rom banking and up to 128-kilobyte ram, rumble recorded output on rumble types, link cable carried over with fast serial clock, infrared uncoupled (rp register surface, dark sensor, no peer)",
+      "absentCartridgeTypes": "MBC2, MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, rom-plus-ram (0x08/0x09), bandai tama5, and every unassigned type are absent and rejected at load naming the controller",
+      "capabilities": "color palettes (8 bg + 8 obj, palette ram via bcps/bcpd/ocps/ocpd), tile attributes from vram bank 1, double-speed mode (key1 + stop), vram bank 1 (vbk), wram banks 0-7 (svbk), gdma/hdma vram dma, mbc3 with rtc on timer types, mbc5 with 9-bit rom banking and up to 128-kilobyte ram, rumble recorded output on rumble types, link cable carried over with fast serial clock, infrared uncoupled (rp register surface, dark sensor, no peer)",
       "superGameBoy": "absent; the sgb flag is not interpreted and an sgb-enhanced cartridge runs as its cgb flag dictates",
       "logoVerification": "the logo area is not checked and no logo or boot rom bytes are embedded; execution starts at the declared per-mode post-boot state"
     }
@@ -141,6 +146,16 @@
         "mandatory": false
       },
       {
+        "id": "mbc3",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mbc3-rtc",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
         "id": "mbc5",
         "apiVersion": 1,
         "mandatory": false
@@ -232,7 +247,7 @@
   },
   "persistentStorage": {
     "present": true,
-    "handshake": "for cartridges with ram the core exposes the full cartridge ram bytes (including 65536 and 131072 byte mbc5 ram) plus a dirty signal; the shell owns storage and supplies initial bytes of exactly the declared size at load",
+    "handshake": "for cartridges with ram the core exposes the full cartridge ram bytes (including 65536 and 131072 byte mbc5 ram) plus a dirty signal; timer cartridges (mbc3 0x0f/0x10) append a declared 5 clock bytes in select order after the ram bytes, trailer alone when the cartridge has no ram. the shell owns storage and supplies initial bytes of exactly the declared size at load",
     "battery": "declared per cartridge in the load result and snapshot header; the byte handshake is identical with or without battery and the shell decides whether bytes survive",
     "snapshotRule": "snapshots carry cartridge ram contents, all banks; restoring does not by itself mark persistent bytes dirty"
   },
@@ -257,7 +272,8 @@
     "paletteHighByte": "bit 7 of odd palette bytes is not stored and reads 0",
     "infrared": "uncoupled: rp register surface real, sensor permanently dark, emitter state recorded; no peer",
     "rumble": "recorded boolean output in state and snapshots; host mapping is a shell choice and never feeds back into execution",
-    "optionalControllers": "MBC2 absent, MBC3 absent, MBC6 absent, MBC7 absent, HuC1 absent, HuC3 absent, MMM01 absent, pocket camera absent, rom-plus-ram absent, bandai tama5 absent; each rejected at load naming the controller",
+    "optionalControllers": "MBC2 absent, MBC6 absent, MBC7 absent, HuC1 absent, HuC3 absent, MMM01 absent, pocket camera absent, rom-plus-ram absent, bandai tama5 absent; each rejected at load naming the controller",
+    "mbc3Rtc": "deterministic quantum-derived clock: rtc seconds tick from emulated dot time (4194304 dots per second at either cpu speed), never wall clock; snapshot carries live + latched registers and sub-second phase; persistent bytes carry live registers only; halt bit freezes ticking; day counter 9-bit with carry flag",
     "mutatorPoke": "poke-memory writes through the ordinary cpu write path at a quantum boundary; poke-register indices 0..7 are a f b c d e h l",
     "linkCable": "capability link-cable version 1 carried over with fast serial clock; coupling is a session property (src/link.js) and adds no input-frame fields",
     "colorCorrection": "none in the core; raw bgr555 values are emitted and carried in snapshots/hashes; shell expansion to rgb888 is presentation only"
@@ -383,7 +399,7 @@
       {
         "id": "cartridge",
         "label": "test-verified",
-        "evidence": "tests/gameboy-color-core.test.mjs verifies mbc5 rom banking including bank 0 in the switchable area and the ninth bit (banks 256/511 markers), 128-kilobyte ram across 16 banks with persistence round-trip and dirty signal, rumble bit vs ram bank 8 by type, mbc1 and rom-only carried over in both modes, and named load rejection for mbc2, mbc3, mbc6, mbc7, huc1, huc3, mmm01, pocket camera, rom-plus-ram, tama5, and unassigned types. rumble is a recorded boolean output with no physical claim.",
+        "evidence": "tests/gameboy-color-core.test.mjs verifies mbc5 rom banking including bank 0 in the switchable area and the ninth bit (banks 256/511 markers), 128-kilobyte ram across 16 banks with persistence round-trip and dirty signal, rumble bit vs ram bank 8 by type, mbc1, mbc3 (including rtc, tests/gameboy-mbc3.test.mjs), and rom-only carried over in both modes, and named load rejection for mbc2, mbc6, mbc7, huc1, huc3, mmm01, pocket camera, rom-plus-ram, tama5, and unassigned types. rumble is a recorded boolean output with no physical claim.",
         "knownFailures": [],
         "effectiveLabel": "test-verified"
       },
@@ -492,6 +508,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "61109ada2ac5797f2e49185a9b5f5bf7b502759e36181806f768cab522a24c17"
+    "value": "00a40e91af267d041549c8103d10629a0a19210df7dcee1a063955d45a345bf2"
   }
 }

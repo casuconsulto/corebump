@@ -59,12 +59,14 @@ the owed coordinator similarity check ship in
   (one block per visible line at the declared mode-0 placement,
   cancel read-back, `vbk` redirection between blocks, lcd-off
   arming waits).
-- cartridge: rom-only and mbc1 carried over in both modes; mbc5 in
+- cartridge: rom-only, mbc1, and mbc3 (with rtc on timer types,
+  deterministic dot-derived clock, persistent ram-plus-clock
+  handshake) carried over in both modes; mbc5 in
   full (9-bit rom banking including bank 0 in the switchable area,
   ram banks to 128 kilobytes — the lsdj-shaped synthetic header
   fixture loads, banks, and round-trips persistence; no lsdj rom),
   rumble as a recorded boolean output. declared absent by name,
-  rejected at load: mbc2, mbc3 (including rtc), mbc6, mbc7, huc1,
+  rejected at load: mbc2, mbc6, mbc7, huc1,
   huc3, mmm01, pocket camera, rom-plus-ram, bandai tama5, and
   unassigned types.
 - link cable carried over with the fast serial clock (`sc` bit 1 in

@@ -196,7 +196,7 @@ export const GAMEBOY_ACCURACY_AREAS = [
   {
     id: 'cartridge',
     label: 'test-verified',
-    evidence: 'tests/gameboy-core.test.mjs verifies rom-only and mbc1 banking modes, unreachable banks 0x20/0x40/0x60 in the switchable area, bank masking, ram enable and banks, persistent bytes plus dirty handshake, and named load rejections for other controllers, color-only, bad checksum, and size mismatches with no mutation.',
+    evidence: 'tests/gameboy-core.test.mjs verifies rom-only and mbc1 banking modes, unreachable banks 0x20/0x40/0x60 in the switchable area, bank masking, ram enable and banks, persistent bytes plus dirty handshake, and named load rejections for other controllers, color-only, bad checksum, and size mismatches with no mutation. tests/gameboy-mbc3.test.mjs verifies mbc3 types 0x0f-0x13 on both descriptors: 7-bit rom banking, ram banks, enable gating, window select, rtc latch/halt/day-carry/write-masking, deterministic dot-derived ticking (59 vs 60 quanta), persistent ram-plus-clock handshake, and snapshot restore-continue. declared clock choices (select/latch decode, phase reset on seconds write, nominal crystal rate, no wall-clock off-time) cap the clock claim per spec amendment 1.',
     knownFailures: [],
   },
   {
@@ -316,7 +316,7 @@ export const GAMEBOY_COLOR_ACCURACY_AREAS = [
   },
   {
     id: 'cartridge', label: 'test-verified',
-    evidence: 'tests/gameboy-color-core.test.mjs verifies mbc5 rom banking including bank 0 in the switchable area and the ninth bit (banks 256/511 markers), 128-kilobyte ram across 16 banks with persistence round-trip and dirty signal, rumble bit vs ram bank 8 by type, mbc1 and rom-only carried over in both modes, and named load rejection for mbc2, mbc3, mbc6, mbc7, huc1, huc3, mmm01, pocket camera, rom-plus-ram, tama5, and unassigned types. rumble is a recorded boolean output with no physical claim.',
+    evidence: 'tests/gameboy-color-core.test.mjs verifies mbc5 rom banking including bank 0 in the switchable area and the ninth bit (banks 256/511 markers), 128-kilobyte ram across 16 banks with persistence round-trip and dirty signal, rumble bit vs ram bank 8 by type, mbc1, mbc3 (including rtc, tests/gameboy-mbc3.test.mjs), and rom-only carried over in both modes, and named load rejection for mbc2, mbc6, mbc7, huc1, huc3, mmm01, pocket camera, rom-plus-ram, tama5, and unassigned types. rumble is a recorded boolean output with no physical claim.',
     knownFailures: [],
   },
   {

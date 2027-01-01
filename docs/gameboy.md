@@ -21,7 +21,7 @@ disclosure and the coordinator similarity check (run 2027-01-01,
 
 | path | what |
 | --- | --- |
-| `src/gameboy-core.js` | dmg core: sm83 cpu, memory map, mbc1 and rom-only cartridges, timers, serial with declared link-cable endpoint, joypad, scanline picture processor, oam dma, four-channel audio, persistent-storage handshake, snapshot/restore, fault model |
+| `src/gameboy-core.js` | dmg core: sm83 cpu, memory map, mbc1, mbc3 (with rtc), and rom-only cartridges, timers, serial with declared link-cable endpoint, joypad, scanline picture processor, oam dma, four-channel audio, persistent-storage handshake, snapshot/restore, fault model |
 | `src/link.js` | link cable session: handshake pins, pulse-granular lockstep coupling of two endpoints, pair snapshots, transport paired simulation (docs/link-cable.md) |
 | `src/gameboy-state-schema.js` | universal game boy state schema v2, machine-readable (`GAMEBOY_STATE_SCHEMA`), canonical encode/decode/validate, state hash |
 | `docs/gameboy-state-schema.md` | the schema's human-readable twin |
@@ -126,7 +126,7 @@ slice 1 unconnected behavior.
 
 declared absences, rejected or inert rather than approximated:
 game boy color and super game boy (color-only headers rejected by
-name), every controller other than rom-only and mbc1 (rejected by
+name), every controller other than rom-only, mbc1, and mbc3 (rejected by
 name), boot rom (declared post-boot state instead, logo not
 verified), printer/infrared/rumble/tilt peripherals, fetcher-exact
 within-line raster effects, mode 3 sprite-fetch extension, and analog audio

@@ -94,6 +94,7 @@ export const GAMEBOY_STATE_SCHEMA = {
     { path: 'mbc.lowBankBits', type: 'integer', min: 1, max: 31, note: 'never zero; canonically 1 for rom-only' },
     { path: 'mbc.highBankBits', type: 'integer', min: 0, max: 3 },
     { path: 'mbc.mode', type: 'integer', min: 0, max: 1 },
+    { path: 'mbc3', type: 'object', note: 'mbc3 union member {ramEnabled, romBank 1-127, select, latchArmed, rtc}; canonical unless controllerKind is MBC3; additive, absent in older snapshots decodes canonical. rtc {seconds, minutes, hours, dayLow, dayHigh, latched{seconds,minutes,hours,dayLow,dayHigh}, subSecondDots}; canonical zero on non-timer types' },
     { path: 'io', type: 'object', note: 'stored register fields only; read masks applied on read, unused stored bits canonically zero' },
     { path: 'divider', type: 'integer', min: 0, max: 65535, note: 'full counter, not just div' },
     { path: 'tima', type: 'integer', min: 0, max: 255 },
@@ -137,6 +138,7 @@ export const GAMEBOY_STATE_SCHEMA = {
     'io stored values carry only their fields; unused bits are zero',
     'inactive serial, timer-overflow, dma, and fault fields are zero',
     'rom-only mbc fields are ramEnabled false, lowBankBits 1, highBankBits 0, mode 0',
+    'non-mbc3 mbc3 fields are canonical (ramEnabled false, romBank 1, select 0, latchArmed false, rtc zero); rtc zero on non-timer mbc3 types; dayHigh carries only bits 0, 6, 7',
     'mode agrees with ly, dot, mode3EndDot, and lcdOn; ly is 0 and mode is 0 while lcd off',
     'channel dacOn agrees with the stored envelope/nr30 registers; an active channel has its dac on and audio power on',
     'frame pixel packing has no padding bits (23040 pixels in 5760 bytes)',
@@ -185,6 +187,104 @@ export function gameboyModeForState({ lcdOn, ly, dot, mode3EndDot, lcdStartup })
   return 0;
 }
 
+// mbc3 union member, shared by schema v2 (dmg) and v3 (color).
+// canonical form is pinned for every non-mbc3 cartridge; the rtc
+// block is pinned zero for mbc3 types without a timer (0x11-0x13).
+// additive field: snapshots written before mbc3 landed carry no
+// mbc3 member and decode to the canonical form.
+export const GAMEBOY_MBC3_CANONICAL = {
+  ramEnabled: false,
+  romBank: 1,
+  select: 0,
+  latchArmed: false,
+  rtc: {
+    seconds: 0, minutes: 0, hours: 0, dayLow: 0, dayHigh: 0,
+    latched: { seconds: 0, minutes: 0, hours: 0, dayLow: 0, dayHigh: 0 },
+    subSecondDots: 0,
+  },
+};
+
+export function encodeGameboyMbc3(mbc3) {
+  return {
+    ramEnabled: mbc3.ramEnabled,
+    romBank: mbc3.romBank,
+    select: mbc3.select,
+    latchArmed: mbc3.latchArmed,
+    rtc: {
+      seconds: mbc3.rtc.seconds,
+      minutes: mbc3.rtc.minutes,
+      hours: mbc3.rtc.hours,
+      dayLow: mbc3.rtc.dayLow,
+      dayHigh: mbc3.rtc.dayHigh,
+      latched: { ...mbc3.rtc.latched },
+      subSecondDots: mbc3.rtc.subSecondDots,
+    },
+  };
+}
+
+function gameboyMbc3IsCanonical(mbc3) {
+  const rtc = mbc3.rtc;
+  const latched = rtc.latched;
+  return !mbc3.ramEnabled && mbc3.romBank === 1 && mbc3.select === 0
+    && !mbc3.latchArmed
+    && rtc.seconds === 0 && rtc.minutes === 0 && rtc.hours === 0
+    && rtc.dayLow === 0 && rtc.dayHigh === 0 && rtc.subSecondDots === 0
+    && latched.seconds === 0 && latched.minutes === 0
+    && latched.hours === 0 && latched.dayLow === 0 && latched.dayHigh === 0;
+}
+
+function gameboyMbc3RtcIsZero(mbc3) {
+  const rtc = mbc3.rtc;
+  const latched = rtc.latched;
+  return rtc.seconds === 0 && rtc.minutes === 0 && rtc.hours === 0
+    && rtc.dayLow === 0 && rtc.dayHigh === 0 && rtc.subSecondDots === 0
+    && latched.seconds === 0 && latched.minutes === 0
+    && latched.hours === 0 && latched.dayLow === 0 && latched.dayHigh === 0;
+}
+
+// encoded mbc3 member -> internal form. cartridge is the loaded
+// cartridge ({ type, controllerKind, timer }) or null. throws on
+// range or canonicalization violations, before any caller mutation.
+export function decodeGameboyMbc3(encoded, cartridge) {
+  if (encoded === undefined) {
+    return JSON.parse(JSON.stringify(GAMEBOY_MBC3_CANONICAL));
+  }
+  const source = encoded ?? {};
+  const rtcSource = source.rtc ?? {};
+  const latchedSource = rtcSource.latched ?? {};
+  const clock = (entry, path) => ({
+    seconds: gameboyRequireInteger(entry.seconds, 0, 63, `${path}.seconds`),
+    minutes: gameboyRequireInteger(entry.minutes, 0, 63, `${path}.minutes`),
+    hours: gameboyRequireInteger(entry.hours, 0, 31, `${path}.hours`),
+    dayLow: gameboyRequireInteger(entry.dayLow, 0, 255, `${path}.dayLow`),
+    dayHigh: gameboyRequireInteger(entry.dayHigh, 0, 255, `${path}.dayHigh`),
+  });
+  const mbc3 = {
+    ramEnabled: gameboyRequireBoolean(source.ramEnabled, 'mbc3.ramEnabled'),
+    romBank: gameboyRequireInteger(source.romBank, 1, 127, 'mbc3.romBank'),
+    select: gameboyRequireInteger(source.select, 0, 255, 'mbc3.select'),
+    latchArmed: gameboyRequireBoolean(source.latchArmed, 'mbc3.latchArmed'),
+    rtc: {
+      ...clock(rtcSource, 'mbc3.rtc'),
+      latched: clock(latchedSource, 'mbc3.rtc.latched'),
+      subSecondDots: gameboyRequireInteger(
+        rtcSource.subSecondDots, 0, GAMEBOY_SYSTEM_CLOCK_HZ - 1, 'mbc3.rtc.subSecondDots',
+      ),
+    },
+  };
+  if ((mbc3.rtc.dayHigh & ~0xc1) !== 0 || (mbc3.rtc.latched.dayHigh & ~0xc1) !== 0) {
+    throw new Error('snapshot is not canonical: mbc3 rtc dayHigh carries unused bits');
+  }
+  const kind = cartridge === null ? null : cartridge.controllerKind;
+  if (kind !== 'MBC3' && !gameboyMbc3IsCanonical(mbc3)) {
+    throw new Error('snapshot is not canonical: non-live mbc3 union member is nonzero');
+  }
+  if (kind === 'MBC3' && !cartridge.timer && !gameboyMbc3RtcIsZero(mbc3)) {
+    throw new Error('snapshot is not canonical: rtc state on a non-timer mbc3 type');
+  }
+  return mbc3;
+}
+
 // internal machine state (typed arrays) -> canonical encoded state.
 export function encodeGameboyState(state) {
   const faulted = state.fault !== null;
@@ -221,6 +321,7 @@ export function encodeGameboyState(state) {
       highBankBits: state.mbc.highBankBits,
       mode: state.mbc.mode,
     },
+    mbc3: encodeGameboyMbc3(state.mbc3),
     io: { ...state.io },
     divider: state.divider,
     tima: state.tima,
@@ -363,6 +464,7 @@ export function decodeGameboyState(encoded, cartridge) {
     && (mbc.ramEnabled || mbc.lowBankBits !== 1 || mbc.highBankBits !== 0 || mbc.mode !== 0)) {
     throw new Error('snapshot is not canonical: rom-only mbc fields are nonzero');
   }
+  const mbc3 = decodeGameboyMbc3(encoded.mbc3, cartridge);
 
   const timerOverflowPending = gameboyRequireBoolean(
     encoded.timerOverflowPending, 'timerOverflowPending',
@@ -504,6 +606,7 @@ export function decodeGameboyState(encoded, cartridge) {
     hram: gameboyRequireBytes(encoded.hram, 127, 'hram'),
     cartridgeRam: gameboyRequireBytes(encoded.cartridgeRam, ramSize, 'cartridgeRam'),
     mbc,
+    mbc3,
     io,
     divider: gameboyRequireInteger(encoded.divider, 0, 65535, 'divider'),
     tima: gameboyRequireInteger(encoded.tima, 0, 255, 'tima'),

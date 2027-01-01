@@ -657,7 +657,7 @@ test('load validation names absent controllers and never mutates', () => {
   runQuanta(core, [0]);
   const before = core.stateHash();
   const absent = [
-    [0x05, 0, /MBC2/], [0x10, 3, /MBC3/], [0x20, 0, /MBC6/],
+    [0x05, 0, /MBC2/], [0x20, 0, /MBC6/],
     [0x22, 3, /MBC7/], [0xfc, 4, /POCKET CAMERA/], [0xfd, 0, /TAMA5/],
     [0xfe, 0, /HuC3/], [0xff, 3, /HuC1/], [0x0b, 0, /MMM01/],
     [0x08, 2, /ROM\+RAM/], [0x04, 0, /unknown controller/],

@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.2.0",
-  "contentHash": "d950b25938c108c4599c7e50ce12eec5501026b128a35e112ce9d6301dcfc02f",
+  "contentHash": "7d0f0660368c7af42375fc2c52178916bffdc04b4a2b1e919ce8dbd2da5bc800",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -31,9 +31,14 @@
         "0x00 rom-only",
         "0x01 MBC1",
         "0x02 MBC1+RAM",
-        "0x03 MBC1+RAM+BATTERY"
+        "0x03 MBC1+RAM+BATTERY",
+        "0x0f MBC3+TIMER+BATTERY",
+        "0x10 MBC3+TIMER+RAM+BATTERY",
+        "0x11 MBC3",
+        "0x12 MBC3+RAM",
+        "0x13 MBC3+RAM+BATTERY"
       ],
-      "absentCartridgeTypes": "MBC2, MBC3 (including rtc), MBC5, MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, and every other controller are absent and rejected at load with a named reason",
+      "absentCartridgeTypes": "MBC2, MBC5, MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, and every other controller are absent and rejected at load with a named reason",
       "colorAndSuperGameBoy": "absent; a color-only header (0x0143 = 0xc0) is rejected at load, a color-compatible cartridge runs in DMG mode",
       "linkCable": "declared capability link-cable version 1 (docs/gameboy-link-spec.md, docs/link-cable.md); uncoupled, the serial registers behave exactly as the slice 1 unconnected port",
       "logoVerification": "the logo area is not checked and no logo or boot rom bytes are embedded; execution starts at the declared post-boot state"
@@ -104,6 +109,16 @@
       },
       {
         "id": "core.cooperative-advance",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mbc3",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mbc3-rtc",
         "apiVersion": 1,
         "mandatory": false
       }
@@ -202,7 +217,7 @@
   },
   "persistentStorage": {
     "present": true,
-    "handshake": "for cartridges with ram the core exposes the full cartridge ram bytes plus a dirty signal; the shell owns storage and supplies initial bytes of exactly the declared size at load. rom-only and MBC1-without-ram cartridges declare no persistent bytes",
+    "handshake": "for cartridges with ram the core exposes the full cartridge ram bytes plus a dirty signal; timer cartridges (mbc3 0x0f/0x10) append a declared 5 clock bytes in select order (seconds, minutes, hours, day low, day high) after the ram bytes, and a timer cartridge without ram exposes the trailer alone. the shell owns storage and supplies initial bytes of exactly the declared size at load. rom-only and ram-less non-timer cartridges declare no persistent bytes",
     "battery": "declared per cartridge in the load result and snapshot header; the byte handshake is identical with or without battery and the shell decides whether bytes survive",
     "snapshotRule": "snapshots carry cartridge ram contents; restoring does not by itself mark persistent bytes dirty, the first subsequent cpu write does"
   },
@@ -229,7 +244,8 @@
     "mutatorPoke": "poke-memory writes through the ordinary cpu write path at a quantum boundary (blocks and register side effects apply); poke-register indices 0..7 are a f b c d e h l, f masked to its high nibble",
     "linkCable": "capability link-cable version 1 per docs/gameboy-link-spec.md v1; coupling is a session property (src/link.js), adds no input-frame fields, and a coupled core refuses runQuantum so no endpoint can run past an unresolved pulse",
     "cooperativeAdvance": "beginQuantum plus advanceQuantum(maxMCycles) advance a quantum in bounded m-cycle slices, pausing with pulseDue at the exact m-cycle a link clock pulse falls due; runQuantum is begin plus unbounded advance and is unchanged for uncoupled play",
-    "serialClockPhase": "start-relative declared model: pulses land 512, 1024, ..., 4096 t-cycles after the end of the arming (or clock-switching/takeover) instruction, not aligned to the divider; writing div does not shift an in-flight schedule"
+    "serialClockPhase": "start-relative declared model: pulses land 512, 1024, ..., 4096 t-cycles after the end of the arming (or clock-switching/takeover) instruction, not aligned to the divider; writing div does not shift an in-flight schedule",
+    "mbc3Rtc": "deterministic quantum-derived clock: rtc seconds tick from emulated dot time (4194304 dots per second), never wall clock; snapshot carries live + latched registers and sub-second phase; persistent bytes carry live registers only; halt bit freezes ticking; day counter 9-bit with carry flag"
   },
   "accuracy": {
     "derivationVersion": 1,
@@ -331,7 +347,7 @@
       {
         "id": "cartridge",
         "label": "test-verified",
-        "evidence": "tests/gameboy-core.test.mjs verifies rom-only and mbc1 banking modes, unreachable banks 0x20/0x40/0x60 in the switchable area, bank masking, ram enable and banks, persistent bytes plus dirty handshake, and named load rejections for other controllers, color-only, bad checksum, and size mismatches with no mutation.",
+        "evidence": "tests/gameboy-core.test.mjs verifies rom-only and mbc1 banking modes, unreachable banks 0x20/0x40/0x60 in the switchable area, bank masking, ram enable and banks, persistent bytes plus dirty handshake, and named load rejections for other controllers, color-only, bad checksum, and size mismatches with no mutation. tests/gameboy-mbc3.test.mjs verifies mbc3 types 0x0f-0x13 on both descriptors: 7-bit rom banking, ram banks, enable gating, window select, rtc latch/halt/day-carry/write-masking, deterministic dot-derived ticking (59 vs 60 quanta), persistent ram-plus-clock handshake, and snapshot restore-continue. declared clock choices (select/latch decode, phase reset on seconds write, nominal crystal rate, no wall-clock off-time) cap the clock claim per spec amendment 1.",
         "knownFailures": [],
         "effectiveLabel": "test-verified"
       },
@@ -429,6 +445,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "4f3451f143aa7563dd06723ee4ce7e0ba33ffad190d886f5f903ea6910b7036a"
+    "value": "b04f501180aa92770d16745118ce5fa917463d5430baebc5bb98683414764803"
   }
 }
