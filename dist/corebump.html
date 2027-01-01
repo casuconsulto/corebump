@@ -20094,6 +20094,124 @@ function groupLibraryBySystem(entries, descriptors) {
     .filter((group) => group.entries.length > 0);
 }
 
+// ----- src/server-library.js -----
+// server library layer (oz 2027-01-01): trackist philosophy —
+// bundled public-domain/homebrew library is the base layer, users
+// layer their own libraries on top. server and local-directory
+// libraries are layers over bundled, provenance per layer visible,
+// local wins on hash collision, same layering shape as the atlas
+// (bundled -> server -> yours).
+//
+// corebump ships no server roms. an operator may deposit their own
+// files in a server-side directory (tools/server.mjs, off by
+// default); the catalog endpoint enumerates them hash-keyed and
+// the shell loads bytes on click into the client core. rights in
+// deposited files are the operator's responsibility. frontend
+// fully functions without a server: when no catalog answers, the
+// server layer is simply absent and labeled as such.
+
+const SERVER_LIBRARY_CATALOG_PATH = '/api/library/catalog';
+const SERVER_LIBRARY_ROM_PATH = '/api/library/rom/';
+const LIBRARY_LAYER_ORDER = ['bundled', 'server', 'directory'];
+
+// validate + normalize a catalog payload from the endpoint.
+// returns { configured, entries, refused } or throws named error.
+function normalizeServerCatalog(payload) {
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('server-library-catalog-malformed: not an object');
+  }
+  if (payload.kind !== 'corebump.server-library-catalog') {
+    throw new Error(`server-library-catalog-malformed: kind ${payload.kind ?? 'missing'}`);
+  }
+  const entries = (payload.entries ?? []).map((entry) => {
+    if (!/^[0-9a-f]{64}$/.test(entry.hash ?? '')) {
+      throw new Error(`server-library-catalog-malformed: bad hash for ${entry.name ?? '?'}`);
+    }
+    return {
+      hash: entry.hash,
+      name: String(entry.name),
+      paths: [...(entry.paths ?? [entry.name])],
+      coreId: entry.coreId,
+      system: entry.system,
+      size: entry.size,
+      status: entry.status === 'refused' ? 'refused' : 'ready',
+      reason: entry.reason ?? null,
+      source: 'server',
+      layer: 'server',
+      custody: 'server',
+    };
+  });
+  return {
+    configured: payload.configured !== false,
+    entries,
+    refused: payload.refused ?? [],
+  };
+}
+
+// layer stack: bundled base, server over it, local directory on
+// top. hash collision: highest layer wins, shadowed layers named
+// in provenance so the win is visible, never silent.
+function layerLibraryEntries({ bundled = [], server = [], directory = [] } = {}) {
+  const byHash = new Map();
+  const layers = { bundled, server, directory };
+  for (const layer of LIBRARY_LAYER_ORDER) {
+    for (const entry of layers[layer]) {
+      const tagged = { ...entry, layer: entry.layer ?? layer, source: entry.source ?? layer };
+      const current = byHash.get(entry.hash);
+      if (!current) {
+        byHash.set(entry.hash, { ...tagged, shadowedLayers: [] });
+        continue;
+      }
+      // later (higher) layer wins; record what it shadowed
+      byHash.set(entry.hash, {
+        ...tagged,
+        shadowedLayers: [...(current.shadowedLayers ?? []), current.layer],
+      });
+    }
+  }
+  return [...byHash.values()];
+}
+
+function libraryLayerMark(entry) {
+  if (entry.status === 'refused') return '✕ refused';
+  if (entry.layer === 'bundled' || entry.source === 'bundled') return '◆ bundled';
+  if (entry.layer === 'server' || entry.source === 'server') return '▣ server';
+  return '● yours';
+}
+
+// fetch catalog; absent/unconfigured server is a labeled empty
+// layer, never an error that blocks the frontend.
+async function fetchServerCatalog(fetchImpl, baseUrl = '') {
+  let response;
+  try {
+    response = await fetchImpl(`${baseUrl}${SERVER_LIBRARY_CATALOG_PATH}`);
+  } catch {
+    return { configured: false, entries: [], refused: [], absentReason: 'no server catalog answered' };
+  }
+  if (!response.ok) {
+    return {
+      configured: false, entries: [], refused: [],
+      absentReason: `server catalog answered ${response.status}`,
+    };
+  }
+  const catalog = normalizeServerCatalog(await response.json());
+  if (!catalog.configured) {
+    return { ...catalog, absentReason: 'server library not configured on this host' };
+  }
+  return catalog;
+}
+
+async function fetchServerRom(fetchImpl, hash, baseUrl = '') {
+  if (!/^[0-9a-f]{64}$/.test(hash ?? '')) {
+    throw new Error(`server-library-bad-hash: ${hash}`);
+  }
+  const response = await fetchImpl(`${baseUrl}${SERVER_LIBRARY_ROM_PATH}${hash}`);
+  if (!response.ok) {
+    throw new Error(`server-library-rom-unavailable: ${hash} answered ${response.status}`);
+  }
+  return new Uint8Array(await response.arrayBuffer());
+}
+
 // ----- src/analyzer.js -----
 // static analyzer: drop a rom in, get a structured report out
 // instead of raw bytes. per-core analyzers are declared in a
@@ -21550,6 +21668,8 @@ function createShell(root, options = {}) {
   let libraryView = 'poster';
   let librarySystem = null;
   let importedEntries = [];
+  let serverEntries = [];
+  let serverAbsentReason = 'server library not checked yet';
   let importedBytes = new Map();
   let scanSignal = null;
   if (storage) {
@@ -22328,7 +22448,8 @@ function createShell(root, options = {}) {
 
   function libraryEntries() {
     const bundled = BUNDLED_LIBRARY.map((entry) => ({
-      hash: entry.id,
+      hash: sha256Hex(entry.bytes),
+      id: entry.id,
       name: entry.name,
       label: entry.label,
       paths: [entry.label],
@@ -22341,12 +22462,18 @@ function createShell(root, options = {}) {
       custody: 'bundled',
       bytes: entry.bytes,
     }));
-    return [...bundled, ...importedEntries];
+    return layerLibraryEntries({ bundled, server: serverEntries, directory: importedEntries });
   }
 
   function loadLibraryEntry(entry) {
     if (entry.status === 'refused') {
       setStatus(`library entry ${entry.name} is refused by its core: ${entry.reason}`);
+      return null;
+    }
+    if (entry.source === 'server' && !entry.bytes) {
+      fetchServerRom(globalThis.fetch.bind(globalThis), entry.hash)
+        .then((bytes) => loadRomBytes(bytes, entry.name, entry.coreId))
+        .catch((error) => setStatus(`server library load failed for ${entry.name}: ${error.message}`));
       return null;
     }
     const bytes = entry.bytes ?? importedBytes.get(entry.hash);
@@ -22384,7 +22511,7 @@ function createShell(root, options = {}) {
     libraryList.style.maxHeight = '20rem';
     libraryList.style.overflow = 'auto';
     for (const entry of group?.entries ?? []) {
-      const mark = entry.status === 'refused' ? '✕ refused' : entry.source === 'bundled' ? '◆ bundled' : '● yours';
+      const mark = libraryLayerMark(entry) + (entry.shadowedLayers?.length ? ` (over ${entry.shadowedLayers.join(', ')})` : '');
       const text = libraryView === 'catalog'
         ? `${mark} · ${entry.label ?? entry.name} · ${entry.size} bytes · ${entry.paths.join(' · ')}${entry.reason ? ` · ${entry.reason}` : ''}`
         : libraryView === 'shelf'
@@ -22462,6 +22589,23 @@ function createShell(root, options = {}) {
   dirCancelButton.addEventListener('click', () => {
     if (scanSignal) scanSignal.aborted = true;
   });
+  // server library layer: optional, absent labeled when no server
+  // catalog answers (bare html file / offline). bundled base and
+  // local directory layers work regardless.
+  if (typeof globalThis.fetch === 'function' && /^https?:$/.test(globalThis.location?.protocol ?? '')) {
+    fetchServerCatalog(globalThis.fetch.bind(globalThis))
+      .then((catalog) => {
+        serverEntries = catalog.entries;
+        serverAbsentReason = catalog.absentReason ?? null;
+        if (catalog.configured) {
+          libraryProgress.textContent = `server library layer: ${catalog.entries.length} roms deposited on this host (operator-provided; corebump ships none). bundled below, yours on top.`;
+        }
+        renderLibrary();
+      })
+      .catch(() => { serverAbsentReason = 'server catalog check failed'; });
+  } else {
+    serverAbsentReason = 'no server (offline bundle): server library layer absent';
+  }
   renderLibrary();
 
   fullscreenButton.addEventListener('click', () => {

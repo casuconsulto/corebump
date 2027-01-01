@@ -1,0 +1,56 @@
+# server library layer
+
+oz, 2027-01-01: people using corebump can provide their own
+libraries. there is a library path where you deposit games, and
+games load from the server if they are present. corebump ships
+none of them; the feature exists honestly because people want it.
+
+framing is the trackist philosophy: the bundled
+public-domain/homebrew library is the base layer, and users layer
+their own libraries on top. server and local-directory libraries
+are layers over bundled, provenance per layer visible
+(◆ bundled / ▣ server / ● yours), local wins on hash collision,
+shadowed layers named in the entry mark. same layering shape as
+the inspection atlas. bundled pack lane is unchanged: public
+domain/homebrew ships obviously, with licenses.
+
+## running it
+
+off by default. no directory configured means the catalog
+endpoint answers `configured: false`, no rom bytes are served,
+and the shell's server layer is absent and labeled.
+
+```sh
+COREBUMP_LIBRARY_DIR=/path/to/your/roms node tools/server.mjs
+# or
+node tools/server.mjs --library-dir /path/to/your/roms --port 8787
+```
+
+deposit roms and/or zips in that directory (recursive). the
+server enumerates them by core descriptor extensions, hashes
+them, and serves:
+
+- `GET /` — the offline bundle, if built
+- `GET /api/library/catalog` — hash-keyed catalog: name, paths,
+  core, system, size, ready/refused with reason named. zip
+  entries enumerated, path names the archive. duplicates
+  collapse by hash with all paths listed.
+- `GET /api/library/rom/<sha256>` — bytes for a cataloged,
+  non-refused entry. anything else 404s.
+
+clicking a ▣ server entry in the shell library fetches its bytes
+into the client core. cores run client-side as always; the
+server never executes a game.
+
+## rights and custody
+
+corebump ships no server roms, in the repo or the bundle.
+deposited files are the operator's own, and rights in them are
+the operator's responsibility — deposit only what you may serve.
+serving a directory makes its roms downloadable by whoever can
+reach the server; that is the operator's call, made by
+configuring the path.
+
+the frontend fully functions without this server: bare html
+file, drag roms in, local directory import, offline play. the
+server layer is an enhancement, never a requirement.

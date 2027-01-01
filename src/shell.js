@@ -50,6 +50,12 @@ import {
 } from './dir-library.js';
 import { ANALYZER_CORE_IDS, analyzeRom, renderAnalyzerReportText } from './analyzer.js';
 import {
+  fetchServerCatalog,
+  fetchServerRom,
+  layerLibraryEntries,
+  libraryLayerMark,
+} from './server-library.js';
+import {
   PLAY_SKINS,
   clearGameDefault,
   clearLayoutOverrides,
@@ -387,6 +393,8 @@ export function createShell(root, options = {}) {
   let libraryView = 'poster';
   let librarySystem = null;
   let importedEntries = [];
+  let serverEntries = [];
+  let serverAbsentReason = 'server library not checked yet';
   let importedBytes = new Map();
   let scanSignal = null;
   if (storage) {
@@ -1165,7 +1173,8 @@ export function createShell(root, options = {}) {
 
   function libraryEntries() {
     const bundled = BUNDLED_LIBRARY.map((entry) => ({
-      hash: entry.id,
+      hash: sha256Hex(entry.bytes),
+      id: entry.id,
       name: entry.name,
       label: entry.label,
       paths: [entry.label],
@@ -1178,12 +1187,18 @@ export function createShell(root, options = {}) {
       custody: 'bundled',
       bytes: entry.bytes,
     }));
-    return [...bundled, ...importedEntries];
+    return layerLibraryEntries({ bundled, server: serverEntries, directory: importedEntries });
   }
 
   function loadLibraryEntry(entry) {
     if (entry.status === 'refused') {
       setStatus(`library entry ${entry.name} is refused by its core: ${entry.reason}`);
+      return null;
+    }
+    if (entry.source === 'server' && !entry.bytes) {
+      fetchServerRom(globalThis.fetch.bind(globalThis), entry.hash)
+        .then((bytes) => loadRomBytes(bytes, entry.name, entry.coreId))
+        .catch((error) => setStatus(`server library load failed for ${entry.name}: ${error.message}`));
       return null;
     }
     const bytes = entry.bytes ?? importedBytes.get(entry.hash);
@@ -1221,7 +1236,7 @@ export function createShell(root, options = {}) {
     libraryList.style.maxHeight = '20rem';
     libraryList.style.overflow = 'auto';
     for (const entry of group?.entries ?? []) {
-      const mark = entry.status === 'refused' ? '✕ refused' : entry.source === 'bundled' ? '◆ bundled' : '● yours';
+      const mark = libraryLayerMark(entry) + (entry.shadowedLayers?.length ? ` (over ${entry.shadowedLayers.join(', ')})` : '');
       const text = libraryView === 'catalog'
         ? `${mark} · ${entry.label ?? entry.name} · ${entry.size} bytes · ${entry.paths.join(' · ')}${entry.reason ? ` · ${entry.reason}` : ''}`
         : libraryView === 'shelf'
@@ -1299,6 +1314,23 @@ export function createShell(root, options = {}) {
   dirCancelButton.addEventListener('click', () => {
     if (scanSignal) scanSignal.aborted = true;
   });
+  // server library layer: optional, absent labeled when no server
+  // catalog answers (bare html file / offline). bundled base and
+  // local directory layers work regardless.
+  if (typeof globalThis.fetch === 'function' && /^https?:$/.test(globalThis.location?.protocol ?? '')) {
+    fetchServerCatalog(globalThis.fetch.bind(globalThis))
+      .then((catalog) => {
+        serverEntries = catalog.entries;
+        serverAbsentReason = catalog.absentReason ?? null;
+        if (catalog.configured) {
+          libraryProgress.textContent = `server library layer: ${catalog.entries.length} roms deposited on this host (operator-provided; corebump ships none). bundled below, yours on top.`;
+        }
+        renderLibrary();
+      })
+      .catch(() => { serverAbsentReason = 'server catalog check failed'; });
+  } else {
+    serverAbsentReason = 'no server (offline bundle): server library layer absent';
+  }
   renderLibrary();
 
   fullscreenButton.addEventListener('click', () => {

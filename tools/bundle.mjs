@@ -54,6 +54,7 @@ export const BUNDLE_FILES = [
   'src/homebrew-pack.js',
   'src/zip-ingest.js',
   'src/dir-library.js',
+  'src/server-library.js',
   'src/analyzer.js',
   'src/play-surface.js',
   'src/shell.js',
