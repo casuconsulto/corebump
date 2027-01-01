@@ -32,6 +32,7 @@ import { ToolSession, createDevConsole } from './tools.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
 import { NES_FIXTURE_ROM_BYTES } from '../fixtures/nes-fixture-rom.js';
+import { SNES_FIXTURE_ROM_BYTES } from '../fixtures/snes-fixture-rom.js';
 
 // legacy chip-8 control-surface exports, kept for existing callers.
 // the generic shell reads the same mappings from descriptor data.
@@ -118,6 +119,13 @@ export const BUNDLED_FIXTURES = [
     name: 'fixture.nes',
     label: 'bundled nes fixture (background, sprite, tone, battery ram; arrows + x/z)',
     bytes: NES_FIXTURE_ROM_BYTES,
+  },
+  {
+    id: 'corebump.fixture.snes',
+    coreId: 'corebump.snes',
+    name: 'fixture.sfc',
+    label: 'bundled snes fixture (mode 1 scene, sprite, dsp tone, battery sram; arrows + x/z/c/v)',
+    bytes: SNES_FIXTURE_ROM_BYTES,
   },
 ];
 
@@ -309,16 +317,29 @@ export function createShell(root, options = {}) {
   }
 
   function render(frame) {
-    const { width, height, paletteRgb } = declaration().video;
+    const declared = declaration().video;
+    const width = frame.video.width ?? declared.width;
+    const height = frame.video.height ?? declared.height;
+    const { paletteRgb } = declared;
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
       canvas.style.aspectRatio = `${width} / ${height}`;
     }
     const image = context2d.createImageData(width, height);
+    const rgb888 = frame.video.format === 'rgb888';
     for (let index = 0; index < width * height; index += 1) {
-      const shade = frame.video.pixels[index] ?? 0;
-      const [red, green, blue] = paletteRgb?.[shade] ?? [shade * 85, shade * 85, shade * 85];
+      let red;
+      let green;
+      let blue;
+      if (rgb888) {
+        red = frame.video.pixels[index * 3] ?? 0;
+        green = frame.video.pixels[index * 3 + 1] ?? 0;
+        blue = frame.video.pixels[index * 3 + 2] ?? 0;
+      } else {
+        const shade = frame.video.pixels[index] ?? 0;
+        [red, green, blue] = paletteRgb?.[shade] ?? [shade * 85, shade * 85, shade * 85];
+      }
       image.data[index * 4] = red;
       image.data[index * 4 + 1] = green;
       image.data[index * 4 + 2] = blue;
@@ -437,7 +458,9 @@ export function createShell(root, options = {}) {
     // scale so the dc offset does not pin the output.
     const convert = frame.audio.sampleFormat === 'int16-unipolar'
       ? (sample) => (sample / 32767) * 2 - 1
-      : (sample) => sample;
+      : frame.audio.sampleFormat === 'int16'
+        ? (sample) => sample / 32768
+        : (sample) => sample;
     for (let channel = 0; channel < channels; channel += 1) {
       const data = new Float32Array(frames);
       for (let index = 0; index < frames; index += 1) {

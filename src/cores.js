@@ -22,9 +22,16 @@ import {
   nesDeclaration,
 } from './nes-core.js';
 import {
+  SNES_CORE_ID,
+  SNES_CORE_VERSION,
+  SnesCore,
+  snesDeclaration,
+} from './snes-core.js';
+import {
   CHIP8_INPUT_MANIFEST,
   GAMEBOY_INPUT_MANIFEST,
   NES_INPUT_MANIFEST,
+  SNES_INPUT_MANIFEST,
 } from './input.js';
 
 const CHIP8_KEYBOARD = {
@@ -111,6 +118,53 @@ const NES_TOUCH_LAYOUT = [
   ],
 ];
 
+const SNES_KEYBOARD = {
+  ArrowUp: 'port1.dpad.up',
+  ArrowDown: 'port1.dpad.down',
+  ArrowLeft: 'port1.dpad.left',
+  ArrowRight: 'port1.dpad.right',
+  KeyW: 'port1.dpad.up',
+  KeyS: 'port1.dpad.down',
+  KeyA: 'port1.dpad.left',
+  KeyD: 'port1.dpad.right',
+  KeyX: 'port1.button.a',
+  KeyK: 'port1.button.a',
+  KeyZ: 'port1.button.b',
+  KeyJ: 'port1.button.b',
+  KeyC: 'port1.button.x',
+  KeyV: 'port1.button.y',
+  KeyQ: 'port1.bumper.l',
+  KeyE: 'port1.bumper.r',
+  Enter: 'port1.start',
+  ShiftLeft: 'port1.select',
+  ShiftRight: 'port1.select',
+};
+
+const SNES_TOUCH_LAYOUT = [
+  [{ field: 'port1.dpad.up', label: 'up' }],
+  [
+    { field: 'port1.dpad.left', label: 'left' },
+    { field: 'port1.dpad.right', label: 'right' },
+  ],
+  [{ field: 'port1.dpad.down', label: 'down' }],
+  [
+    { field: 'port1.bumper.l', label: 'l' },
+    { field: 'port1.bumper.r', label: 'r' },
+  ],
+  [
+    { field: 'port1.button.y', label: 'y' },
+    { field: 'port1.button.x', label: 'x' },
+  ],
+  [
+    { field: 'port1.button.b', label: 'b' },
+    { field: 'port1.button.a', label: 'a' },
+  ],
+  [
+    { field: 'port1.select', label: 'select' },
+    { field: 'port1.start', label: 'start' },
+  ],
+];
+
 export const CORE_REGISTRY = [
   {
     id: CHIP8_CORE_ID,
@@ -167,6 +221,24 @@ export const CORE_REGISTRY = [
       keyboard: NES_KEYBOARD,
       touchLayout: NES_TOUCH_LAYOUT,
       hint: 'keyboard (port 1): arrows or wasd for the d-pad, x for a, z for b, enter for start, shift for select. fixture rom: right/left move the sprite, a counts presses.',
+    },
+  },
+  {
+    id: SNES_CORE_ID,
+    version: SNES_CORE_VERSION,
+    name: 'corebump snes core',
+    system: 'SNES (NTSC)',
+    inputManifest: SNES_INPUT_MANIFEST,
+    mediaExtensions: ['.sfc', '.smc'],
+    fixtureId: 'corebump.fixture.snes',
+    declaration: snesDeclaration,
+    create: () => new SnesCore(),
+    defaultConfig: {},
+    configFromSessionHeader: () => ({}),
+    controls: {
+      keyboard: SNES_KEYBOARD,
+      touchLayout: SNES_TOUCH_LAYOUT,
+      hint: 'keyboard (port 1): arrows or wasd for the d-pad, x/z/c/v for a/b/x/y, q/e for l/r, enter for start, shift for select. fixture rom: right/left move the sprite.',
     },
   },
 ];

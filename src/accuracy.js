@@ -386,3 +386,188 @@ export const NES_PLAYABILITY = {
 export function nesAccuracyDeclaration() {
   return accuracyDeclarationFromAreas(NES_ACCURACY_AREAS, NES_PLAYABILITY);
 }
+
+// per-area declaration for the snes (ntsc) core, areas as named in
+// the reader behavioral spec (docs/snes-behavioral-spec.md, accuracy
+// areas: 27 areas). labels follow the spec's cap table: areas whose
+// behavior is a declared simplification of hardware stay
+// self-reported however well the declared model is tested, and the
+// known-failures list names the simplification so the derivation cap
+// is mechanical, not editorial. the derived tier is therefore
+// self-reported, as the spec expects for slice 7. spec defects found
+// by the implementer (audio samples-per-frame arithmetic, hdma/render
+// ordering sentence, state enumeration omissions) are recorded in
+// docs/snes.md and in the areas they cap.
+export const SNES_ACCURACY_AREAS = [
+  {
+    id: 'cpu-semantics',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs executes every one of the 256 opcodes at least once and checks native/emulation mode entry, rep/sep width switching with hidden-byte preservation, 16-bit arithmetic and addressing, direct page with nonzero d and the emulation wrap rule, stack-relative and long addressing, block moves mvn/mvp, decimal adc/sbc results, xba, trb/tsb, pea/pei/per, and bank-edge operand wrap, against hand-authored programs.',
+    knownFailures: ['open-bus reads return declared 0; programs reading open bus deliberately misbehave', 'bank-edge 16-bit operand wrap is the declared rule, hardware per-mode behavior is a spec gap', 'decimal-mode n/v/z flag corners follow the declared rule, exact corners are a spec gap'],
+  },
+  {
+    id: 'cpu-timing',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs checks the declared access-count table through loop throughput, fastrom speedup in the fast banks after $420d, extra-slow joypad-range accesses, branch taken/page rules, multiply/divide busy windows returning the previous result, and quantum master-cycle accounting with carried phase.',
+    knownFailures: ['instruction-boundary ordering of bus effects vs scanline and audio time', 'cycle table and access-speed charging are declared models; per-opcode hardware deviations are not reproduced', 'banks $40-$7d are slow regardless of fastrom (declared speed-map simplification)', 'block moves are one uninterruptible unit'],
+  },
+  {
+    id: 'interrupts',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs checks nmi at vblank with enable on and off, nmi asserted by enabling during vblank, $4210 read clearing the pending flag, h/v/hv timer irq with $4211 acknowledge, i masking irq but not nmi, brk/cop vectors and pushed status in both modes, wai wake by nmi and by masked irq, stp halt until reset, and reset preserving memory while clearing the named registers.',
+    knownFailures: ['interrupt polling at unit boundaries only; no cli/sei/plp/rti one-instruction delays', 'no interrupt hijacking of brk', 'abort does not exist and its vector is never taken'],
+  },
+  {
+    id: 'memory-map',
+    label: 'test-verified',
+    evidence: 'tests/snes-core.test.mjs checks wram mirrors in the low banks against banks $7e/$7f, the $2180 wram access port with auto-increment and wrap, unmapped and write-only reads returning 0, rom writes ignored, register decode ranges, and lorom/hirom/exhirom rom and sram windows including alias windows seeing the same sram bytes, against the reader spec memory map.',
+    knownFailures: [],
+  },
+  {
+    id: 'dma',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs checks general dma wram-to-vram in mode 1, dma to cgram and oam, transfer modes 0-7 byte patterns, direction bit, increment/decrement/fixed cpu-side step, das=0 as 65536, multi-channel ascending order, and the 8-master-cycle-per-byte halt cost through quantum phase.',
+    knownFailures: ['unit-boundary ordering: transfer effects land before the halt span events', 'per-channel overhead is the declared 8 master cycles', 'general dma on an hdma channel does not corrupt hdma state (spec gap)'],
+  },
+  {
+    id: 'hdma',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs checks hdma rewriting scroll and brightness per line in direct and indirect modes, repeat and non-repeat entries, table end, a table in wram modified mid-frame being read live, mid-frame $420c writes applying next frame, and no hdma during vblank.',
+    knownFailures: ['line-boundary schedule; hdma cost is charged as master time at the boundary', 'mid-frame hdma enable writes apply at the next frame start (declared simplification)'],
+  },
+  {
+    id: 'ppu-registers',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs checks vram port increment amounts and after-high/after-low selection, prefetch refill on vmadd write and increment-triggering read, oam pair-latch writes and deferred address reload, cgram latch commit and increment, the shared scroll/mode-7 write latch reset by $213f reads, ophct/opvct latching via $2137, mpy product reads, and stat77/stat78 version and flag bits.',
+    knownFailures: ['vram/oam/cgram writes during active display are accepted and apply next line; hardware corruption/blocking unmodeled', 'vmain address remapping modes 1-3 are declared unimplemented: the bits are stored and ignored, recorded here rather than silently (spec gap)', 'counter latch model and hblank position are declared model values'],
+  },
+  {
+    id: 'bg-modes-0-1',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs asserts pixel-exact mode 1 scene (4bpp bg1, 2bpp bg3, bg3 priority bit both ways against obj), mode 0 four-layer 2bpp scene with per-layer palette bases, scroll wrap at tilemap edges, 16x16 tiles, tile flips, mosaic sampling, and brightness/forced-blank output rules on hand-authored fixtures.',
+    knownFailures: ['scanline-granular rendering; within-line register changes take effect next line', 'priority ordering tables are the declared model'],
+  },
+  {
+    id: 'bg-modes-2-4',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs asserts mode 3 8bpp bg1 with direct palette indexing and 4bpp bg2, mode 4 8bpp plus 2bpp, and mode 2 offset-per-tile horizontal and vertical column offsets under the declared entry-bit model.',
+    knownFailures: ['offset-per-tile bit assignment is the declared model; hardware-accurate opt is a spec gap', 'scanline-granular rendering'],
+  },
+  {
+    id: 'bg-modes-5-6',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs asserts mode 5 hires width metadata (512) and pixel composition from both tile halves, mode 6 hires with offset-per-tile, pseudo-hires alternating main/sub columns at 512 width, overscan height 239, and interlace field parity toggling without doubled height.',
+    knownFailures: ['hires width is per-frame, not per-line; 256-wide lines in a 512 frame are pixel-doubled', 'interlace does not double emitted height; obj interlace is stored with no effect beyond parity'],
+  },
+  {
+    id: 'bg-mode-7',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs asserts a mode 7 identity plane, a rotated/scaled plane against the declared fixed-point transform, m7sel flips, outside-tilemap behaviors (wrap, transparent, tile 0), and extbg bg2 priority bit behavior.',
+    knownFailures: ['transform rounding is the declared floor rule', 'm7sel outside modes 0 and 1 are merged (hardware mirroring distinction unmodeled)'],
+  },
+  {
+    id: 'sprites',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs checks multiple obsel size pairs, flips, per-sprite priority against bg layers, palette and name-table selection, a sprite partly off the left edge, the 33rd sprite on a line dropped with the range flag set, tile-limit time flag, oam pair-latch behavior, and priority rotation under the declared model.',
+    knownFailures: ['per-line limits are the declared 32 sprites / 34 tiles in index order', 'priority rotation rule and obsel size pairs 6/7 are declared model values (spec gap)', 'large-sprite tile-number wrap is the declared 16x16 grid rule'],
+  },
+  {
+    id: 'windows-color-math',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs checks window masking a layer region on main and sub screens, invert and or/and/xor/xnor combination logic, color math add and subtract with and without half, fixed-color math, sub-screen math, clip-to-black and math-prevention window gating, and direct color under the declared expansion.',
+    knownFailures: ['direct-color pixel expansion is the declared approximation (spec gap)', 'color-math half rule when the sub pixel is backdrop is the declared model rule', 'window behavior in hires beyond coordinate doubling is unmodeled'],
+  },
+  {
+    id: 'ppu-timing',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs checks 262-scanline frame structure through quantum phase across consecutive quanta, vblank start at line 224 and 239 with overscan, hvbjoy vblank/hblank/auto-read bits, h/v irq assertion points under the declared dot model, and audio block lengths following the declared sample accumulator.',
+    knownFailures: ['events apply at unit boundaries, not on their hardware master cycle', 'hblank position, h-irq dot conversion, and ophct dot scale are declared model values', 'the reader spec samples-per-frame figure (11,364.9) contradicts its own declared ratio; the ratio (one sample per 672 master cycles, about 532 per frame) is implemented and the figure is a spec defect'],
+  },
+  {
+    id: 'spc-cpu-semantics',
+    label: 'test-verified',
+    evidence: 'tests/snes-core.test.mjs uploads hand-authored spc700 programs through the ipl protocol and checks arithmetic and flags, word ops, bit ops, branches including cbne/dbnz, call/ret/tcall/pcall, mul/div, daa/das, xcn, direct-page selection, timers 0/1/2 targets and counter read-clear, and port latches in both directions, against the reader spec instruction table.',
+    knownFailures: [],
+  },
+  {
+    id: 'spc-cpu-timing',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs checks spc700 progress against main-cpu time at the declared 21:1 ratio through port counter advancement over quanta and timer tick counts.',
+    knownFailures: ['spc700 cycle table is a declared model; per-opcode hardware deviations unmodeled', 'port visibility at unit boundaries; upload handshake poll counts differ from hardware'],
+  },
+  {
+    id: 'audio-boot',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs performs the full upload protocol: ready signature $aa/$bb, two transfer blocks with index echo, jump into uploaded code, a second block after restart rules, and ipl re-entry by jumping to $ffc0 with the rom window enabled.',
+    knownFailures: ['ipl boot is a behavioral state machine, not rom bytes; reads of the ipl window return 0 and programs reading boot bytes as data misbehave', 'exact handshake timing differs from hardware'],
+  },
+  {
+    id: 'dsp-voices',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs keys on a hand-authored brr sample and asserts nonzero stereo output at the expected rough pitch, adsr attack/decay/sustain progression through envx reads, gain-mode levels, key-off release to silence, endx on sample end, loop continuation, and pitch change audibly shifting zero-crossing rate.',
+    knownFailures: ['linear interpolation substitutes for gaussian interpolation', 'envelope rate table and attack indexing are declared approximations', 'brr shift values 13-15 are declared as 12; envx/outx scaling is the declared rule'],
+  },
+  {
+    id: 'dsp-echo-noise',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs checks echo output appearing after the programmed delay with feedback, echo write-disable, noise voice output from the lfsr, and pitch modulation changing the modulated voice output against the declared formula.',
+    knownFailures: ['echo fir scaling, buffer sample layout, noise clocking, and pitch-modulation formula are declared approximations'],
+  },
+  {
+    id: 'audio-output',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs checks 32 khz stereo int16 blocks, deterministic block lengths from the master-cycle accumulator, exact silence when muted or keyed off, master volume scaling, and sample-identical output across two runs.',
+    knownFailures: ['mixing is the declared integer approximation; no analog filter or dac nonlinearity', 'sample count follows the declared ratio, not the reader spec arithmetic figure (spec defect, see ppu-timing)'],
+  },
+  {
+    id: 'cartridge-format',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs checks lorom and hirom boot, exhirom detection on a synthetic image, copier-header stripping with the rom hash over the stripped image, ambiguous and missing headers refused by name, pal region refused by name, truncated and out-of-range images refused by name, and one refusal per named enhancement-chip family with the chip named in the error.',
+    knownFailures: ['detection is the declared scoring algorithm; zeroed-header homebrew is refused by declaration', 'chip identification from header bytes alone is best-effort taxonomy; refusal names can be wrong for shared type bytes', 'rom mirroring is chunk modulo, not the hardware mirror tree; lorom banks $40-$7d lower-half rule is the declared model (spec gap)'],
+  },
+  {
+    id: 'sram-persistence',
+    label: 'test-verified',
+    evidence: 'tests/snes-core.test.mjs and tests/snes-runtime.test.mjs check battery sram write pattern, dirty signal set on write and cleared on shell pickup, fresh machine supplied with persistent bytes reading the pattern back through both alias windows, volatile sram zeroed at power-on, sram surviving reset, and snapshot sram agreeing with persistent bytes at quantum boundaries, namespaced by rom hash in shell storage.',
+    knownFailures: [],
+  },
+  {
+    id: 'input',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs and tests/snes-runtime.test.mjs check auto-read register values for scripted frames on both ports, auto-read busy window returning previous values, manual serial read sequence including the four zero bits and 1s tail, strobe-high repeated b reads, opposite directions passing through, undeclared-field frames rejected, and the twenty-four-field three-byte frame carrying no unused weight.',
+    knownFailures: ['manual and auto joypad reads are independent; hardware auto-read disturbance of manual shift state unmodeled', 'joypad signature bits read 0 (open-bus substitute)'],
+  },
+  {
+    id: 'boot-state',
+    label: 'self-reported',
+    evidence: 'tests/snes-core.test.mjs checks the declared power-on values (emulation mode, registers, inidisp $8f, zeroed memories, ipl ready signature, dsp flg $e0) and the reset event rule (cpu reset sequence, inidisp forced blank, $4200/$420c cleared, everything else including audio preserved, frame not restarted).',
+    knownFailures: ['power-on ram zeroed by declared choice; hardware power-up pattern unmodeled', 'register power-on values beyond the declared set are choices, not hardware claims'],
+  },
+  {
+    id: 'snapshot-state',
+    label: 'test-verified',
+    evidence: 'tests/snes-runtime.test.mjs verifies snapshot/restore round-trip byte equality, restore-continue hash-equal against a never-stopped run including a snapshot with a dsp voice sounding and hdma active, tampered and non-canonical snapshots rejected without mutation, wrong-rom-hash snapshots refused, and no unlabeled private extension in the schema.',
+    knownFailures: [],
+  },
+  {
+    id: 'determinism-replay',
+    label: 'test-verified',
+    evidence: 'tests/snes-runtime.test.mjs verifies hash-identical state at every quantum across two runs of the fixture input script and bit-exact replay from rom plus input log including mutator poke, persistent pickup, and reset events, with a wrong rom rejected.',
+    knownFailures: [],
+  },
+  {
+    id: 'known-absences',
+    label: 'self-reported',
+    evidence: 'declared absences, each named in the manifest and refusal-tested in tests/snes-core.test.mjs: super fx, sa-1, dsp-1/2/3/4, cx4, s-dd1, spc7110, obc1, st010/st011/st018, s-rtc and unknown coprocessors (refused at load by chip name), pal timing (refused by name), multitap, mouse, super scope, justifier, bs-x/satellaview, sufami turbo, super game boy, expansion port, ipl rom bytes, open-bus reads. the absence list itself is a declaration, so the area is self-reported.',
+    knownFailures: ['enhancement chips, pal, specialized peripherals, and ipl rom bytes are absent by declaration'],
+  },
+];
+
+export const SNES_PLAYABILITY = {
+  label: 'self-reported',
+  evidence: 'the hand-authored fixture rom in fixtures/ runs, draws a mode 1 scene with sprites, uploads an spc700 program that sounds a dsp voice, writes battery sram, and responds to both joypads under the deterministic input script in tests, including in the offline bundle headless. real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed.',
+};
+
+export function snesAccuracyDeclaration() {
+  return accuracyDeclarationFromAreas(SNES_ACCURACY_AREAS, SNES_PLAYABILITY);
+}

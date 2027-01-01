@@ -21,7 +21,6 @@ import {
   bytesToBase64,
   bytesToHex,
   hexToBytes,
-  sha256Hex,
 } from './hash.js';
 import { decodeInputFrame, encodeInputFrame } from './input.js';
 
@@ -265,12 +264,15 @@ export class Runtime {
   // returns the runtime at the end of the replay plus the state hash
   // after every input quantum, for comparison against the recording.
   static replay({ rom, header, events }) {
-    if (sha256Hex(rom) !== header.romHash) {
-      throw runtimeError('replay-rejected', 'rom hash does not match the session header');
-    }
     const descriptor = coreDescriptor(header.coreId);
     if (descriptor === null) {
       throw runtimeError('replay-rejected', `unknown core in session header: ${header.coreId}`);
+    }
+    // the media hash is core-defined (a core may strip a copier
+    // header before hashing); ask the core, never assume raw bytes.
+    if (descriptor.create(descriptor.configFromSessionHeader(header))
+      .inspectMedia(rom).romHash !== header.romHash) {
+      throw runtimeError('replay-rejected', 'rom hash does not match the session header');
     }
     if (header.inputManifestHash !== descriptor.inputManifest.hash) {
       throw runtimeError('replay-rejected', 'input manifest hash does not match the declared subset');

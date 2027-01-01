@@ -271,3 +271,114 @@ export function nesMasksToFrameValues(masks) {
   });
   return values;
 }
+
+// the snes core consumes two standard joypads. each port declares
+// exactly twelve fields: d-pad, the four face buttons a/b/x/y, the
+// two bumpers l/r, start, select (reader spec, input declaration:
+// the eight-face-button base pad earning its keep — eight non-dpad
+// buttons, all served, none synthesized). the runtime frame carries
+// both ports, field names prefixed by port, twenty-four declared
+// fields packed into three bytes. base pad translation by name:
+// face.1..face.4 are a/b/x/y, bumper.left/right are l/r, dpad,
+// start, and select are themselves; sticks, triggers, home, and
+// face.5..face.8 are unserved. translation happens before a frame
+// exists, per port.
+export const SNES_CONTROLLER_FIELDS = [
+  'dpad.up', 'dpad.down', 'dpad.left', 'dpad.right',
+  'button.a', 'button.b', 'button.x', 'button.y',
+  'bumper.l', 'bumper.r', 'start', 'select',
+];
+
+export const SNES_PORT_IDS = ['controller-1', 'controller-2'];
+
+export const SNES_FIELDS = [
+  ...SNES_CONTROLLER_FIELDS.map((field) => `port1.${field}`),
+  ...SNES_CONTROLLER_FIELDS.map((field) => `port2.${field}`),
+];
+
+export const SNES_INPUT_MANIFEST = createInputManifest({
+  port: 'controllers',
+  extension: null,
+  fields: SNES_FIELDS,
+});
+
+export const SNES_PORT_MANIFESTS = SNES_PORT_IDS.map((portId) => createInputManifest({
+  port: portId,
+  extension: null,
+  fields: SNES_CONTROLLER_FIELDS,
+}));
+
+export const SNES_BASE_PAD_TO_CONTROLLER = {
+  'dpad.up': 'dpad.up',
+  'dpad.down': 'dpad.down',
+  'dpad.left': 'dpad.left',
+  'dpad.right': 'dpad.right',
+  'face.1': 'button.a',
+  'face.2': 'button.b',
+  'face.3': 'button.x',
+  'face.4': 'button.y',
+  'bumper.left': 'bumper.l',
+  'bumper.right': 'bumper.r',
+  start: 'start',
+  select: 'select',
+};
+
+export function translateBasePadToSnesValues(basePadState, port = 1) {
+  if (port !== 1 && port !== 2) {
+    throw new Error(`snes base pad translation port must be 1 or 2, got ${port}`);
+  }
+  const values = {};
+  for (const field of SNES_CONTROLLER_FIELDS) values[`port${port}.${field}`] = 0;
+  for (const [baseField, controllerField] of Object.entries(SNES_BASE_PAD_TO_CONTROLLER)) {
+    if (basePadState[baseField]) values[`port${port}.${controllerField}`] = 1;
+  }
+  return values;
+}
+
+// serial order per port is b, y, select, start, up, down, left,
+// right, a, x, l, r, then four zero bits, then 1s (reader spec,
+// joypads). a port mask packs that order into bits 0-11; the core
+// latches masks, frames carry fields.
+export const SNES_SERIAL_ORDER = [
+  'button.b', 'button.y', 'select', 'start',
+  'dpad.up', 'dpad.down', 'dpad.left', 'dpad.right',
+  'button.a', 'button.x', 'bumper.l', 'bumper.r',
+];
+
+export function snesPortValuesToMask(values) {
+  const declared = new Set(SNES_CONTROLLER_FIELDS);
+  let mask = 0;
+  for (const [field, value] of Object.entries(values)) {
+    if (!declared.has(field)) {
+      throw new Error(`undeclared input field in frame: ${field}`);
+    }
+    if (value) mask |= 1 << SNES_SERIAL_ORDER.indexOf(field);
+  }
+  return mask;
+}
+
+export function snesFrameValuesToMasks(values) {
+  const declared = new Set(SNES_FIELDS);
+  for (const field of Object.keys(values)) {
+    if (!declared.has(field)) {
+      throw new Error(`undeclared input field in frame: ${field}`);
+    }
+  }
+  return [1, 2].map((port) => {
+    const portValues = {};
+    for (const field of SNES_CONTROLLER_FIELDS) {
+      portValues[field] = values[`port${port}.${field}`] ? 1 : 0;
+    }
+    return snesPortValuesToMask(portValues);
+  });
+}
+
+export function snesMasksToFrameValues(masks) {
+  const values = {};
+  masks.forEach((mask, portIndex) => {
+    SNES_SERIAL_ORDER.forEach((field, bit) => {
+      values[`port${portIndex + 1}.${field}`] = (mask >> bit) & 1;
+    });
+  });
+  return values;
+}

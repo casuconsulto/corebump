@@ -1,0 +1,680 @@
+{
+  "identity": {
+    "id": "corebump.snes",
+    "name": "corebump snes core",
+    "version": "0.1.0"
+  },
+  "kind": "core",
+  "version": "0.1.0",
+  "contentHash": "5555d603ac12cc7f1d5cdaf410cca59894be8548a56fa58ed7778b259d4cb21c",
+  "contentFiles": [
+    "src/hash.js",
+    "src/input.js",
+    "src/accuracy.js",
+    "src/snes-state-schema.js",
+    "src/snes-core.js"
+  ],
+  "system": "SNES (NTSC)",
+  "behavioralSpecVersion": 1,
+  "mediaFormats": [
+    {
+      "id": "snes-cartridge-image",
+      "extensions": [
+        ".sfc",
+        ".smc"
+      ],
+      "format": "raw rom dump; a 512-byte copier header is stripped when file size mod 1024 is 512; internal header detection by the declared scoring algorithm over lorom/hirom/exhirom offsets; non-multiple-of-32-kb images and images under 32 kb or over 6 mb refused by name",
+      "mappingCapabilities": [
+        {
+          "id": "mapping-lorom",
+          "name": "LoROM",
+          "rom": "32 kb chunks at $8000-$ffff of banks $00-$7d/$80-$ff, chunk modulo; banks $40-$7d lower halves per the declared model rule",
+          "sram": "banks $70-$7d/$f0-$ff at $0000-$7fff, plus $6000-$7fff of banks $00-$3f/$80-$bf for sram up to 8 kb; both windows alias"
+        },
+        {
+          "id": "mapping-hirom",
+          "name": "HiROM",
+          "rom": "64 kb chunks full-range at banks $40-$7d/$c0-$ff, upper halves at $8000-$ffff of banks $00-$3f/$80-$bf, chunk modulo",
+          "sram": "$6000-$7fff of banks $00-$3f/$80-$bf, bank modulo 32 declared rule"
+        },
+        {
+          "id": "mapping-exhirom",
+          "name": "ExHiROM",
+          "rom": "like hirom with the first 4 mb and the remainder swapped between bank groups, declared rule",
+          "sram": "as hirom"
+        }
+      ],
+      "supportedMappings": [
+        "lorom",
+        "hirom",
+        "exhirom"
+      ],
+      "absentChips": [
+        "super-fx",
+        "sa-1",
+        "dsp-1",
+        "dsp-2",
+        "dsp-3",
+        "dsp-4",
+        "cx4",
+        "s-dd1",
+        "spc7110",
+        "obc1",
+        "st010",
+        "st011",
+        "st018",
+        "s-rtc",
+        "unknown-enhancement-chip"
+      ],
+      "refusedHeaders": "enhancement-chip cartridges refused at load by chip name (super-fx, sa-1, dsp-1/dsp-2/dsp-3/dsp-4, cx4/spc7110/srtc family, s-dd1, obc1, st010/st011/st018 family, unknown-enhancement-chip); pal-region cartridges refused by name (pal-region-cartridge); ambiguous or missing internal headers refused by name; no refused image runs"
+    }
+  ],
+  "capabilities": {
+    "provided": [
+      {
+        "id": "core.declare",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.load-media",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.set-inputs",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.run-quantum",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.emit-video-audio",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.persistent-storage-handshake",
+        "apiVersion": 1,
+        "mandatory": true,
+        "present": true
+      },
+      {
+        "id": "core.snapshot-restore",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "core.determinism",
+        "apiVersion": 1,
+        "mandatory": true
+      },
+      {
+        "id": "inspection.state",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "inspection.memory",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mutator.poke",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mutator.reset",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapping-lorom",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapping-hirom",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapping-exhirom",
+        "apiVersion": 1,
+        "mandatory": false
+      }
+    ],
+    "required": []
+  },
+  "linkCable": null,
+  "permissions": {
+    "declared": [],
+    "observed": [],
+    "unusedDeclared": [],
+    "undeclaredUsed": [],
+    "ok": true
+  },
+  "inputSubset": {
+    "port": "controller-1",
+    "extension": null,
+    "fields": [
+      "dpad.up",
+      "dpad.down",
+      "dpad.left",
+      "dpad.right",
+      "button.a",
+      "button.b",
+      "button.x",
+      "button.y",
+      "bumper.l",
+      "bumper.r",
+      "start",
+      "select"
+    ],
+    "manifestHash": "d597e1cd2d17b5a79245267b2dd5a56be055b3be04c97c1e532cae664e614c10",
+    "sampling": "one input frame per quantum carrying both ports (twenty-four declared fields, three packed bytes), held constant for the quantum; auto-read and manual serial reads operate against the held frame",
+    "frameRule": "frames encode only the declared fields, packed bits in canonical declaration order; no unused fields are carried",
+    "ports": [
+      {
+        "id": "controller-1",
+        "extension": null,
+        "fields": [
+          "dpad.up",
+          "dpad.down",
+          "dpad.left",
+          "dpad.right",
+          "button.a",
+          "button.b",
+          "button.x",
+          "button.y",
+          "bumper.l",
+          "bumper.r",
+          "start",
+          "select"
+        ],
+        "manifestHash": "d597e1cd2d17b5a79245267b2dd5a56be055b3be04c97c1e532cae664e614c10",
+        "frameFieldPrefix": "port1.",
+        "sampling": "one input frame per quantum carrying both ports (twenty-four declared fields, three packed bytes), held constant for the quantum; auto-read and manual serial reads operate against the held frame"
+      },
+      {
+        "id": "controller-2",
+        "extension": null,
+        "fields": [
+          "dpad.up",
+          "dpad.down",
+          "dpad.left",
+          "dpad.right",
+          "button.a",
+          "button.b",
+          "button.x",
+          "button.y",
+          "bumper.l",
+          "bumper.r",
+          "start",
+          "select"
+        ],
+        "manifestHash": "d1be96382a379de2bda7c422bc12877d4464517911f41cc70bcd2d5d74a140a6",
+        "frameFieldPrefix": "port2.",
+        "sampling": "one input frame per quantum carrying both ports (twenty-four declared fields, three packed bytes), held constant for the quantum; auto-read and manual serial reads operate against the held frame"
+      }
+    ],
+    "frame": {
+      "port": "controllers",
+      "fields": [
+        "port1.dpad.up",
+        "port1.dpad.down",
+        "port1.dpad.left",
+        "port1.dpad.right",
+        "port1.button.a",
+        "port1.button.b",
+        "port1.button.x",
+        "port1.button.y",
+        "port1.bumper.l",
+        "port1.bumper.r",
+        "port1.start",
+        "port1.select",
+        "port2.dpad.up",
+        "port2.dpad.down",
+        "port2.dpad.left",
+        "port2.dpad.right",
+        "port2.button.a",
+        "port2.button.b",
+        "port2.button.x",
+        "port2.button.y",
+        "port2.bumper.l",
+        "port2.bumper.r",
+        "port2.start",
+        "port2.select"
+      ],
+      "manifestHash": "dc806f850527e1e88fbaee16a37964e38d6eb91d00e1bf28038b08f81078807d",
+      "encoding": "packed-bits-canonical-order-v1, three bytes: port 1 fields then port 2 fields"
+    }
+  },
+  "stateSchema": {
+    "id": "corebump.snes.state",
+    "version": 1,
+    "format": "json-base64-v1",
+    "hashAlgorithm": "sha256-canonical-bytes-v1",
+    "completeness": "complete",
+    "privateExtension": "none; header privateExtension section is present and null",
+    "snapshotPhase": "quantum-boundary-only",
+    "publishedAt": "docs/snes-state-schema.md and src/snes-state-schema.js"
+  },
+  "quantum": {
+    "definition": "one ntsc video frame: 262 scanlines of 1364 master cycles (357,368 master cycles)",
+    "hz": 60.09847552103154,
+    "masterCycles": 357368,
+    "boundary": "carried phase: a straddling unit (instruction, dispatch, dma, block move) completes whole and overshoot master cycles carry into the next quantum; boundary frame phase is snapshot state",
+    "inputSampling": "one twenty-four-field input frame per quantum, held constant; a press present in no frame is never observed",
+    "resetEvent": "reset takes effect at a quantum boundary as a recorded mutator event; its 7 accesses are charged into the next quantum and the frame does not restart. power-on is construction of a fresh machine (shell recreates the instance)"
+  },
+  "video": {
+    "width": 256,
+    "height": 224,
+    "maxWidth": 512,
+    "maxHeight": 239,
+    "format": "rgb888",
+    "note": "rgb888 bytes, row-major; width 512 when any visible line used a hires mode or pseudo-hires, height 239 with overscan; per-quantum dimensions ride in the frame video metadata. 15-bit color expanded per channel by (v << 3) | (v >> 2), brightness scaled by brightness/15, forced blank black"
+  },
+  "audio": {
+    "sampleRate": 32000,
+    "channels": 2,
+    "mapping": "snes-dsp-declared-approx-stereo-int16-v1",
+    "sampleFormat": "int16",
+    "sampling": "one stereo int16 pair per 672 master cycles (32 spc700 cycles at the declared 21:1 ratio), declared integer dsp approximation; silence is exactly 0"
+  },
+  "persistentStorage": {
+    "present": true,
+    "handshake": "when the header declares battery-backed sram, the core exposes the sram bytes plus a dirty signal set on any sram write; the shell owns storage, namespaces bytes by rom hash (of the stripped image), and supplies initial bytes of exactly the declared sram size at load. volatile sram is snapshot state only and declares no persistent bytes",
+    "battery": "declared per cartridge in the load result and snapshot header",
+    "snapshotRule": "snapshots carry sram contents; restoring does not by itself mark persistent bytes dirty, the first subsequent sram write does"
+  },
+  "quirks": null,
+  "declarations": {
+    "bootState": "declared power-on state: emulation mode, a=x=y=0, s=$01ff, d=0, pbr=dbr=0, pc from reset vector, wram/vram/oam/cgram/audio ram zeroed (persistent sram excepted), inidisp=$8f, cpu/dma registers zero, spc700 in the ipl upload state with $aa/$bb ready signature, dsp flg=$e0",
+    "faultModel": "none: every 65816 and spc700 opcode is defined; stp/sleep/stop halts are machine state, not faults",
+    "snapshotPhase": "quantum-boundary only",
+    "snapshotCompleteness": "complete; no core-private extension",
+    "stateSchemaVersion": 1,
+    "errorSurface": "thrown Error with a stable code string; rejected loads and restores name their reason (cartridge refusals carry the refusal name) and do not mutate the machine",
+    "timingModel": "unit-granular against a master-cycle counter: bus effects land as a unit, then time advances applying scheduled events in order; scanline-granularity rendering; spc700 interleaved at the declared 21:1 ratio",
+    "mappings": [
+      {
+        "id": "mapping-lorom",
+        "name": "LoROM",
+        "rom": "32 kb chunks at $8000-$ffff of banks $00-$7d/$80-$ff, chunk modulo; banks $40-$7d lower halves per the declared model rule",
+        "sram": "banks $70-$7d/$f0-$ff at $0000-$7fff, plus $6000-$7fff of banks $00-$3f/$80-$bf for sram up to 8 kb; both windows alias"
+      },
+      {
+        "id": "mapping-hirom",
+        "name": "HiROM",
+        "rom": "64 kb chunks full-range at banks $40-$7d/$c0-$ff, upper halves at $8000-$ffff of banks $00-$3f/$80-$bf, chunk modulo",
+        "sram": "$6000-$7fff of banks $00-$3f/$80-$bf, bank modulo 32 declared rule"
+      },
+      {
+        "id": "mapping-exhirom",
+        "name": "ExHiROM",
+        "rom": "like hirom with the first 4 mb and the remainder swapped between bank groups, declared rule",
+        "sram": "as hirom"
+      }
+    ],
+    "absentChips": [
+      "super-fx",
+      "sa-1",
+      "dsp-1",
+      "dsp-2",
+      "dsp-3",
+      "dsp-4",
+      "cx4",
+      "s-dd1",
+      "spc7110",
+      "obc1",
+      "st010",
+      "st011",
+      "st018",
+      "s-rtc",
+      "unknown-enhancement-chip"
+    ],
+    "knownAbsences": "every enhancement chip (super fx, sa-1, dsp-1/2/3/4, cx4, s-dd1, spc7110, obc1, st010/st011/st018, s-rtc, unknown coprocessors), pal timing, multitap, mouse, super scope, justifier, bs-x/satellaview, sufami turbo, super game boy, expansion port, ipl rom bytes, open-bus reads (declared 0), vmain remapping modes 1-3",
+    "mutatorPoke": "poke-memory writes through the ordinary cpu write path at a quantum boundary (bank 0 address; register/dma side effects apply); poke-register indices 0..7 are a x y s d pc pbr dbr (16-bit a/x/y/s/d/pc, 8-bit banks)",
+    "specDefects": "audio samples-per-frame figure contradicts the declared ratio (ratio implemented); hdma/render ordering sentence contradicts the never-line-n rule (line renders, then hdma); state enumeration omits fields the text requires (declared schema fields); vmain remapping rotations unverifiable from the spec (declared unimplemented)"
+  },
+  "accuracy": {
+    "derivationVersion": 1,
+    "derivationRule": "weakest-area: derived tier is the weakest effective per-area label; an area with known failures is capped at self-reported; playability is separate and never feeds the tier",
+    "areas": [
+      {
+        "id": "cpu-semantics",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs executes every one of the 256 opcodes at least once and checks native/emulation mode entry, rep/sep width switching with hidden-byte preservation, 16-bit arithmetic and addressing, direct page with nonzero d and the emulation wrap rule, stack-relative and long addressing, block moves mvn/mvp, decimal adc/sbc results, xba, trb/tsb, pea/pei/per, and bank-edge operand wrap, against hand-authored programs.",
+        "knownFailures": [
+          "open-bus reads return declared 0; programs reading open bus deliberately misbehave",
+          "bank-edge 16-bit operand wrap is the declared rule, hardware per-mode behavior is a spec gap",
+          "decimal-mode n/v/z flag corners follow the declared rule, exact corners are a spec gap"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "cpu-timing",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs checks the declared access-count table through loop throughput, fastrom speedup in the fast banks after $420d, extra-slow joypad-range accesses, branch taken/page rules, multiply/divide busy windows returning the previous result, and quantum master-cycle accounting with carried phase.",
+        "knownFailures": [
+          "instruction-boundary ordering of bus effects vs scanline and audio time",
+          "cycle table and access-speed charging are declared models; per-opcode hardware deviations are not reproduced",
+          "banks $40-$7d are slow regardless of fastrom (declared speed-map simplification)",
+          "block moves are one uninterruptible unit"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "interrupts",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs checks nmi at vblank with enable on and off, nmi asserted by enabling during vblank, $4210 read clearing the pending flag, h/v/hv timer irq with $4211 acknowledge, i masking irq but not nmi, brk/cop vectors and pushed status in both modes, wai wake by nmi and by masked irq, stp halt until reset, and reset preserving memory while clearing the named registers.",
+        "knownFailures": [
+          "interrupt polling at unit boundaries only; no cli/sei/plp/rti one-instruction delays",
+          "no interrupt hijacking of brk",
+          "abort does not exist and its vector is never taken"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "memory-map",
+        "label": "test-verified",
+        "evidence": "tests/snes-core.test.mjs checks wram mirrors in the low banks against banks $7e/$7f, the $2180 wram access port with auto-increment and wrap, unmapped and write-only reads returning 0, rom writes ignored, register decode ranges, and lorom/hirom/exhirom rom and sram windows including alias windows seeing the same sram bytes, against the reader spec memory map.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "dma",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs checks general dma wram-to-vram in mode 1, dma to cgram and oam, transfer modes 0-7 byte patterns, direction bit, increment/decrement/fixed cpu-side step, das=0 as 65536, multi-channel ascending order, and the 8-master-cycle-per-byte halt cost through quantum phase.",
+        "knownFailures": [
+          "unit-boundary ordering: transfer effects land before the halt span events",
+          "per-channel overhead is the declared 8 master cycles",
+          "general dma on an hdma channel does not corrupt hdma state (spec gap)"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "hdma",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs checks hdma rewriting scroll and brightness per line in direct and indirect modes, repeat and non-repeat entries, table end, a table in wram modified mid-frame being read live, mid-frame $420c writes applying next frame, and no hdma during vblank.",
+        "knownFailures": [
+          "line-boundary schedule; hdma cost is charged as master time at the boundary",
+          "mid-frame hdma enable writes apply at the next frame start (declared simplification)"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "ppu-registers",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs checks vram port increment amounts and after-high/after-low selection, prefetch refill on vmadd write and increment-triggering read, oam pair-latch writes and deferred address reload, cgram latch commit and increment, the shared scroll/mode-7 write latch reset by $213f reads, ophct/opvct latching via $2137, mpy product reads, and stat77/stat78 version and flag bits.",
+        "knownFailures": [
+          "vram/oam/cgram writes during active display are accepted and apply next line; hardware corruption/blocking unmodeled",
+          "vmain address remapping modes 1-3 are declared unimplemented: the bits are stored and ignored, recorded here rather than silently (spec gap)",
+          "counter latch model and hblank position are declared model values"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "bg-modes-0-1",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs asserts pixel-exact mode 1 scene (4bpp bg1, 2bpp bg3, bg3 priority bit both ways against obj), mode 0 four-layer 2bpp scene with per-layer palette bases, scroll wrap at tilemap edges, 16x16 tiles, tile flips, mosaic sampling, and brightness/forced-blank output rules on hand-authored fixtures.",
+        "knownFailures": [
+          "scanline-granular rendering; within-line register changes take effect next line",
+          "priority ordering tables are the declared model"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "bg-modes-2-4",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs asserts mode 3 8bpp bg1 with direct palette indexing and 4bpp bg2, mode 4 8bpp plus 2bpp, and mode 2 offset-per-tile horizontal and vertical column offsets under the declared entry-bit model.",
+        "knownFailures": [
+          "offset-per-tile bit assignment is the declared model; hardware-accurate opt is a spec gap",
+          "scanline-granular rendering"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "bg-modes-5-6",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs asserts mode 5 hires width metadata (512) and pixel composition from both tile halves, mode 6 hires with offset-per-tile, pseudo-hires alternating main/sub columns at 512 width, overscan height 239, and interlace field parity toggling without doubled height.",
+        "knownFailures": [
+          "hires width is per-frame, not per-line; 256-wide lines in a 512 frame are pixel-doubled",
+          "interlace does not double emitted height; obj interlace is stored with no effect beyond parity"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "bg-mode-7",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs asserts a mode 7 identity plane, a rotated/scaled plane against the declared fixed-point transform, m7sel flips, outside-tilemap behaviors (wrap, transparent, tile 0), and extbg bg2 priority bit behavior.",
+        "knownFailures": [
+          "transform rounding is the declared floor rule",
+          "m7sel outside modes 0 and 1 are merged (hardware mirroring distinction unmodeled)"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "sprites",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs checks multiple obsel size pairs, flips, per-sprite priority against bg layers, palette and name-table selection, a sprite partly off the left edge, the 33rd sprite on a line dropped with the range flag set, tile-limit time flag, oam pair-latch behavior, and priority rotation under the declared model.",
+        "knownFailures": [
+          "per-line limits are the declared 32 sprites / 34 tiles in index order",
+          "priority rotation rule and obsel size pairs 6/7 are declared model values (spec gap)",
+          "large-sprite tile-number wrap is the declared 16x16 grid rule"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "windows-color-math",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs checks window masking a layer region on main and sub screens, invert and or/and/xor/xnor combination logic, color math add and subtract with and without half, fixed-color math, sub-screen math, clip-to-black and math-prevention window gating, and direct color under the declared expansion.",
+        "knownFailures": [
+          "direct-color pixel expansion is the declared approximation (spec gap)",
+          "color-math half rule when the sub pixel is backdrop is the declared model rule",
+          "window behavior in hires beyond coordinate doubling is unmodeled"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "ppu-timing",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs checks 262-scanline frame structure through quantum phase across consecutive quanta, vblank start at line 224 and 239 with overscan, hvbjoy vblank/hblank/auto-read bits, h/v irq assertion points under the declared dot model, and audio block lengths following the declared sample accumulator.",
+        "knownFailures": [
+          "events apply at unit boundaries, not on their hardware master cycle",
+          "hblank position, h-irq dot conversion, and ophct dot scale are declared model values",
+          "the reader spec samples-per-frame figure (11,364.9) contradicts its own declared ratio; the ratio (one sample per 672 master cycles, about 532 per frame) is implemented and the figure is a spec defect"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "spc-cpu-semantics",
+        "label": "test-verified",
+        "evidence": "tests/snes-core.test.mjs uploads hand-authored spc700 programs through the ipl protocol and checks arithmetic and flags, word ops, bit ops, branches including cbne/dbnz, call/ret/tcall/pcall, mul/div, daa/das, xcn, direct-page selection, timers 0/1/2 targets and counter read-clear, and port latches in both directions, against the reader spec instruction table.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "spc-cpu-timing",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs checks spc700 progress against main-cpu time at the declared 21:1 ratio through port counter advancement over quanta and timer tick counts.",
+        "knownFailures": [
+          "spc700 cycle table is a declared model; per-opcode hardware deviations unmodeled",
+          "port visibility at unit boundaries; upload handshake poll counts differ from hardware"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "audio-boot",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs performs the full upload protocol: ready signature $aa/$bb, two transfer blocks with index echo, jump into uploaded code, a second block after restart rules, and ipl re-entry by jumping to $ffc0 with the rom window enabled.",
+        "knownFailures": [
+          "ipl boot is a behavioral state machine, not rom bytes; reads of the ipl window return 0 and programs reading boot bytes as data misbehave",
+          "exact handshake timing differs from hardware"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "dsp-voices",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs keys on a hand-authored brr sample and asserts nonzero stereo output at the expected rough pitch, adsr attack/decay/sustain progression through envx reads, gain-mode levels, key-off release to silence, endx on sample end, loop continuation, and pitch change audibly shifting zero-crossing rate.",
+        "knownFailures": [
+          "linear interpolation substitutes for gaussian interpolation",
+          "envelope rate table and attack indexing are declared approximations",
+          "brr shift values 13-15 are declared as 12; envx/outx scaling is the declared rule"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "dsp-echo-noise",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs checks echo output appearing after the programmed delay with feedback, echo write-disable, noise voice output from the lfsr, and pitch modulation changing the modulated voice output against the declared formula.",
+        "knownFailures": [
+          "echo fir scaling, buffer sample layout, noise clocking, and pitch-modulation formula are declared approximations"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "audio-output",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs checks 32 khz stereo int16 blocks, deterministic block lengths from the master-cycle accumulator, exact silence when muted or keyed off, master volume scaling, and sample-identical output across two runs.",
+        "knownFailures": [
+          "mixing is the declared integer approximation; no analog filter or dac nonlinearity",
+          "sample count follows the declared ratio, not the reader spec arithmetic figure (spec defect, see ppu-timing)"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "cartridge-format",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs checks lorom and hirom boot, exhirom detection on a synthetic image, copier-header stripping with the rom hash over the stripped image, ambiguous and missing headers refused by name, pal region refused by name, truncated and out-of-range images refused by name, and one refusal per named enhancement-chip family with the chip named in the error.",
+        "knownFailures": [
+          "detection is the declared scoring algorithm; zeroed-header homebrew is refused by declaration",
+          "chip identification from header bytes alone is best-effort taxonomy; refusal names can be wrong for shared type bytes",
+          "rom mirroring is chunk modulo, not the hardware mirror tree; lorom banks $40-$7d lower-half rule is the declared model (spec gap)"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "sram-persistence",
+        "label": "test-verified",
+        "evidence": "tests/snes-core.test.mjs and tests/snes-runtime.test.mjs check battery sram write pattern, dirty signal set on write and cleared on shell pickup, fresh machine supplied with persistent bytes reading the pattern back through both alias windows, volatile sram zeroed at power-on, sram surviving reset, and snapshot sram agreeing with persistent bytes at quantum boundaries, namespaced by rom hash in shell storage.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "input",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs and tests/snes-runtime.test.mjs check auto-read register values for scripted frames on both ports, auto-read busy window returning previous values, manual serial read sequence including the four zero bits and 1s tail, strobe-high repeated b reads, opposite directions passing through, undeclared-field frames rejected, and the twenty-four-field three-byte frame carrying no unused weight.",
+        "knownFailures": [
+          "manual and auto joypad reads are independent; hardware auto-read disturbance of manual shift state unmodeled",
+          "joypad signature bits read 0 (open-bus substitute)"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "boot-state",
+        "label": "self-reported",
+        "evidence": "tests/snes-core.test.mjs checks the declared power-on values (emulation mode, registers, inidisp $8f, zeroed memories, ipl ready signature, dsp flg $e0) and the reset event rule (cpu reset sequence, inidisp forced blank, $4200/$420c cleared, everything else including audio preserved, frame not restarted).",
+        "knownFailures": [
+          "power-on ram zeroed by declared choice; hardware power-up pattern unmodeled",
+          "register power-on values beyond the declared set are choices, not hardware claims"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "snapshot-state",
+        "label": "test-verified",
+        "evidence": "tests/snes-runtime.test.mjs verifies snapshot/restore round-trip byte equality, restore-continue hash-equal against a never-stopped run including a snapshot with a dsp voice sounding and hdma active, tampered and non-canonical snapshots rejected without mutation, wrong-rom-hash snapshots refused, and no unlabeled private extension in the schema.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "determinism-replay",
+        "label": "test-verified",
+        "evidence": "tests/snes-runtime.test.mjs verifies hash-identical state at every quantum across two runs of the fixture input script and bit-exact replay from rom plus input log including mutator poke, persistent pickup, and reset events, with a wrong rom rejected.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "known-absences",
+        "label": "self-reported",
+        "evidence": "declared absences, each named in the manifest and refusal-tested in tests/snes-core.test.mjs: super fx, sa-1, dsp-1/2/3/4, cx4, s-dd1, spc7110, obc1, st010/st011/st018, s-rtc and unknown coprocessors (refused at load by chip name), pal timing (refused by name), multitap, mouse, super scope, justifier, bs-x/satellaview, sufami turbo, super game boy, expansion port, ipl rom bytes, open-bus reads. the absence list itself is a declaration, so the area is self-reported.",
+        "knownFailures": [
+          "enhancement chips, pal, specialized peripherals, and ipl rom bytes are absent by declaration"
+        ],
+        "effectiveLabel": "self-reported"
+      }
+    ],
+    "derivedTier": "self-reported",
+    "playability": {
+      "label": "self-reported",
+      "evidence": "the hand-authored fixture rom in fixtures/ runs, draws a mode 1 scene with sprites, uploads an spc700 program that sounds a dsp voice, writes battery sram, and responds to both joypads under the deterministic input script in tests, including in the offline bundle headless. real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed."
+    }
+  },
+  "determinism": {
+    "guaranteed": true,
+    "statement": "same cartridge image, same initial persistent bytes, same declared configuration, and same sequence of input frames and recorded events produce identical state at every quantum boundary, every emitted frame, and every emitted sample block, across runs and across snapshot/restore. no wall clock, no host randomness, no rendering or audio device state is an input; floating point is confined to sample quantization and never feeds machine state."
+  },
+  "provenance": {
+    "attestations": {
+      "implementer": "built from the snes behavioral spec and the platform spec only; spec gaps and defects found (audio samples-per-frame arithmetic, hdma/render ordering, state enumeration omissions, vmain remapping rotations) were resolved as declared choices in docs/snes.md, not by consulting reference code",
+      "reader": "behavioral spec published reader-side at commit eb2d45d; its sources section states no existing implementation was consulted for that version"
+    },
+    "behavioralSpec": {
+      "commit": "eb2d45d",
+      "path": "docs/snes-behavioral-spec.md",
+      "side": "reader team",
+      "version": 1
+    },
+    "exclusions": [
+      "no existing snes or emulator implementation was fetched, read, or consulted by the implementer team",
+      "no reference code, reader notes, or code structure from any implementation was used",
+      "no ipl boot rom code or bytes are embedded; the upload protocol is a behavioral state machine",
+      "no copyrighted roms; the fixture roms are hand-authored and generated by tools/make-snes-fixture.mjs"
+    ],
+    "modelInvolvement": "the implementer team is an llm agent (Muse Spark, via Muse) working under the formal two-team clean-room process. two-team ensures process separation, not memory separation; models may carry emulator code in weights. mitigations: spec-driven implementation from the two named sources only, declared choices where the specs leave implementer choice, and this disclosure. the truthful claim is built under formal clean-room process with disclosed tooling, not provably uninfluenced. similarity check run 2027-01-01, see docs/provenance-similarity.md.",
+    "platformSpec": {
+      "path": "specs/corebump.md (platform design spec, formalized 2027-01-01)"
+    },
+    "regime": "formal two-team clean-room",
+    "similarityCheck": {
+      "doc": "docs/provenance-similarity.md",
+      "references": [],
+      "result": "pending at seed creation; updated with the slice 7 check before any release claim",
+      "run": "2027-01-01",
+      "status": "pending"
+    },
+    "sources": [
+      "reader-side snes (ntsc) behavioral spec version 1 (commit eb2d45d)",
+      "corebump platform design spec"
+    ],
+    "testResults": {
+      "command": "node --test",
+      "fail": 0,
+      "note": "counts recorded at manifest generation time for slice 7; rerun the command for current evidence",
+      "pass": 194,
+      "tests": 194
+    },
+    "logHash": "dcfb6717bf85b0292b9c31c48d034ae945057f2d127ebc484c03cde0f659126a"
+  },
+  "license": {
+    "declared": "mpl-2.0 base + network clause + copyleft-list ratchet",
+    "note": "construction per the corebump platform spec: core code must remain an open source offering, adaptations sharealike, separate works built on top not captured, network-interaction clause applies to the core. a lawyer read is owed before license text governs a real release; see LICENSE.md."
+  },
+  "dependencies": [],
+  "registry": {
+    "reviewState": "unreviewed"
+  },
+  "signature": {
+    "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
+    "algorithm": "sha256-canonical-json-v1",
+    "value": "09b1c760a54c4631ec81712854a2f7b2a2d8071a241f70d459a4723f21a35236"
+  }
+}
