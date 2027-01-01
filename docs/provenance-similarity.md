@@ -435,3 +435,85 @@ reading:
   "provably uninfluenced".
 - repeat per first-party core before any release claim, per
   roadmap.
+
+# clean-room similarity check — gba core, slice 9
+
+run 2027-01-01, after implementation, same method as the checks
+above. reference code was fetched (shallow clones) to a scratch
+directory outside this repo for automated token comparison only;
+no reference code was read by the implementer. subject:
+`src/gba-core.js` plus `src/gba-state-schema.js` (34,588 tokens
+combined; the state schema is part of the gba manifest component,
+so it is checked with the core).
+
+## references compared
+
+four public javascript/typescript gba implementations, core files
+each (tests, demos, web shells, glue, and build config excluded):
+
+- endrift/gbajs (commit `0cf0ac7`) — `js/` javascript core
+  including `js/video/` (17 files, 75,039 tokens)
+- taisel/IodineGBA (commit `a6aa389`) — `IodineGBA/core/`
+  javascript core (46 files, 173,396 tokens)
+- samuelchen52/gbaemu (commit `02c0182`) — `src/` javascript
+  core excluding the tonc demo, the embedded bios file, and the
+  vendored lz-string (22 files, 81,094 tokens)
+- akatsuki105/wgba (commit `bb8f7b3`) — `src/core/` typescript
+  core (17 files, 80,303 tokens)
+
+one of the four is typescript, tokenized identically (type
+annotations are extra tokens the subject does not have, which if
+anything depresses the match).
+
+## results
+
+| reference | raw 8-gram jaccard | raw shared 8-grams | longest raw run | abstract jaccard | exact shared lines |
+|---|---|---|---|---|---|
+| endrift/gbajs | 0.0005 | 39 | 17 | 0.0519 | 9 |
+| taisel/IodineGBA | 0.0001 | 14 | 9 | 0.0358 | 1 (`return false;`) |
+| samuelchen52/gbaemu | 0.0003 | 21 | 16 | 0.0497 | 3 |
+| akatsuki105/wgba | 0.0005 | 43 | 15 | 0.0694 | 12 |
+
+reading:
+
+- raw similarity is near zero against all four (jaccard at most
+  0.0005). the longest raw token runs (15–17 against three
+  references) are runs of zero literals in table rows, identical
+  in any implementation that zero-initializes a register or
+  channel array inline; the IodineGBA longest run is 9 tokens,
+  an else-if header idiom. none is a copied passage.
+- exact shared lines are trivial returns, switch headers over
+  the obvious variable names (`opcode`, `offset`, `number`), and
+  one-line declarations/assignments (`let offset = 0;`,
+  `value &= 0xff;`); none carries implementation content beyond
+  the machine definition.
+- abstract jaccard (0.036–0.069) is the same-machine floor seen
+  in prior checks, scaled by a bigger machine: arm+thumb decode,
+  a memory map with named regions, io register tables. the
+  longest abstract runs (55–79 tokens) are the io register
+  zero-initialization table — `name: 0` rows in register-map
+  order, a shape any correct implementation of the same machine
+  shares.
+- no concerning matches. nothing here suggests copied code or
+  carried-over structure beyond what the machine definition
+  dictates.
+
+## limits, stated plainly
+
+- four references is a sample, not the space of all gba
+  implementations. a match against an uncompared implementation
+  would not be caught by this check.
+- the references are not fully independent of each other:
+  wgba's own readme credits endrift/gbajs (and its file layout
+  mirrors gbajs), so two of the four share ancestry. the sample
+  is effectively three lineages, not four.
+- one of the four references is typescript, not javascript; the
+  token method carries over, but a javascript-only sample of the
+  same size would be a slightly different check.
+- token metrics catch textual/structural copying, not influence.
+  the standing disclosure stands: two-team ensures process
+  separation, not memory separation; the claim remains "built
+  under formal clean-room process with disclosed tooling", not
+  "provably uninfluenced".
+- repeat per first-party core before any release claim, per
+  roadmap.
