@@ -83,6 +83,27 @@ const GAMEBOY_TOUCH_LAYOUT = [
   ],
 ];
 
+const GAMEBOY_OVERLAY = {
+  style: 'handheld',
+  controls: [
+    { field: 'dpad.up', label: '▲ up', shape: 'dpad', x: 13, y: 62, size: 11 },
+    { field: 'dpad.left', label: '◀ left', shape: 'dpad', x: 6, y: 74, size: 11 },
+    { field: 'dpad.right', label: 'right ▶', shape: 'dpad', x: 20, y: 74, size: 11 },
+    { field: 'dpad.down', label: '▼ down', shape: 'dpad', x: 13, y: 86, size: 11 },
+    { field: 'button.b', label: 'b', shape: 'round', x: 80, y: 80, size: 12 },
+    { field: 'button.a', label: 'a', shape: 'round', x: 91, y: 70, size: 12 },
+    { field: 'select', label: 'select', shape: 'pill', x: 42, y: 93, size: 12 },
+    { field: 'start', label: 'start', shape: 'pill', x: 58, y: 93, size: 12 },
+  ],
+};
+
+const CHIP8_OVERLAY = {
+  style: 'keypad-grid',
+  controls: CHIP8_TOUCH_LAYOUT.flatMap((row, r) => row.map((entry, c) => ({
+    ...entry, shape: 'key', x: 62 + c * 11, y: 52 + r * 13, size: 10,
+  }))),
+};
+
 const NES_KEYBOARD = {
   ArrowUp: 'port1.dpad.up',
   ArrowDown: 'port1.dpad.down',
@@ -117,6 +138,20 @@ const NES_TOUCH_LAYOUT = [
     { field: 'port1.start', label: 'start' },
   ],
 ];
+
+const NES_OVERLAY = {
+  style: 'rect-pad',
+  controls: [
+    { field: 'port1.dpad.up', label: '▲ up', shape: 'dpad', x: 13, y: 62, size: 11 },
+    { field: 'port1.dpad.left', label: '◀ left', shape: 'dpad', x: 6, y: 74, size: 11 },
+    { field: 'port1.dpad.right', label: 'right ▶', shape: 'dpad', x: 20, y: 74, size: 11 },
+    { field: 'port1.dpad.down', label: '▼ down', shape: 'dpad', x: 13, y: 86, size: 11 },
+    { field: 'port1.button.b', label: 'b', shape: 'round', x: 80, y: 76, size: 12 },
+    { field: 'port1.button.a', label: 'a', shape: 'round', x: 92, y: 76, size: 12 },
+    { field: 'port1.select', label: 'select', shape: 'pill', x: 42, y: 93, size: 12 },
+    { field: 'port1.start', label: 'start', shape: 'pill', x: 58, y: 93, size: 12 },
+  ],
+};
 
 const SNES_KEYBOARD = {
   ArrowUp: 'port1.dpad.up',
@@ -165,6 +200,24 @@ const SNES_TOUCH_LAYOUT = [
   ],
 ];
 
+const SNES_OVERLAY = {
+  style: 'diamond-pad',
+  controls: [
+    { field: 'port1.bumper.l', label: 'l', shape: 'pill', x: 9, y: 8, size: 13 },
+    { field: 'port1.bumper.r', label: 'r', shape: 'pill', x: 91, y: 8, size: 13 },
+    { field: 'port1.dpad.up', label: '▲ up', shape: 'dpad', x: 13, y: 62, size: 11 },
+    { field: 'port1.dpad.left', label: '◀ left', shape: 'dpad', x: 6, y: 74, size: 11 },
+    { field: 'port1.dpad.right', label: 'right ▶', shape: 'dpad', x: 20, y: 74, size: 11 },
+    { field: 'port1.dpad.down', label: '▼ down', shape: 'dpad', x: 13, y: 86, size: 11 },
+    { field: 'port1.button.x', label: 'x', shape: 'round', x: 86, y: 58, size: 11 },
+    { field: 'port1.button.y', label: 'y', shape: 'round', x: 75, y: 70, size: 11 },
+    { field: 'port1.button.a', label: 'a', shape: 'round', x: 95, y: 70, size: 11 },
+    { field: 'port1.button.b', label: 'b', shape: 'round', x: 86, y: 82, size: 11 },
+    { field: 'port1.select', label: 'select', shape: 'pill', x: 42, y: 93, size: 12 },
+    { field: 'port1.start', label: 'start', shape: 'pill', x: 58, y: 93, size: 12 },
+  ],
+};
+
 export const CORE_REGISTRY = [
   {
     id: CHIP8_CORE_ID,
@@ -184,6 +237,7 @@ export const CORE_REGISTRY = [
     controls: {
       keyboard: CHIP8_KEYBOARD,
       touchLayout: CHIP8_TOUCH_LAYOUT,
+      overlay: CHIP8_OVERLAY,
       hint: 'keyboard keypad rows: 1234 / qwer / asdf / zxcv map to 123c / 456d / 789e / a0bf. fixture rom: 4/6 move x, 2/8 move y, any key counts.',
     },
   },
@@ -202,6 +256,7 @@ export const CORE_REGISTRY = [
     controls: {
       keyboard: GAMEBOY_KEYBOARD,
       touchLayout: GAMEBOY_TOUCH_LAYOUT,
+      overlay: GAMEBOY_OVERLAY,
       hint: 'keyboard: arrows or wasd for the d-pad, x for a, z for b, enter for start, shift for select. fixture rom: right/left move the sprite, a counts presses.',
     },
   },
@@ -220,6 +275,7 @@ export const CORE_REGISTRY = [
     controls: {
       keyboard: NES_KEYBOARD,
       touchLayout: NES_TOUCH_LAYOUT,
+      overlay: NES_OVERLAY,
       hint: 'keyboard (port 1): arrows or wasd for the d-pad, x for a, z for b, enter for start, shift for select. fixture rom: right/left move the sprite, a counts presses.',
     },
   },
@@ -238,6 +294,7 @@ export const CORE_REGISTRY = [
     controls: {
       keyboard: SNES_KEYBOARD,
       touchLayout: SNES_TOUCH_LAYOUT,
+      overlay: SNES_OVERLAY,
       hint: 'keyboard (port 1): arrows or wasd for the d-pad, x/z/c/v for a/b/x/y, q/e for l/r, enter for start, shift for select. fixture rom: right/left move the sprite.',
     },
   },

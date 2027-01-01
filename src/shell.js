@@ -47,6 +47,21 @@ import {
   scanDirectoryFiles,
 } from './dir-library.js';
 import { ANALYZER_CORE_IDS, analyzeRom, renderAnalyzerReportText } from './analyzer.js';
+import {
+  PLAY_SKINS,
+  clearGameDefault,
+  clearLayoutOverrides,
+  cockpitRows,
+  createBackgroundGate,
+  loadGameDefault,
+  loadLayoutOverrides,
+  loadPlayPrefs,
+  resolvePlayLayout,
+  resolvePlaySkin,
+  saveGameDefault,
+  saveLayoutOverrides,
+  savePlayPrefs,
+} from './play-surface.js';
 
 // legacy chip-8 control-surface exports, kept for existing callers.
 // the generic shell reads the same mappings from descriptor data.
@@ -256,11 +271,50 @@ export function createShell(root, options = {}) {
   let audioContext = null;
   let nextAudioTime = 0;
   let lastSavedSnapshot = null;
+  // play surface (oz 2027-01-01): minimal fullscreen default,
+  // cockpit toggleable overlay, per-game skin saved-default only,
+  // transparent touch overlay, configurable positions.
+  let playPrefs = loadPlayPrefs(storage);
+  let sessionSkin = null;
+  let sessionLayoutOverrides = null;
+  let editingLayout = false;
+  let saveDirty = false;
+  let cockpitFps = null;
+  let cockpitFrameMs = null;
+  let cockpitUpdatedAt = 0;
+  const backgroundGate = createBackgroundGate();
 
   root.textContent = '';
   const title = shellElement('h1', null, 'corebump');
   const subtitle = shellElement('p', 'corebump-subtitle');
   const canvas = shellElement('canvas', 'corebump-canvas');
+  const stage = shellElement('div', 'corebump-stage');
+  const touchOverlay = shellElement('div', 'corebump-touch-overlay');
+  const cockpit = shellElement('div', 'corebump-cockpit');
+  cockpit.style.display = 'none';
+  const cockpitList = shellElement('ul', 'corebump-cockpit-rows');
+  const cockpitActions = shellElement('div', 'corebump-cockpit-actions');
+  const cockpitStepButton = shellElement('button', null, '⏭ step');
+  const cockpitRewindButton = shellElement('button', null, '⏪ rewind 60q');
+  const cockpitStateButton = shellElement('button', null, '⬢ state');
+  cockpitActions.append(cockpitStepButton, cockpitRewindButton, cockpitStateButton);
+  cockpit.append(cockpitList, cockpitActions);
+  stage.append(canvas, touchOverlay, cockpit);
+  const playBar = shellElement('div', 'corebump-controls corebump-play-bar');
+  const fullscreenButton = shellElement('button', null, '⛶ fullscreen');
+  const cockpitButton = shellElement('button', null, '▭ cockpit');
+  const skinPicker = shellElement('select', 'corebump-skin-picker');
+  for (const skin of PLAY_SKINS) {
+    const option = shellElement('option', null, skin.label);
+    option.value = skin.id;
+    skinPicker.append(option);
+  }
+  const editLayoutButton = shellElement('button', null, '✥ move touch controls');
+  const resetLayoutButton = shellElement('button', null, 'reset layout');
+  const saveGameDefaultButton = shellElement('button', null, 'save skin+layout as default for this game');
+  const clearGameDefaultButton = shellElement('button', null, 'clear this game\'s saved default');
+  const playSurfaceNote = shellElement('span', 'corebump-hint');
+  playBar.append(fullscreenButton, cockpitButton, skinPicker, editLayoutButton, resetLayoutButton, saveGameDefaultButton, clearGameDefaultButton, playSurfaceNote);
   const status = shellElement(
     'p',
     'corebump-status',
@@ -334,7 +388,7 @@ export function createShell(root, options = {}) {
     }
   }
   const keyboardHint = shellElement('p', 'corebump-hint');
-  const touchGrid = shellElement('div', 'corebump-touch');
+  const touchGrid = touchOverlay; // overlay lives on the stage now
 
   const accuracyPanel = shellElement('section', 'corebump-panel');
   const atlasPanel = shellElement('section', 'corebump-panel');
@@ -386,7 +440,7 @@ export function createShell(root, options = {}) {
   const registryList = shellElement('ul', 'corebump-registry');
   consolePanel.append(consoleOutput, consoleInput, consoleRun, consoleExport, consoleLogs, registryList);
 
-  root.append(title, subtitle, canvas, status, controls, libraryPanel, keyboardHint, touchGrid, accuracyPanel, atlasPanel, analyzerPanel, consolePanel, assemblyPanel);
+  root.append(title, subtitle, playBar, stage, status, controls, libraryPanel, keyboardHint, accuracyPanel, atlasPanel, analyzerPanel, consolePanel, assemblyPanel);
   const context2d = canvas.getContext('2d');
   const renderCache = { image: null, width: 0, height: 0 };
 
@@ -464,33 +518,105 @@ export function createShell(root, options = {}) {
     accuracyPanel.append(list);
   }
 
-  function rebuildTouchGrid() {
-    touchGrid.textContent = '';
+  function currentGameDefault() {
+    return runtime?.romHash ? loadGameDefault(storage, runtime.romHash) : null;
+  }
+
+  function refreshPlaySurface() {
+    const gameDefault = currentGameDefault();
+    const skin = resolvePlaySkin({ sessionSkin, gameDefault, prefs: playPrefs });
+    const layout = resolvePlayLayout({
+      descriptor, storage, gameDefault, sessionOverrides: sessionLayoutOverrides,
+    });
+    stage.dataset.skin = skin.skin;
+    stage.dataset.overlayStyle = layout.style;
+    skinPicker.value = skin.skin;
+    cockpit.style.display = playPrefs.cockpit ? '' : 'none';
+    cockpitButton.textContent = playPrefs.cockpit ? '[▭ cockpit]' : '▭ cockpit';
+    editLayoutButton.textContent = editingLayout ? '[✥ moving — drag controls]' : '✥ move touch controls';
+    playSurfaceNote.textContent = `skin: ${skin.skin} (${skin.source}) · layout: ${layout.source}${editingLayout ? ' · drag a control, position saves for this system' : ''}`;
+    touchOverlay.textContent = '';
     touchPressed.clear();
-    for (const row of descriptor.controls.touchLayout) {
-      const rowElement = shellElement('div', 'corebump-touch-row');
-      for (const { field, label: buttonLabel } of row) {
-        const button = shellElement('button', 'corebump-touch-key', buttonLabel);
-        button.type = 'button';
-        const press = (event) => {
-          event.preventDefault();
-          ensureAudio();
-          touchPressed.add(field);
-          button.classList.add('corebump-touch-down');
+    for (const control of layout.controls) {
+      const button = shellElement(
+        'button',
+        `corebump-touch-key corebump-touch-${control.shape}`,
+        control.label,
+      );
+      button.type = 'button';
+      button.dataset.field = control.field;
+      button.style.left = `${control.x}%`;
+      button.style.top = `${control.y}%`;
+      button.style.width = `${control.size ?? 11}%`;
+      button.style.aspectRatio = control.shape === 'pill' ? '2 / 1' : '1 / 1';
+      const press = (event) => {
+        event.preventDefault();
+        if (editingLayout) return;
+        ensureAudio();
+        touchPressed.add(control.field);
+        button.classList.add('corebump-touch-down');
+      };
+      const release = (event) => {
+        event.preventDefault();
+        touchPressed.delete(control.field);
+        button.classList.remove('corebump-touch-down');
+      };
+      button.addEventListener('pointerdown', (event) => {
+        if (!editingLayout) { press(event); return; }
+        event.preventDefault();
+        const rect = stage.getBoundingClientRect();
+        const move = (moveEvent) => {
+          const x = ((moveEvent.clientX - rect.left) / rect.width) * 100;
+          const y = ((moveEvent.clientY - rect.top) / rect.height) * 100;
+          sessionLayoutOverrides = {
+            ...(sessionLayoutOverrides ?? loadLayoutOverrides(storage, descriptor.id)),
+            [control.field]: { x, y },
+          };
+          button.style.left = `${Math.min(96, Math.max(2, x))}%`;
+          button.style.top = `${Math.min(96, Math.max(2, y))}%`;
         };
-        const release = (event) => {
-          event.preventDefault();
-          touchPressed.delete(field);
-          button.classList.remove('corebump-touch-down');
+        const up = () => {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          if (sessionLayoutOverrides) {
+            saveLayoutOverrides(storage, descriptor.id, sessionLayoutOverrides);
+          }
+          refreshPlaySurface();
         };
-        button.addEventListener('pointerdown', press);
-        button.addEventListener('pointerup', release);
-        button.addEventListener('pointerleave', release);
-        button.addEventListener('pointercancel', release);
-        rowElement.append(button);
-      }
-      touchGrid.append(rowElement);
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+      });
+      button.addEventListener('pointerup', release);
+      button.addEventListener('pointerleave', release);
+      button.addEventListener('pointercancel', release);
+      touchOverlay.append(button);
     }
+    updateCockpit(true);
+  }
+
+  function updateCockpit(force = false) {
+    if (!playPrefs.cockpit) return;
+    const now = performance.now();
+    if (!force && now - cockpitUpdatedAt < 250) return;
+    cockpitUpdatedAt = now;
+    const rows = cockpitRows({
+      running: running && !backgroundGate.backgrounded,
+      fps: backgroundGate.backgrounded ? 0 : cockpitFps,
+      quantum: runtime?.getState?.().quantumIndex ?? null,
+      stateHash: runtime ? runtime.stateHash() : null,
+      audioState: audioContext ? audioContext.state : 'off (starts on input)',
+      saveDirty,
+      frameMs: cockpitFrameMs,
+      budgetMs: 8,
+    });
+    cockpitList.textContent = '';
+    for (const row of rows) {
+      cockpitList.append(shellElement('li', null, `${row.glyph} ${row.label}: ${row.value}`));
+    }
+  }
+
+  function rebuildTouchGrid() {
+    refreshPlaySurface();
   }
 
   function applyDescriptor(nextDescriptor) {
@@ -686,6 +812,8 @@ export function createShell(root, options = {}) {
     }
     render(frame);
     playAudio(frame);
+    saveDirty = true;
+    updateCockpit();
     // persistent-storage pickup on the shell's schedule: every
     // quantum, dirty cartridge ram bytes go to shell storage.
     const handshake = runtime.pickupPersistentStorage();
@@ -730,6 +858,9 @@ export function createShell(root, options = {}) {
     runtime = nextRuntime;
     romBytes = Uint8Array.from(bytes);
     romName = name ?? `rom${nextDescriptor.mediaExtensions[0]}`;
+    sessionSkin = null;
+    sessionLayoutOverrides = null;
+    saveDirty = false;
     applyDescriptor(nextDescriptor);
     attachToolSession();
     running = true;
@@ -810,6 +941,8 @@ export function createShell(root, options = {}) {
       persistent: handshake,
     });
     lastSavedSnapshot = snapshot;
+    saveDirty = false;
+    updateCockpit(true);
     if (descriptor.id === FIXTURE_ATLAS_PACK.coreId) {
       const savedValues = FIXTURE_ATLAS_PACK.entries.map((entry) => {
         const reading = readAtlasEntryFromSnapshot(snapshot, entry);
@@ -862,6 +995,9 @@ export function createShell(root, options = {}) {
     romBytes = record.romBytes;
     romName = record.romName;
     lastSavedSnapshot = record.snapshot;
+    sessionSkin = null;
+    sessionLayoutOverrides = null;
+    saveDirty = false;
     applyDescriptor(nextDescriptor);
     attachToolSession();
     running = true;
@@ -1009,6 +1145,70 @@ export function createShell(root, options = {}) {
   });
   renderLibrary();
 
+  fullscreenButton.addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else stage.requestFullscreen?.();
+  });
+  cockpitButton.addEventListener('click', () => {
+    playPrefs = { ...playPrefs, cockpit: !playPrefs.cockpit };
+    savePlayPrefs(storage, playPrefs);
+    refreshPlaySurface();
+  });
+  skinPicker.addEventListener('change', () => {
+    sessionSkin = skinPicker.value;
+    refreshPlaySurface();
+  });
+  editLayoutButton.addEventListener('click', () => {
+    editingLayout = !editingLayout;
+    refreshPlaySurface();
+  });
+  resetLayoutButton.addEventListener('click', () => {
+    sessionLayoutOverrides = null;
+    clearLayoutOverrides(storage, descriptor.id);
+    refreshPlaySurface();
+  });
+  saveGameDefaultButton.addEventListener('click', () => {
+    if (!runtime?.romHash) { setStatus('load a game first: a saved default belongs to that game only.'); return; }
+    const skin = resolvePlaySkin({ sessionSkin, gameDefault: currentGameDefault(), prefs: playPrefs });
+    saveGameDefault(storage, runtime.romHash, {
+      skin: skin.skin,
+      layoutOverrides: sessionLayoutOverrides ?? loadLayoutOverrides(storage, descriptor.id),
+    });
+    sessionSkin = null;
+    sessionLayoutOverrides = null;
+    refreshPlaySurface();
+    setStatus(`saved skin+layout as the default overlay for ${romName} only. other games keep the system default.`);
+  });
+  clearGameDefaultButton.addEventListener('click', () => {
+    if (!runtime?.romHash) return;
+    clearGameDefault(storage, runtime.romHash);
+    sessionSkin = null;
+    sessionLayoutOverrides = null;
+    refreshPlaySurface();
+  });
+  cockpitStepButton.addEventListener('click', () => {
+    running = false;
+    pauseButton.textContent = 'resume';
+    stepOnce();
+    updateCockpit(true);
+  });
+  cockpitRewindButton.addEventListener('click', () => {
+    if (!toolSession) return;
+    try {
+      const target = Math.max(0, toolSession.quantum() - 60);
+      toolSession.rewind(target);
+      saveDirty = true;
+      setStatus(`rewound to quantum ${target} (checkpoint restore + replay).`);
+    } catch (error) {
+      setStatus(`rewind refused: ${error.message}`);
+    }
+    updateCockpit(true);
+  });
+  cockpitStateButton.addEventListener('click', () => {
+    if (!runtime) return;
+    setStatus(`state: quantum ${runtime.getState().quantumIndex}, hash ${runtime.stateHash()}, rom ${romName ?? 'none'}.`);
+    updateCockpit(true);
+  });
   fixtureButton.addEventListener('click', () => loadFixture(fixturePicker.value));
   zipButton.addEventListener('click', () => {
     const candidate = zipCandidates[Number(zipPicker.value)];
@@ -1087,10 +1287,21 @@ export function createShell(root, options = {}) {
   let lastTimestamp = null;
   let accumulator = 0;
   function animationFrame(timestamp) {
+    if (backgroundGate.backgrounded) {
+      // hidden/unfocused: no quanta, no catch-up debt. raf stops
+      // on its own in a hidden tab; this covers visible-but-blurred.
+      lastTimestamp = null;
+      accumulator = 0;
+      requestAnimationFrame(animationFrame);
+      return;
+    }
     if (lastTimestamp === null) lastTimestamp = timestamp;
     accumulator += Math.min(timestamp - lastTimestamp, 250);
     lastTimestamp = timestamp;
     if (running && runtime) {
+      const frameStart = performance.now();
+      cockpitFps = timestamp > 0 && animationFrame.last ? 1000 / Math.max(1, timestamp - animationFrame.last) : cockpitFps;
+      animationFrame.last = timestamp;
       const quantumMs = 1000 / declaration().quantum.hz;
       let quanta = Math.floor(accumulator / quantumMs);
       accumulator -= quanta * quantumMs;
@@ -1103,12 +1314,52 @@ export function createShell(root, options = {}) {
           break;
         }
       }
+      cockpitFrameMs = performance.now() - frameStart;
+      updateCockpit();
     } else {
       accumulator = 0;
     }
     requestAnimationFrame(animationFrame);
   }
   requestAnimationFrame(animationFrame);
+
+  function enterBackground(reason) {
+    const result = backgroundGate.enter(reason, running);
+    if (!result.changed) return;
+    accumulator = 0;
+    lastTimestamp = null;
+    cockpitFps = null;
+    keyboardPressed.clear();
+    touchPressed.clear();
+    audioContext?.suspend?.();
+    if (runtime) {
+      setStatus(`paused in background (${reason}): emulation and audio suspended, no cpu burn. ${result.wasRunning ? 'will resume when you return.' : 'was already paused; stays paused.'}`);
+    }
+    updateCockpit(true);
+  }
+  function exitBackground() {
+    const result = backgroundGate.exit();
+    if (!result.changed) return;
+    accumulator = 0;
+    lastTimestamp = null;
+    animationFrame.last = null;
+    if (result.resume && runtime) {
+      running = true;
+      pauseButton.textContent = 'pause';
+      audioContext?.resume?.();
+      nextAudioTime = 0;
+      setStatus(`resumed from background at quantum ${runtime.getState().quantumIndex}; no catch-up burst, time in background did not run.`);
+    }
+    updateCockpit(true);
+  }
+  document.addEventListener?.('visibilitychange', () => {
+    if (document.hidden) enterBackground('tab hidden');
+    else if (document.hasFocus?.() !== false) exitBackground();
+  });
+  window.addEventListener('blur', () => enterBackground('window unfocused'));
+  window.addEventListener('focus', () => {
+    if (!document.hidden) exitBackground();
+  });
 
   applyDescriptor(descriptor);
   updateAtlasPanel();
@@ -1146,6 +1397,32 @@ export function createShell(root, options = {}) {
     },
     getDescriptor() {
       return descriptor;
+    },
+    getBackgroundGate() {
+      return {
+        backgrounded: backgroundGate.backgrounded,
+        wasRunning: backgroundGate.wasRunning,
+        reason: backgroundGate.reason,
+      };
+    },
+    getPlaySurface() {
+      const gameDefault = currentGameDefault();
+      return {
+        cockpit: playPrefs.cockpit,
+        skin: resolvePlaySkin({ sessionSkin, gameDefault, prefs: playPrefs }),
+        layout: resolvePlayLayout({ descriptor, storage, gameDefault, sessionOverrides: sessionLayoutOverrides }),
+        editingLayout,
+        saveDirty,
+      };
+    },
+    setCockpit(value) {
+      playPrefs = { ...playPrefs, cockpit: Boolean(value) };
+      savePlayPrefs(storage, playPrefs);
+      refreshPlaySurface();
+    },
+    setSessionSkin(skin) {
+      sessionSkin = skin;
+      refreshPlaySurface();
     },
     getLastSavedSnapshot() {
       return lastSavedSnapshot;

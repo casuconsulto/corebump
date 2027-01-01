@@ -6,12 +6,24 @@
 <title>corebump — chip-8, game boy, nes, and snes</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 1rem; background: #161a1f; color: #e8f0e8; }
-  .corebump-canvas { width: min(92vw, 640px); aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; border: 2px solid #e8f0e8; }
-  .corebump-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
-  .corebump-touch { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.75rem 0; }
-  .corebump-touch-row { display: flex; gap: 0.4rem; }
-  .corebump-touch-key { min-width: 3.5rem; height: 3.5rem; padding: 0 0.75rem; font-size: 1.1rem; touch-action: none; }
-  .corebump-touch-down { outline: 3px solid #e8f0e8; }
+  .corebump-stage { position: relative; width: min(96vw, 900px); background: #000; }
+  .corebump-stage:fullscreen { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+  .corebump-canvas { width: 100%; height: auto; max-height: 100%; aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; display: block; }
+  .corebump-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; align-items: center; }
+  .corebump-touch-overlay { position: absolute; inset: 0; pointer-events: none; }
+  .corebump-touch-key { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; touch-action: none; background: rgba(16,20,24,0.32); color: #e8f0e8; border: 2px solid rgba(232,240,232,0.75); font-size: clamp(0.65rem, 2vw, 1rem); padding: 0; }
+  .corebump-touch-round { border-radius: 50%; }
+  .corebump-touch-pill { border-radius: 999px; }
+  .corebump-touch-key { border-radius: 12%; }
+  .corebump-touch-dpad { border-radius: 18%; }
+  .corebump-stage[data-skin="ghost"] .corebump-touch-key { background: transparent; border-style: dashed; }
+  .corebump-stage[data-skin="solid"] .corebump-touch-key { background: rgba(16,20,24,0.88); }
+  .corebump-stage[data-overlay-style="handheld"] .corebump-touch-round { border-width: 3px; }
+  .corebump-stage[data-overlay-style="diamond-pad"] .corebump-touch-round { border-style: double; border-width: 4px; }
+  .corebump-touch-down { outline: 3px solid #e8f0e8; background: rgba(232,240,232,0.45); }
+  .corebump-cockpit { position: absolute; top: 0.5rem; left: 0.5rem; background: rgba(10,13,16,0.82); border: 1px solid #e8f0e8; padding: 0.4rem 0.6rem; font-family: ui-monospace, monospace; font-size: 0.8rem; pointer-events: auto; }
+  .corebump-cockpit-rows { list-style: none; margin: 0; padding: 0; }
+  .corebump-cockpit-actions { display: flex; gap: 0.35rem; margin-top: 0.4rem; }
   .corebump-panel { max-width: 60rem; }
   .corebump-console-output { white-space: pre-wrap; max-height: 16rem; overflow: auto; background: #101418; padding: 0.5rem; }
   .corebump-console-input { width: min(92vw, 40rem); }
@@ -12131,6 +12143,27 @@ const GAMEBOY_TOUCH_LAYOUT = [
   ],
 ];
 
+const GAMEBOY_OVERLAY = {
+  style: 'handheld',
+  controls: [
+    { field: 'dpad.up', label: '▲ up', shape: 'dpad', x: 13, y: 62, size: 11 },
+    { field: 'dpad.left', label: '◀ left', shape: 'dpad', x: 6, y: 74, size: 11 },
+    { field: 'dpad.right', label: 'right ▶', shape: 'dpad', x: 20, y: 74, size: 11 },
+    { field: 'dpad.down', label: '▼ down', shape: 'dpad', x: 13, y: 86, size: 11 },
+    { field: 'button.b', label: 'b', shape: 'round', x: 80, y: 80, size: 12 },
+    { field: 'button.a', label: 'a', shape: 'round', x: 91, y: 70, size: 12 },
+    { field: 'select', label: 'select', shape: 'pill', x: 42, y: 93, size: 12 },
+    { field: 'start', label: 'start', shape: 'pill', x: 58, y: 93, size: 12 },
+  ],
+};
+
+const CHIP8_OVERLAY = {
+  style: 'keypad-grid',
+  controls: CHIP8_TOUCH_LAYOUT.flatMap((row, r) => row.map((entry, c) => ({
+    ...entry, shape: 'key', x: 62 + c * 11, y: 52 + r * 13, size: 10,
+  }))),
+};
+
 const NES_KEYBOARD = {
   ArrowUp: 'port1.dpad.up',
   ArrowDown: 'port1.dpad.down',
@@ -12165,6 +12198,20 @@ const NES_TOUCH_LAYOUT = [
     { field: 'port1.start', label: 'start' },
   ],
 ];
+
+const NES_OVERLAY = {
+  style: 'rect-pad',
+  controls: [
+    { field: 'port1.dpad.up', label: '▲ up', shape: 'dpad', x: 13, y: 62, size: 11 },
+    { field: 'port1.dpad.left', label: '◀ left', shape: 'dpad', x: 6, y: 74, size: 11 },
+    { field: 'port1.dpad.right', label: 'right ▶', shape: 'dpad', x: 20, y: 74, size: 11 },
+    { field: 'port1.dpad.down', label: '▼ down', shape: 'dpad', x: 13, y: 86, size: 11 },
+    { field: 'port1.button.b', label: 'b', shape: 'round', x: 80, y: 76, size: 12 },
+    { field: 'port1.button.a', label: 'a', shape: 'round', x: 92, y: 76, size: 12 },
+    { field: 'port1.select', label: 'select', shape: 'pill', x: 42, y: 93, size: 12 },
+    { field: 'port1.start', label: 'start', shape: 'pill', x: 58, y: 93, size: 12 },
+  ],
+};
 
 const SNES_KEYBOARD = {
   ArrowUp: 'port1.dpad.up',
@@ -12213,6 +12260,24 @@ const SNES_TOUCH_LAYOUT = [
   ],
 ];
 
+const SNES_OVERLAY = {
+  style: 'diamond-pad',
+  controls: [
+    { field: 'port1.bumper.l', label: 'l', shape: 'pill', x: 9, y: 8, size: 13 },
+    { field: 'port1.bumper.r', label: 'r', shape: 'pill', x: 91, y: 8, size: 13 },
+    { field: 'port1.dpad.up', label: '▲ up', shape: 'dpad', x: 13, y: 62, size: 11 },
+    { field: 'port1.dpad.left', label: '◀ left', shape: 'dpad', x: 6, y: 74, size: 11 },
+    { field: 'port1.dpad.right', label: 'right ▶', shape: 'dpad', x: 20, y: 74, size: 11 },
+    { field: 'port1.dpad.down', label: '▼ down', shape: 'dpad', x: 13, y: 86, size: 11 },
+    { field: 'port1.button.x', label: 'x', shape: 'round', x: 86, y: 58, size: 11 },
+    { field: 'port1.button.y', label: 'y', shape: 'round', x: 75, y: 70, size: 11 },
+    { field: 'port1.button.a', label: 'a', shape: 'round', x: 95, y: 70, size: 11 },
+    { field: 'port1.button.b', label: 'b', shape: 'round', x: 86, y: 82, size: 11 },
+    { field: 'port1.select', label: 'select', shape: 'pill', x: 42, y: 93, size: 12 },
+    { field: 'port1.start', label: 'start', shape: 'pill', x: 58, y: 93, size: 12 },
+  ],
+};
+
 const CORE_REGISTRY = [
   {
     id: CHIP8_CORE_ID,
@@ -12232,6 +12297,7 @@ const CORE_REGISTRY = [
     controls: {
       keyboard: CHIP8_KEYBOARD,
       touchLayout: CHIP8_TOUCH_LAYOUT,
+      overlay: CHIP8_OVERLAY,
       hint: 'keyboard keypad rows: 1234 / qwer / asdf / zxcv map to 123c / 456d / 789e / a0bf. fixture rom: 4/6 move x, 2/8 move y, any key counts.',
     },
   },
@@ -12250,6 +12316,7 @@ const CORE_REGISTRY = [
     controls: {
       keyboard: GAMEBOY_KEYBOARD,
       touchLayout: GAMEBOY_TOUCH_LAYOUT,
+      overlay: GAMEBOY_OVERLAY,
       hint: 'keyboard: arrows or wasd for the d-pad, x for a, z for b, enter for start, shift for select. fixture rom: right/left move the sprite, a counts presses.',
     },
   },
@@ -12268,6 +12335,7 @@ const CORE_REGISTRY = [
     controls: {
       keyboard: NES_KEYBOARD,
       touchLayout: NES_TOUCH_LAYOUT,
+      overlay: NES_OVERLAY,
       hint: 'keyboard (port 1): arrows or wasd for the d-pad, x for a, z for b, enter for start, shift for select. fixture rom: right/left move the sprite, a counts presses.',
     },
   },
@@ -12286,6 +12354,7 @@ const CORE_REGISTRY = [
     controls: {
       keyboard: SNES_KEYBOARD,
       touchLayout: SNES_TOUCH_LAYOUT,
+      overlay: SNES_OVERLAY,
       hint: 'keyboard (port 1): arrows or wasd for the d-pad, x/z/c/v for a/b/x/y, q/e for l/r, enter for start, shift for select. fixture rom: right/left move the sprite.',
     },
   },
@@ -19229,6 +19298,275 @@ function renderAnalyzerReportText(report) {
   return lines.join('\n');
 }
 
+// ----- src/play-surface.js -----
+// play surface model (oz steering 2027-01-01, shell mockups):
+// minimal is the default and fullscreen; cockpit is a toggleable
+// overlay; a game-specific skin/control surface is per-game and
+// never the default unless the user saves it as the default overlay
+// for that game; touch controls overlay the game frame transparent,
+// positions configurable, styling/placement matching the emulated
+// system within reason.
+//
+// this module is the pure model: descriptor data (src/cores.js
+// controls.overlay) drives per-system layout defaults, user
+// overrides persist per system, saved game defaults persist per rom
+// hash. the shell renders; nothing here knows the dom, and there
+// are no per-system code paths — a new core is new descriptor data.
+//
+// meaning is never color alone: cockpit rows carry glyph + label +
+// value, budget is a labeled block bar, overlay buttons carry text
+// labels and shapes from descriptor data.
+
+const PLAY_SKINS = [
+  { id: 'system', label: 'system skin (matches emulated hardware)' },
+  { id: 'ghost', label: 'ghost skin (bare outlines, labels only)' },
+  { id: 'solid', label: 'solid skin (opaque pads)' },
+];
+
+const PLAY_PREFS_KEY = 'corebump.play.prefs';
+const PLAY_LAYOUT_KEY_PREFIX = 'corebump.play.layout.';
+const PLAY_GAME_DEFAULT_KEY_PREFIX = 'corebump.play.game-default.';
+
+function playLayoutKey(coreId) {
+  return `${PLAY_LAYOUT_KEY_PREFIX}${coreId}`;
+}
+
+function playGameDefaultKey(romHash) {
+  return `${PLAY_GAME_DEFAULT_KEY_PREFIX}${romHash}`;
+}
+
+// positions are percentages of the stage box, clamped inside it so
+// a dragged or hand-edited layout can never lose a control.
+function clampOverlayPosition(x, y) {
+  const clamp = (value) => Math.min(96, Math.max(2, Number.isFinite(value) ? value : 50));
+  return { x: clamp(x), y: clamp(y) };
+}
+
+// descriptor overlay defaults merged with user position overrides
+// ({field: {x, y}}). unknown override fields are ignored, missing
+// descriptor overlay falls back to the touch layout rows laid out
+// as a bottom grid — still descriptor data, no system branch.
+function resolveOverlayLayout(descriptor, overrides = {}) {
+  const overlay = descriptor?.controls?.overlay;
+  let controls;
+  if (overlay?.controls?.length) {
+    controls = overlay.controls.map((control) => ({ ...control }));
+  } else {
+    controls = [];
+    const rows = descriptor?.controls?.touchLayout ?? [];
+    rows.forEach((row, rowIndex) => {
+      row.forEach((entry, columnIndex) => {
+        controls.push({
+          field: entry.field,
+          label: entry.label,
+          shape: 'round',
+          x: 12 + columnIndex * 18,
+          y: 55 + rowIndex * 11,
+          size: 11,
+        });
+      });
+    });
+  }
+  return {
+    style: overlay?.style ?? 'generic',
+    controls: controls.map((control) => {
+      const override = overrides?.[control.field];
+      const position = clampOverlayPosition(
+        override?.x ?? control.x,
+        override?.y ?? control.y,
+      );
+      return { ...control, ...position, moved: Boolean(override) };
+    }),
+  };
+}
+
+function readJson(storage, key) {
+  if (!storage) return null;
+  try {
+    const text = storage.getItem(key);
+    return text ? JSON.parse(text) : null;
+  } catch {
+    return null;
+  }
+}
+
+function loadLayoutOverrides(storage, coreId) {
+  const parsed = readJson(storage, playLayoutKey(coreId));
+  return parsed && typeof parsed === 'object' ? parsed : {};
+}
+
+function saveLayoutOverrides(storage, coreId, overrides) {
+  if (!storage) return false;
+  storage.setItem(playLayoutKey(coreId), JSON.stringify(overrides));
+  return true;
+}
+
+function clearLayoutOverrides(storage, coreId) {
+  if (!storage) return false;
+  storage.removeItem(playLayoutKey(coreId));
+  return true;
+}
+
+// play prefs: cockpit visibility is a user toggle persisted across
+// visits; minimal (cockpit off) is the default for a fresh profile.
+function loadPlayPrefs(storage) {
+  const parsed = readJson(storage, PLAY_PREFS_KEY);
+  return {
+    cockpit: parsed?.cockpit === true,
+    skin: PLAY_SKINS.some((skin) => skin.id === parsed?.skin) ? parsed.skin : 'system',
+  };
+}
+
+function savePlayPrefs(storage, prefs) {
+  if (!storage) return false;
+  storage.setItem(PLAY_PREFS_KEY, JSON.stringify({
+    cockpit: prefs.cockpit === true,
+    skin: PLAY_SKINS.some((skin) => skin.id === prefs.skin) ? prefs.skin : 'system',
+  }));
+  return true;
+}
+
+// a saved game default is the only way a game-specific skin/layout
+// becomes that game's default. shape: {skin, layoutOverrides}.
+function loadGameDefault(storage, romHash) {
+  if (!romHash) return null;
+  const parsed = readJson(storage, playGameDefaultKey(romHash));
+  if (!parsed || typeof parsed !== 'object') return null;
+  return {
+    skin: PLAY_SKINS.some((skin) => skin.id === parsed.skin) ? parsed.skin : 'system',
+    layoutOverrides: parsed.layoutOverrides && typeof parsed.layoutOverrides === 'object'
+      ? parsed.layoutOverrides
+      : {},
+  };
+}
+
+function saveGameDefault(storage, romHash, gameDefault) {
+  if (!storage || !romHash) return false;
+  storage.setItem(playGameDefaultKey(romHash), JSON.stringify({
+    skin: PLAY_SKINS.some((skin) => skin.id === gameDefault.skin) ? gameDefault.skin : 'system',
+    layoutOverrides: gameDefault.layoutOverrides ?? {},
+  }));
+  return true;
+}
+
+function clearGameDefault(storage, romHash) {
+  if (!storage || !romHash) return false;
+  storage.removeItem(playGameDefaultKey(romHash));
+  return true;
+}
+
+// resolution order, stated plainly: an explicit session choice
+// wins for this visit; else a saved game default applies to that
+// game only; else the user's general skin; else system. a game
+// skin never leaks into another game or the global default.
+function resolvePlaySkin({ sessionSkin = null, gameDefault = null, prefs = null } = {}) {
+  if (PLAY_SKINS.some((skin) => skin.id === sessionSkin)) {
+    return { skin: sessionSkin, source: 'session choice' };
+  }
+  if (gameDefault?.skin) return { skin: gameDefault.skin, source: 'saved default for this game' };
+  if (prefs?.skin && prefs.skin !== 'system') return { skin: prefs.skin, source: 'your general skin' };
+  return { skin: 'system', source: 'system default' };
+}
+
+function resolvePlayLayout({ descriptor, storage = null, gameDefault = null, sessionOverrides = null } = {}) {
+  const overrides = sessionOverrides
+    ?? (gameDefault ? gameDefault.layoutOverrides : loadLayoutOverrides(storage, descriptor.id));
+  return {
+    ...resolveOverlayLayout(descriptor, overrides),
+    source: sessionOverrides
+      ? 'edited this visit'
+      : gameDefault
+        ? 'saved default for this game'
+        : Object.keys(overrides ?? {}).length
+          ? 'your saved layout for this system'
+          : 'system layout',
+  };
+}
+
+// cockpit presentation: compact rows, glyph + label + value, the
+// frame budget as a labeled block bar with the numbers beside it.
+// no meaning rides on color; shapes and words carry it.
+function cockpitRows(stats = {}) {
+  const budgetMs = stats.budgetMs ?? 8;
+  const frameMs = stats.frameMs ?? null;
+  const filled = frameMs === null
+    ? 0
+    : Math.min(10, Math.max(0, Math.round((frameMs / budgetMs) * 10)));
+  const bar = `${'▰'.repeat(filled)}${'▱'.repeat(10 - filled)}`;
+  return [
+    {
+      glyph: stats.running ? '▶' : '⏸',
+      label: 'state',
+      value: stats.running ? 'running' : 'paused',
+    },
+    {
+      glyph: '◷',
+      label: 'fps',
+      value: stats.fps === null || stats.fps === undefined ? '—' : String(Math.round(stats.fps)),
+    },
+    {
+      glyph: '▦',
+      label: 'quantum',
+      value: stats.quantum === null || stats.quantum === undefined ? '—' : String(stats.quantum),
+    },
+    {
+      glyph: '⬢',
+      label: 'hash',
+      value: stats.stateHash ? `${String(stats.stateHash).slice(0, 10)}…` : '—',
+    },
+    {
+      glyph: '♪',
+      label: 'audio',
+      value: stats.audioState ?? 'off',
+    },
+    {
+      glyph: stats.saveDirty ? '●' : '○',
+      label: 'save',
+      value: stats.saveDirty ? 'dirty — unsaved changes' : 'clean',
+    },
+    {
+      glyph: '▭',
+      label: 'frame budget',
+      value: frameMs === null
+        ? `${bar} —/${budgetMs}ms`
+        : `${bar} ${frameMs.toFixed(1)}/${budgetMs}ms${frameMs > budgetMs ? ' over' : ''}`,
+    },
+  ];
+}
+
+// background behavior (oz 2027-01-01: dmg-acid2 open in background
+// slowing the computer profusely, doing nothing): hidden tab or
+// unfocused window pauses emulation outright — no quanta, no audio
+// scheduling, ~zero cpu — and return resumes honestly with no
+// catch-up burst. the gate remembers whether the user had it
+// running; a user pause stays paused across backgrounding.
+function createBackgroundGate() {
+  let backgrounded = false;
+  let wasRunning = false;
+  let reason = null;
+  return {
+    enter(nextReason, running) {
+      if (backgrounded) return { changed: false, backgrounded, wasRunning, reason };
+      backgrounded = true;
+      wasRunning = Boolean(running);
+      reason = nextReason;
+      return { changed: true, backgrounded, wasRunning, reason };
+    },
+    exit() {
+      if (!backgrounded) return { changed: false, resume: false, reason: null };
+      const resume = wasRunning;
+      const exitReason = reason;
+      backgrounded = false;
+      wasRunning = false;
+      reason = null;
+      return { changed: true, resume, reason: exitReason };
+    },
+    get backgrounded() { return backgrounded; },
+    get wasRunning() { return wasRunning; },
+    get reason() { return reason; },
+  };
+}
+
 // ----- src/shell.js -----
 // plain dom shell wrapping the runtime: canvas rendering, keyboard
 // and touch control surfaces translating into declared input frames,
@@ -19459,11 +19797,50 @@ function createShell(root, options = {}) {
   let audioContext = null;
   let nextAudioTime = 0;
   let lastSavedSnapshot = null;
+  // play surface (oz 2027-01-01): minimal fullscreen default,
+  // cockpit toggleable overlay, per-game skin saved-default only,
+  // transparent touch overlay, configurable positions.
+  let playPrefs = loadPlayPrefs(storage);
+  let sessionSkin = null;
+  let sessionLayoutOverrides = null;
+  let editingLayout = false;
+  let saveDirty = false;
+  let cockpitFps = null;
+  let cockpitFrameMs = null;
+  let cockpitUpdatedAt = 0;
+  const backgroundGate = createBackgroundGate();
 
   root.textContent = '';
   const title = shellElement('h1', null, 'corebump');
   const subtitle = shellElement('p', 'corebump-subtitle');
   const canvas = shellElement('canvas', 'corebump-canvas');
+  const stage = shellElement('div', 'corebump-stage');
+  const touchOverlay = shellElement('div', 'corebump-touch-overlay');
+  const cockpit = shellElement('div', 'corebump-cockpit');
+  cockpit.style.display = 'none';
+  const cockpitList = shellElement('ul', 'corebump-cockpit-rows');
+  const cockpitActions = shellElement('div', 'corebump-cockpit-actions');
+  const cockpitStepButton = shellElement('button', null, '⏭ step');
+  const cockpitRewindButton = shellElement('button', null, '⏪ rewind 60q');
+  const cockpitStateButton = shellElement('button', null, '⬢ state');
+  cockpitActions.append(cockpitStepButton, cockpitRewindButton, cockpitStateButton);
+  cockpit.append(cockpitList, cockpitActions);
+  stage.append(canvas, touchOverlay, cockpit);
+  const playBar = shellElement('div', 'corebump-controls corebump-play-bar');
+  const fullscreenButton = shellElement('button', null, '⛶ fullscreen');
+  const cockpitButton = shellElement('button', null, '▭ cockpit');
+  const skinPicker = shellElement('select', 'corebump-skin-picker');
+  for (const skin of PLAY_SKINS) {
+    const option = shellElement('option', null, skin.label);
+    option.value = skin.id;
+    skinPicker.append(option);
+  }
+  const editLayoutButton = shellElement('button', null, '✥ move touch controls');
+  const resetLayoutButton = shellElement('button', null, 'reset layout');
+  const saveGameDefaultButton = shellElement('button', null, 'save skin+layout as default for this game');
+  const clearGameDefaultButton = shellElement('button', null, 'clear this game\'s saved default');
+  const playSurfaceNote = shellElement('span', 'corebump-hint');
+  playBar.append(fullscreenButton, cockpitButton, skinPicker, editLayoutButton, resetLayoutButton, saveGameDefaultButton, clearGameDefaultButton, playSurfaceNote);
   const status = shellElement(
     'p',
     'corebump-status',
@@ -19537,7 +19914,7 @@ function createShell(root, options = {}) {
     }
   }
   const keyboardHint = shellElement('p', 'corebump-hint');
-  const touchGrid = shellElement('div', 'corebump-touch');
+  const touchGrid = touchOverlay; // overlay lives on the stage now
 
   const accuracyPanel = shellElement('section', 'corebump-panel');
   const atlasPanel = shellElement('section', 'corebump-panel');
@@ -19589,7 +19966,7 @@ function createShell(root, options = {}) {
   const registryList = shellElement('ul', 'corebump-registry');
   consolePanel.append(consoleOutput, consoleInput, consoleRun, consoleExport, consoleLogs, registryList);
 
-  root.append(title, subtitle, canvas, status, controls, libraryPanel, keyboardHint, touchGrid, accuracyPanel, atlasPanel, analyzerPanel, consolePanel, assemblyPanel);
+  root.append(title, subtitle, playBar, stage, status, controls, libraryPanel, keyboardHint, accuracyPanel, atlasPanel, analyzerPanel, consolePanel, assemblyPanel);
   const context2d = canvas.getContext('2d');
   const renderCache = { image: null, width: 0, height: 0 };
 
@@ -19667,33 +20044,105 @@ function createShell(root, options = {}) {
     accuracyPanel.append(list);
   }
 
-  function rebuildTouchGrid() {
-    touchGrid.textContent = '';
+  function currentGameDefault() {
+    return runtime?.romHash ? loadGameDefault(storage, runtime.romHash) : null;
+  }
+
+  function refreshPlaySurface() {
+    const gameDefault = currentGameDefault();
+    const skin = resolvePlaySkin({ sessionSkin, gameDefault, prefs: playPrefs });
+    const layout = resolvePlayLayout({
+      descriptor, storage, gameDefault, sessionOverrides: sessionLayoutOverrides,
+    });
+    stage.dataset.skin = skin.skin;
+    stage.dataset.overlayStyle = layout.style;
+    skinPicker.value = skin.skin;
+    cockpit.style.display = playPrefs.cockpit ? '' : 'none';
+    cockpitButton.textContent = playPrefs.cockpit ? '[▭ cockpit]' : '▭ cockpit';
+    editLayoutButton.textContent = editingLayout ? '[✥ moving — drag controls]' : '✥ move touch controls';
+    playSurfaceNote.textContent = `skin: ${skin.skin} (${skin.source}) · layout: ${layout.source}${editingLayout ? ' · drag a control, position saves for this system' : ''}`;
+    touchOverlay.textContent = '';
     touchPressed.clear();
-    for (const row of descriptor.controls.touchLayout) {
-      const rowElement = shellElement('div', 'corebump-touch-row');
-      for (const { field, label: buttonLabel } of row) {
-        const button = shellElement('button', 'corebump-touch-key', buttonLabel);
-        button.type = 'button';
-        const press = (event) => {
-          event.preventDefault();
-          ensureAudio();
-          touchPressed.add(field);
-          button.classList.add('corebump-touch-down');
+    for (const control of layout.controls) {
+      const button = shellElement(
+        'button',
+        `corebump-touch-key corebump-touch-${control.shape}`,
+        control.label,
+      );
+      button.type = 'button';
+      button.dataset.field = control.field;
+      button.style.left = `${control.x}%`;
+      button.style.top = `${control.y}%`;
+      button.style.width = `${control.size ?? 11}%`;
+      button.style.aspectRatio = control.shape === 'pill' ? '2 / 1' : '1 / 1';
+      const press = (event) => {
+        event.preventDefault();
+        if (editingLayout) return;
+        ensureAudio();
+        touchPressed.add(control.field);
+        button.classList.add('corebump-touch-down');
+      };
+      const release = (event) => {
+        event.preventDefault();
+        touchPressed.delete(control.field);
+        button.classList.remove('corebump-touch-down');
+      };
+      button.addEventListener('pointerdown', (event) => {
+        if (!editingLayout) { press(event); return; }
+        event.preventDefault();
+        const rect = stage.getBoundingClientRect();
+        const move = (moveEvent) => {
+          const x = ((moveEvent.clientX - rect.left) / rect.width) * 100;
+          const y = ((moveEvent.clientY - rect.top) / rect.height) * 100;
+          sessionLayoutOverrides = {
+            ...(sessionLayoutOverrides ?? loadLayoutOverrides(storage, descriptor.id)),
+            [control.field]: { x, y },
+          };
+          button.style.left = `${Math.min(96, Math.max(2, x))}%`;
+          button.style.top = `${Math.min(96, Math.max(2, y))}%`;
         };
-        const release = (event) => {
-          event.preventDefault();
-          touchPressed.delete(field);
-          button.classList.remove('corebump-touch-down');
+        const up = () => {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          if (sessionLayoutOverrides) {
+            saveLayoutOverrides(storage, descriptor.id, sessionLayoutOverrides);
+          }
+          refreshPlaySurface();
         };
-        button.addEventListener('pointerdown', press);
-        button.addEventListener('pointerup', release);
-        button.addEventListener('pointerleave', release);
-        button.addEventListener('pointercancel', release);
-        rowElement.append(button);
-      }
-      touchGrid.append(rowElement);
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+      });
+      button.addEventListener('pointerup', release);
+      button.addEventListener('pointerleave', release);
+      button.addEventListener('pointercancel', release);
+      touchOverlay.append(button);
     }
+    updateCockpit(true);
+  }
+
+  function updateCockpit(force = false) {
+    if (!playPrefs.cockpit) return;
+    const now = performance.now();
+    if (!force && now - cockpitUpdatedAt < 250) return;
+    cockpitUpdatedAt = now;
+    const rows = cockpitRows({
+      running: running && !backgroundGate.backgrounded,
+      fps: backgroundGate.backgrounded ? 0 : cockpitFps,
+      quantum: runtime?.getState?.().quantumIndex ?? null,
+      stateHash: runtime ? runtime.stateHash() : null,
+      audioState: audioContext ? audioContext.state : 'off (starts on input)',
+      saveDirty,
+      frameMs: cockpitFrameMs,
+      budgetMs: 8,
+    });
+    cockpitList.textContent = '';
+    for (const row of rows) {
+      cockpitList.append(shellElement('li', null, `${row.glyph} ${row.label}: ${row.value}`));
+    }
+  }
+
+  function rebuildTouchGrid() {
+    refreshPlaySurface();
   }
 
   function applyDescriptor(nextDescriptor) {
@@ -19889,6 +20338,8 @@ function createShell(root, options = {}) {
     }
     render(frame);
     playAudio(frame);
+    saveDirty = true;
+    updateCockpit();
     // persistent-storage pickup on the shell's schedule: every
     // quantum, dirty cartridge ram bytes go to shell storage.
     const handshake = runtime.pickupPersistentStorage();
@@ -19933,6 +20384,9 @@ function createShell(root, options = {}) {
     runtime = nextRuntime;
     romBytes = Uint8Array.from(bytes);
     romName = name ?? `rom${nextDescriptor.mediaExtensions[0]}`;
+    sessionSkin = null;
+    sessionLayoutOverrides = null;
+    saveDirty = false;
     applyDescriptor(nextDescriptor);
     attachToolSession();
     running = true;
@@ -20013,6 +20467,8 @@ function createShell(root, options = {}) {
       persistent: handshake,
     });
     lastSavedSnapshot = snapshot;
+    saveDirty = false;
+    updateCockpit(true);
     if (descriptor.id === FIXTURE_ATLAS_PACK.coreId) {
       const savedValues = FIXTURE_ATLAS_PACK.entries.map((entry) => {
         const reading = readAtlasEntryFromSnapshot(snapshot, entry);
@@ -20065,6 +20521,9 @@ function createShell(root, options = {}) {
     romBytes = record.romBytes;
     romName = record.romName;
     lastSavedSnapshot = record.snapshot;
+    sessionSkin = null;
+    sessionLayoutOverrides = null;
+    saveDirty = false;
     applyDescriptor(nextDescriptor);
     attachToolSession();
     running = true;
@@ -20212,6 +20671,70 @@ function createShell(root, options = {}) {
   });
   renderLibrary();
 
+  fullscreenButton.addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen?.();
+    else stage.requestFullscreen?.();
+  });
+  cockpitButton.addEventListener('click', () => {
+    playPrefs = { ...playPrefs, cockpit: !playPrefs.cockpit };
+    savePlayPrefs(storage, playPrefs);
+    refreshPlaySurface();
+  });
+  skinPicker.addEventListener('change', () => {
+    sessionSkin = skinPicker.value;
+    refreshPlaySurface();
+  });
+  editLayoutButton.addEventListener('click', () => {
+    editingLayout = !editingLayout;
+    refreshPlaySurface();
+  });
+  resetLayoutButton.addEventListener('click', () => {
+    sessionLayoutOverrides = null;
+    clearLayoutOverrides(storage, descriptor.id);
+    refreshPlaySurface();
+  });
+  saveGameDefaultButton.addEventListener('click', () => {
+    if (!runtime?.romHash) { setStatus('load a game first: a saved default belongs to that game only.'); return; }
+    const skin = resolvePlaySkin({ sessionSkin, gameDefault: currentGameDefault(), prefs: playPrefs });
+    saveGameDefault(storage, runtime.romHash, {
+      skin: skin.skin,
+      layoutOverrides: sessionLayoutOverrides ?? loadLayoutOverrides(storage, descriptor.id),
+    });
+    sessionSkin = null;
+    sessionLayoutOverrides = null;
+    refreshPlaySurface();
+    setStatus(`saved skin+layout as the default overlay for ${romName} only. other games keep the system default.`);
+  });
+  clearGameDefaultButton.addEventListener('click', () => {
+    if (!runtime?.romHash) return;
+    clearGameDefault(storage, runtime.romHash);
+    sessionSkin = null;
+    sessionLayoutOverrides = null;
+    refreshPlaySurface();
+  });
+  cockpitStepButton.addEventListener('click', () => {
+    running = false;
+    pauseButton.textContent = 'resume';
+    stepOnce();
+    updateCockpit(true);
+  });
+  cockpitRewindButton.addEventListener('click', () => {
+    if (!toolSession) return;
+    try {
+      const target = Math.max(0, toolSession.quantum() - 60);
+      toolSession.rewind(target);
+      saveDirty = true;
+      setStatus(`rewound to quantum ${target} (checkpoint restore + replay).`);
+    } catch (error) {
+      setStatus(`rewind refused: ${error.message}`);
+    }
+    updateCockpit(true);
+  });
+  cockpitStateButton.addEventListener('click', () => {
+    if (!runtime) return;
+    setStatus(`state: quantum ${runtime.getState().quantumIndex}, hash ${runtime.stateHash()}, rom ${romName ?? 'none'}.`);
+    updateCockpit(true);
+  });
   fixtureButton.addEventListener('click', () => loadFixture(fixturePicker.value));
   zipButton.addEventListener('click', () => {
     const candidate = zipCandidates[Number(zipPicker.value)];
@@ -20290,10 +20813,21 @@ function createShell(root, options = {}) {
   let lastTimestamp = null;
   let accumulator = 0;
   function animationFrame(timestamp) {
+    if (backgroundGate.backgrounded) {
+      // hidden/unfocused: no quanta, no catch-up debt. raf stops
+      // on its own in a hidden tab; this covers visible-but-blurred.
+      lastTimestamp = null;
+      accumulator = 0;
+      requestAnimationFrame(animationFrame);
+      return;
+    }
     if (lastTimestamp === null) lastTimestamp = timestamp;
     accumulator += Math.min(timestamp - lastTimestamp, 250);
     lastTimestamp = timestamp;
     if (running && runtime) {
+      const frameStart = performance.now();
+      cockpitFps = timestamp > 0 && animationFrame.last ? 1000 / Math.max(1, timestamp - animationFrame.last) : cockpitFps;
+      animationFrame.last = timestamp;
       const quantumMs = 1000 / declaration().quantum.hz;
       let quanta = Math.floor(accumulator / quantumMs);
       accumulator -= quanta * quantumMs;
@@ -20306,12 +20840,52 @@ function createShell(root, options = {}) {
           break;
         }
       }
+      cockpitFrameMs = performance.now() - frameStart;
+      updateCockpit();
     } else {
       accumulator = 0;
     }
     requestAnimationFrame(animationFrame);
   }
   requestAnimationFrame(animationFrame);
+
+  function enterBackground(reason) {
+    const result = backgroundGate.enter(reason, running);
+    if (!result.changed) return;
+    accumulator = 0;
+    lastTimestamp = null;
+    cockpitFps = null;
+    keyboardPressed.clear();
+    touchPressed.clear();
+    audioContext?.suspend?.();
+    if (runtime) {
+      setStatus(`paused in background (${reason}): emulation and audio suspended, no cpu burn. ${result.wasRunning ? 'will resume when you return.' : 'was already paused; stays paused.'}`);
+    }
+    updateCockpit(true);
+  }
+  function exitBackground() {
+    const result = backgroundGate.exit();
+    if (!result.changed) return;
+    accumulator = 0;
+    lastTimestamp = null;
+    animationFrame.last = null;
+    if (result.resume && runtime) {
+      running = true;
+      pauseButton.textContent = 'pause';
+      audioContext?.resume?.();
+      nextAudioTime = 0;
+      setStatus(`resumed from background at quantum ${runtime.getState().quantumIndex}; no catch-up burst, time in background did not run.`);
+    }
+    updateCockpit(true);
+  }
+  document.addEventListener?.('visibilitychange', () => {
+    if (document.hidden) enterBackground('tab hidden');
+    else if (document.hasFocus?.() !== false) exitBackground();
+  });
+  window.addEventListener('blur', () => enterBackground('window unfocused'));
+  window.addEventListener('focus', () => {
+    if (!document.hidden) exitBackground();
+  });
 
   applyDescriptor(descriptor);
   updateAtlasPanel();
@@ -20349,6 +20923,32 @@ function createShell(root, options = {}) {
     },
     getDescriptor() {
       return descriptor;
+    },
+    getBackgroundGate() {
+      return {
+        backgrounded: backgroundGate.backgrounded,
+        wasRunning: backgroundGate.wasRunning,
+        reason: backgroundGate.reason,
+      };
+    },
+    getPlaySurface() {
+      const gameDefault = currentGameDefault();
+      return {
+        cockpit: playPrefs.cockpit,
+        skin: resolvePlaySkin({ sessionSkin, gameDefault, prefs: playPrefs }),
+        layout: resolvePlayLayout({ descriptor, storage, gameDefault, sessionOverrides: sessionLayoutOverrides }),
+        editingLayout,
+        saveDirty,
+      };
+    },
+    setCockpit(value) {
+      playPrefs = { ...playPrefs, cockpit: Boolean(value) };
+      savePlayPrefs(storage, playPrefs);
+      refreshPlaySurface();
+    },
+    setSessionSkin(skin) {
+      sessionSkin = skin;
+      refreshPlaySurface();
     },
     getLastSavedSnapshot() {
       return lastSavedSnapshot;
@@ -20412,6 +21012,15 @@ globalThis.corebump = {
   validateAnalyzerReport,
   renderAnalyzerReportText,
   ANALYZER_CORE_IDS,
+  PLAY_SKINS,
+  resolveOverlayLayout,
+  resolvePlaySkin,
+  resolvePlayLayout,
+  cockpitRows,
+  createBackgroundGate,
+  loadPlayPrefs,
+  saveGameDefault,
+  loadGameDefault,
   FIXTURE_ROM_BYTES,
   GAMEBOY_FIXTURE_ROM_BYTES,
   NES_FIXTURE_ROM_BYTES,

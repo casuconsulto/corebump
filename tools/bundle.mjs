@@ -52,6 +52,7 @@ export const BUNDLE_FILES = [
   'src/zip-ingest.js',
   'src/dir-library.js',
   'src/analyzer.js',
+  'src/play-surface.js',
   'src/shell.js',
 ];
 
@@ -128,6 +129,15 @@ globalThis.corebump = {
   validateAnalyzerReport,
   renderAnalyzerReportText,
   ANALYZER_CORE_IDS,
+  PLAY_SKINS,
+  resolveOverlayLayout,
+  resolvePlaySkin,
+  resolvePlayLayout,
+  cockpitRows,
+  createBackgroundGate,
+  loadPlayPrefs,
+  saveGameDefault,
+  loadGameDefault,
   FIXTURE_ROM_BYTES,
   GAMEBOY_FIXTURE_ROM_BYTES,
   NES_FIXTURE_ROM_BYTES,
@@ -181,12 +191,24 @@ if (typeof document !== 'undefined') {
 <title>corebump — chip-8, game boy, nes, and snes</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 1rem; background: #161a1f; color: #e8f0e8; }
-  .corebump-canvas { width: min(92vw, 640px); aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; border: 2px solid #e8f0e8; }
-  .corebump-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; }
-  .corebump-touch { display: flex; flex-direction: column; gap: 0.4rem; margin: 0.75rem 0; }
-  .corebump-touch-row { display: flex; gap: 0.4rem; }
-  .corebump-touch-key { min-width: 3.5rem; height: 3.5rem; padding: 0 0.75rem; font-size: 1.1rem; touch-action: none; }
-  .corebump-touch-down { outline: 3px solid #e8f0e8; }
+  .corebump-stage { position: relative; width: min(96vw, 900px); background: #000; }
+  .corebump-stage:fullscreen { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+  .corebump-canvas { width: 100%; height: auto; max-height: 100%; aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; display: block; }
+  .corebump-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; align-items: center; }
+  .corebump-touch-overlay { position: absolute; inset: 0; pointer-events: none; }
+  .corebump-touch-key { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; touch-action: none; background: rgba(16,20,24,0.32); color: #e8f0e8; border: 2px solid rgba(232,240,232,0.75); font-size: clamp(0.65rem, 2vw, 1rem); padding: 0; }
+  .corebump-touch-round { border-radius: 50%; }
+  .corebump-touch-pill { border-radius: 999px; }
+  .corebump-touch-key { border-radius: 12%; }
+  .corebump-touch-dpad { border-radius: 18%; }
+  .corebump-stage[data-skin="ghost"] .corebump-touch-key { background: transparent; border-style: dashed; }
+  .corebump-stage[data-skin="solid"] .corebump-touch-key { background: rgba(16,20,24,0.88); }
+  .corebump-stage[data-overlay-style="handheld"] .corebump-touch-round { border-width: 3px; }
+  .corebump-stage[data-overlay-style="diamond-pad"] .corebump-touch-round { border-style: double; border-width: 4px; }
+  .corebump-touch-down { outline: 3px solid #e8f0e8; background: rgba(232,240,232,0.45); }
+  .corebump-cockpit { position: absolute; top: 0.5rem; left: 0.5rem; background: rgba(10,13,16,0.82); border: 1px solid #e8f0e8; padding: 0.4rem 0.6rem; font-family: ui-monospace, monospace; font-size: 0.8rem; pointer-events: auto; }
+  .corebump-cockpit-rows { list-style: none; margin: 0; padding: 0; }
+  .corebump-cockpit-actions { display: flex; gap: 0.35rem; margin-top: 0.4rem; }
   .corebump-panel { max-width: 60rem; }
   .corebump-console-output { white-space: pre-wrap; max-height: 16rem; overflow: auto; background: #101418; padding: 0.5rem; }
   .corebump-console-input { width: min(92vw, 40rem); }
