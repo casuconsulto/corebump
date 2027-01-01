@@ -1,7 +1,7 @@
 // game boy platform tests: declared input subset, determinism,
 // snapshot/restore, replay with mutators and persistent pickups,
 // shell-owned persistent storage save/resume, and the offline bundle
-// running both cores headless.
+// running the cores headless.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -258,7 +258,7 @@ test('persistent handshake: shell-owned storage save, reopen, resume', () => {
   assert.equal(fresh.persistentStorageHandshake().dirty, false);
 });
 
-test('offline bundle includes both cores and both fixtures, headless', () => {
+test('offline bundle includes the cores and fixtures, headless', () => {
   const html = readFileSync(join(rootDir, 'dist', 'corebump.html'), 'utf8');
   assert.equal(html, buildBundleText(rootDir), 'dist matches a fresh bundle build');
   for (const marker of [
@@ -267,7 +267,7 @@ test('offline bundle includes both cores and both fixtures, headless', () => {
     'class Chip8Core',
     'class GameboyCore',
     'GAMEBOY_FIXTURE_ROM_BYTES',
-    'drag a .ch8 or .gb rom in',
+    'rom in, or load a bundled fixture rom',
     'bundled game boy fixture',
     'bundled chip-8 fixture',
   ]) {
@@ -279,8 +279,8 @@ test('offline bundle includes both cores and both fixtures, headless', () => {
   vm.createContext(sandbox);
   vm.runInContext(scriptMatch[1], sandbox);
   assert.equal(typeof sandbox.corebump.GameboyCore, 'function');
-  assert.equal(sandbox.corebump.CORE_REGISTRY.length, 2);
-  assert.equal(sandbox.corebump.BUNDLED_FIXTURES.length, 2);
+  assert.equal(sandbox.corebump.CORE_REGISTRY.length, 3);
+  assert.equal(sandbox.corebump.BUNDLED_FIXTURES.length, 3);
   assert.deepEqual(
     [...sandbox.corebump.GAMEBOY_FIXTURE_ROM_BYTES],
     [...GAMEBOY_FIXTURE_ROM_BYTES],
@@ -337,11 +337,12 @@ test('offline bundle includes both cores and both fixtures, headless', () => {
   }
 });
 
-test('bundled fixture picker offers both hand-authored fixtures', () => {
-  assert.equal(BUNDLED_FIXTURES.length, 2);
+test('bundled fixture picker offers the hand-authored fixtures', () => {
+  assert.equal(BUNDLED_FIXTURES.length, 3);
   const byCore = Object.fromEntries(BUNDLED_FIXTURES.map((fixture) => [fixture.coreId, fixture]));
   assert.equal(byCore['corebump.chip8'].name, 'fixture.ch8');
   assert.equal(byCore['corebump.gameboy'].name, 'fixture.gb');
+  assert.equal(byCore['corebump.nes'].name, 'fixture.nes');
   for (const fixture of BUNDLED_FIXTURES) {
     assert.ok(fixture.id && fixture.label && fixture.bytes.length > 0);
   }

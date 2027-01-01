@@ -35,9 +35,12 @@ test('offline bundle contains core, runtime, shell, fixture, and atlas', () => {
     'FIXTURE_ROM_BYTES',
     'GAMEBOY_FIXTURE_ROM_BYTES',
     'class GameboyCore',
+    'corebump.nes',
+    'class NesCore',
+    'NES_FIXTURE_ROM_BYTES',
     'FIXTURE_ATLAS_PACK',
     'corebump-root',
-    'drag a .ch8 or .gb rom in',
+    'rom in, or load a bundled fixture rom',
     'save to local storage',
     'resume saved session',
   ]) {

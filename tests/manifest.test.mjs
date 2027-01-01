@@ -155,7 +155,7 @@ test('game boy manifest provenance: two-team, spec commit, similarity done', () 
   assert.equal(provenance.logHash.length, 64);
 });
 
-test('manifest check mode passes on both committed manifests', () => {
+test('manifest check mode passes on all committed manifests', () => {
   for (const { path, manifest } of generateManifests(rootDir)) {
     const committedText = readFileSync(join(rootDir, path), 'utf8');
     assert.deepEqual(checkManifestText(rootDir, committedText, manifest), {
