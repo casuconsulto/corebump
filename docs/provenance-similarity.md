@@ -277,3 +277,71 @@ reading:
   "provably uninfluenced".
 - repeat per first-party core before any release claim, per
   roadmap.
+
+# clean-room similarity check — snes core, slice 7
+
+run 2027-01-01, after implementation, same method as the checks
+above. reference code was fetched (shallow clones) to a scratch
+directory outside this repo for automated token comparison only;
+no reference code was read by the implementer. subject:
+`src/snes-core.js` plus `src/snes-state-schema.js` (33,041 tokens
+combined; the state schema is part of the snes manifest
+component, so it is checked with the core).
+
+## references compared
+
+four public javascript/typescript snes implementations, core
+files each (tests, demos, web shells, and build config excluded):
+
+- deepneko/jssnes (commit `9503078`) — `src/` javascript core
+  (15 files, 82,818 tokens)
+- raddad772/jsmoo (commit `359d18e`) — the `snes/` javascript
+  core of the multi-system emulator (12 files, 45,611 tokens)
+- lrusso/SuperNintendo (commit `6601371`) — javascript core
+  (3 files, 16,647 tokens)
+- hkamran/Hoosnes (commit `4483066`) — `src/` typescript core
+  (74 files, 72,194 tokens)
+
+## results
+
+| reference | raw 8-gram jaccard | raw shared 8-grams | longest raw run | abstract jaccard | exact shared lines |
+|---|---|---|---|---|---|
+| deepneko/jssnes | 0.0026 | 206 | 64 | 0.1031 | 18 |
+| raddad772/jsmoo | 0.0004 | 23 | 15 | 0.0614 | 2 |
+| lrusso/SuperNintendo | 0.0000 | 0 | 6 | 0.0098 | 1 |
+| hkamran/Hoosnes | 0.0002 | 18 | 16 | 0.0446 | 6 |
+
+reading:
+
+- raw similarity is near zero against all four (jaccard at most
+  0.0026). shared 8-grams are dominated by register-address
+  constants and memory-map dispatch shapes the machine
+  definition forces.
+- the longest raw run (64 tokens, vs deepneko/jssnes) is the
+  dsp envelope rate-period table (`0, 2048, 1536, 1280, ... 1`),
+  a hardware constant table from the behavioral spec, identical
+  in any implementation that writes it as a number row. the
+  remaining longest runs are 6-16 tokens, idiom-length fragments.
+- exact shared lines are dispatch headers, trivial returns, and
+  table rows; none carries implementation content beyond the
+  machine definition.
+- abstract jaccard (0.010-0.103) is the same-machine floor seen
+  in prior checks, scaled by a bigger machine: 256+256 opcodes,
+  a memory map with named regions, rate/priority tables.
+  longest abstract runs (15-162 tokens) are those tables.
+- no concerning matches. nothing here suggests copied code or
+  carried-over structure beyond what the machine definition
+  dictates.
+
+## limits, stated plainly
+
+- four references is a sample, not the space of all snes
+  implementations. a match against an uncompared implementation
+  would not be caught by this check.
+- token metrics catch textual/structural copying, not influence.
+  the standing disclosure stands: two-team ensures process
+  separation, not memory separation; the claim remains "built
+  under formal clean-room process with disclosed tooling", not
+  "provably uninfluenced".
+- repeat per first-party core before any release claim, per
+  roadmap.

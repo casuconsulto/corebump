@@ -311,8 +311,12 @@ test('snes manifest: fields, two ports, mappings, accuracy caps, permissions, pr
   assert.match(manifest.provenance.modelInvolvement, /Muse Spark/);
   assert.match(manifest.signature.mechanism, /content-hash/);
   const capabilities = JSON.stringify(manifest.capabilities);
-  for (const name of ['lorom', 'hirom', 'exhirom', 'super-fx', 'sa-1']) {
+  for (const name of ['mapping-lorom', 'mapping-hirom', 'mapping-exhirom']) {
     assert.ok(capabilities.includes(name), `capability ${name}`);
+  }
+  const whole = JSON.stringify(manifest);
+  for (const name of ['super-fx', 'sa-1', 'cx4', 's-dd1', 'spc7110', 'obc1']) {
+    assert.ok(whole.includes(name), `declared absent ${name}`);
   }
 });
 

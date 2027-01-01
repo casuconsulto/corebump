@@ -646,10 +646,15 @@
     "regime": "formal two-team clean-room",
     "similarityCheck": {
       "doc": "docs/provenance-similarity.md",
-      "references": [],
-      "result": "pending at seed creation; updated with the slice 7 check before any release claim",
+      "references": [
+        "deepneko/jssnes 9503078",
+        "raddad772/jsmoo 359d18e",
+        "lrusso/SuperNintendo 6601371",
+        "hkamran/Hoosnes 4483066"
+      ],
+      "result": "raw 8-gram jaccard at most 0.0026; longest raw run 64 tokens (dsp envelope rate table, hardware constant); no concerning matches",
       "run": "2027-01-01",
-      "status": "pending"
+      "status": "complete"
     },
     "sources": [
       "reader-side snes (ntsc) behavioral spec version 1 (commit eb2d45d)",
@@ -659,10 +664,10 @@
       "command": "node --test",
       "fail": 0,
       "note": "counts recorded at manifest generation time for slice 7; rerun the command for current evidence",
-      "pass": 194,
-      "tests": 194
+      "pass": 241,
+      "tests": 241
     },
-    "logHash": "dcfb6717bf85b0292b9c31c48d034ae945057f2d127ebc484c03cde0f659126a"
+    "logHash": "01739f8ff9f885d85fbb48cc175a3c15a55f0a626e99e107ea2848aad2425a15"
   },
   "license": {
     "declared": "mpl-2.0 base + network clause + copyleft-list ratchet",
@@ -675,6 +680,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "6c6bf3859b184a2a6f198370346e7773a4fad6763a7bda25e9963888ab21a053"
+    "value": "224ce2ffa88a512091184d4d2bf1f62d868553da121453671ca4ceb40e33c47d"
   }
 }

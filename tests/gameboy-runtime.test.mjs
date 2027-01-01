@@ -267,7 +267,7 @@ test('offline bundle includes the cores and fixtures, headless', () => {
     'class Chip8Core',
     'class GameboyCore',
     'GAMEBOY_FIXTURE_ROM_BYTES',
-    'rom in, or load a bundled fixture rom',
+    'rom in, or load a bundled fixture, homebrew game, or test rom',
     'bundled game boy fixture',
     'bundled chip-8 fixture',
   ]) {

@@ -642,11 +642,11 @@ test('joypad: auto-read, manual serial, strobe, tail ones, undeclared refused', 
     'dpad.up': true, 'face.1': true, 'face.5': true, 'bumper.left': true,
     'stick.left.x': 0.5, start: true, select: false,
   });
-  assert.equal(translated['dpad.up'], true);
-  assert.equal(translated['button.a'], true);
-  assert.equal(translated['bumper.l'], true);
-  assert.equal(translated.start, true);
-  assert.ok(!('face.5' in translated));
+  assert.equal(translated['port1.dpad.up'], 1);
+  assert.equal(translated['port1.button.a'], 1);
+  assert.equal(translated['port1.bumper.l'], 1);
+  assert.equal(translated['port1.start'], 1);
+  assert.ok(!('port1.face.5' in translated));
 });
 
 // ---- ppu scenes via snapshot state placement ---------------------

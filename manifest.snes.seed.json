@@ -35,10 +35,15 @@
     "regime": "formal two-team clean-room",
     "similarityCheck": {
       "doc": "docs/provenance-similarity.md",
-      "references": [],
-      "result": "pending at seed creation; updated with the slice 7 check before any release claim",
+      "references": [
+        "deepneko/jssnes 9503078",
+        "raddad772/jsmoo 359d18e",
+        "lrusso/SuperNintendo 6601371",
+        "hkamran/Hoosnes 4483066"
+      ],
+      "result": "raw 8-gram jaccard at most 0.0026; longest raw run 64 tokens (dsp envelope rate table, hardware constant); no concerning matches",
       "run": "2027-01-01",
-      "status": "pending"
+      "status": "complete"
     },
     "sources": [
       "reader-side snes (ntsc) behavioral spec version 1 (commit eb2d45d)",
@@ -48,8 +53,8 @@
       "command": "node --test",
       "fail": 0,
       "note": "counts recorded at manifest generation time for slice 7; rerun the command for current evidence",
-      "pass": 194,
-      "tests": 194
+      "pass": 241,
+      "tests": 241
     }
   },
   "registryReviewState": "unreviewed",

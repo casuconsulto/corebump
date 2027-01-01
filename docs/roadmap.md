@@ -221,7 +221,20 @@ slice 2 if capacity allows, roster order still nes before snes.
   pack, accuracy push toward test-verified.
 - not in slice: every mapper ever made; order by verification.
 
-## slice 7 — snes core
+## slice 7 — snes core (landed)
+
+landed 2027-01-01: reader spec `eb2d45d`, implementer core with
+65816, ppu bg modes 0-7/sprites/windows/color math, dma/hdma,
+spc700 + s-dsp, lorom/hirom/exhirom, enhancement chips and pal
+refused by name, two input ports served from the eight-button
+base pad by name, battery sram handshake, 241/241 tests (194
+baseline + snes core/runtime + concurrent pack/runner suites),
+derived accuracy tier self-reported (27 areas, five
+test-verified), similarity check vs four public javascript snes
+implementations recorded in `docs/provenance-similarity.md`.
+details, declared simplifications, and spec defects found:
+`docs/snes.md`. owed residue: real-browser eyeball. stretch
+(enhancement chip, spc700 depth) not attempted.
 
 - blockers: core blockers for snes, base machine first;
   enhancement chips as later optional capabilities, declared
