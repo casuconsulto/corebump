@@ -1312,7 +1312,9 @@ export class SnesCore {
       case 0x213e:
         return (ppu.stat77Flags << 6) | 1;
       case 0x213f: {
-        const value = (state.fieldParity << 7) | 0x10 | 3;
+        // stat78 bit 4: 0 = ntsc, 1 = pal. this core is ntsc-only
+        // (pal cartridges refused at load), so bit 4 reads 0.
+        const value = (state.fieldParity << 7) | 3;
         if (sideEffects) {
           ppu.latchPhase = false;
           ppu.ophctPhase = false;

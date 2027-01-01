@@ -547,7 +547,7 @@ export const SNES_ACCURACY_AREAS = [
   {
     id: 'ppu-registers',
     label: 'self-reported',
-    evidence: 'tests/snes-core.test.mjs checks vram port increment amounts and after-high/after-low selection, prefetch refill on vmadd write and increment-triggering read, oam pair-latch writes and deferred address reload, cgram latch commit and increment, the shared scroll/mode-7 write latch reset by $213f reads, ophct/opvct latching via $2137, mpy product reads, and stat77/stat78 version and flag bits.',
+    evidence: 'tests/snes-core.test.mjs checks vram port increment amounts and after-high/after-low selection, prefetch refill on vmadd write and increment-triggering read, oam pair-latch writes and deferred address reload, cgram latch commit and increment, the shared scroll/mode-7 write latch reset by $213f reads, ophct/opvct latching via $2137, mpy product reads, stat77/stat78 version and flag bits, and tests/snes-visual.test.mjs stat78 region bit reading ntsc (0) with a synthetic region-branch program painting the ntsc backdrop across frames, pal headers refused by name, plus a synthetic boot sequence (dma tile/tilemap/cgram upload, nmi, auto-joy, spc ipl signature) rendering stable frames. real-cartridge boot remains unproven beyond fixture/synthetic evidence (oz report 2027-01-01).',
     knownFailures: ['vram/oam/cgram writes during active display are accepted and apply next line; hardware corruption/blocking unmodeled', 'vmain address remapping modes 1-3 are declared unimplemented: the bits are stored and ignored, recorded here rather than silently (spec gap)', 'counter latch model and hblank position are declared model values'],
   },
   {

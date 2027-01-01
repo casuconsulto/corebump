@@ -827,7 +827,9 @@ read 0 where readable.
   sprites on a line, time = more than 34 sprite tiles — model
   counts, see sprites), bits 3-0 ppu1 version, declared value 1.
 - `$213f` stat78 (read): bit 7 interlace field parity, bit 6
-  external latch flag (declared 0), bit 4 ntsc (1), bits 3-0 ppu2
+  external latch flag (declared 0), bit 4 region (0 = ntsc,
+  1 = pal; this core is ntsc-only so it reads 0 — reader defect
+  corrected 2027-01-01, originally inverted), bits 3-0 ppu2
   version, declared value 3. reading `$213f` resets the scroll/
   mode7 write latch and the counter read latches (declared rule).
 - `$2134`-`$2136` mpyl/mpym/mpyh (read): signed 24-bit product of

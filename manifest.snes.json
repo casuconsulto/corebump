@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "264c3608970cb1ac3656d6ccc9c6640cb6fafed9e46656533aaf26f59159a681",
+  "contentHash": "a7f7fe1e7eeeb3ba03e3fab5877e748c2cb152ec5571707e3aff69976935ec69",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -412,7 +412,7 @@
       {
         "id": "ppu-registers",
         "label": "self-reported",
-        "evidence": "tests/snes-core.test.mjs checks vram port increment amounts and after-high/after-low selection, prefetch refill on vmadd write and increment-triggering read, oam pair-latch writes and deferred address reload, cgram latch commit and increment, the shared scroll/mode-7 write latch reset by $213f reads, ophct/opvct latching via $2137, mpy product reads, and stat77/stat78 version and flag bits.",
+        "evidence": "tests/snes-core.test.mjs checks vram port increment amounts and after-high/after-low selection, prefetch refill on vmadd write and increment-triggering read, oam pair-latch writes and deferred address reload, cgram latch commit and increment, the shared scroll/mode-7 write latch reset by $213f reads, ophct/opvct latching via $2137, mpy product reads, stat77/stat78 version and flag bits, and tests/snes-visual.test.mjs stat78 region bit reading ntsc (0) with a synthetic region-branch program painting the ntsc backdrop across frames, pal headers refused by name, plus a synthetic boot sequence (dma tile/tilemap/cgram upload, nmi, auto-joy, spc ipl signature) rendering stable frames. real-cartridge boot remains unproven beyond fixture/synthetic evidence (oz report 2027-01-01).",
         "knownFailures": [
           "vram/oam/cgram writes during active display are accepted and apply next line; hardware corruption/blocking unmodeled",
           "vmain address remapping modes 1-3 are declared unimplemented: the bits are stored and ignored, recorded here rather than silently (spec gap)",
@@ -680,6 +680,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "da5a9e32afc15c04ca39a266564b7c1eb1f03cde3488c7a1cdd0f80b8622353e"
+    "value": "0feafed6fd63ef7eb59c17f2237e4ac704f96c605b9d02f97d05e40d4e8d6577"
   }
 }
