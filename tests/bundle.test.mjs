@@ -97,5 +97,5 @@ test('stage scales to space and scheduler preserves audio debt', () => {
   const html = readFileSync(bundlePath, 'utf8');
   assert.match(html, /stage\.style\.width = `min\(100%, 900px, calc\(78vh/);
   assert.match(html, /AUDIO_CUSHION_SECONDS = 0\.15/);
-  assert.match(html, /accumulator = Math\.min\(accumulator \+ \(quanta - index - 1\) \* quantumMs, 100\)/);
+  assert.match(html, /accumulator = Math\.min\(accumulator \+ \(quanta - index - 1\) \* quantumMs, 250\)/);
 });

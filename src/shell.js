@@ -209,6 +209,26 @@ export function createGameKeyHandler({ getKeyboard, isSessionLoaded, pressed, on
   };
 }
 
+// quantum planning (oz 2027-01-01 scroll-end interrupt): a main-
+// thread stall at scroll end (layout/paint of newly visible
+// content-visibility entries) delays raf; the old code subtracted
+// ALL due quanta from the accumulator, then capped the run at 5 —
+// debt beyond the cap was silently dropped, dropped quanta are
+// dropped audio, cushion drained, reprime gap = brief interrupt.
+// plan preserves unrun debt (capped) for following rafs: catch-up
+// renders last quantum only, sim+audio continuous.
+export function planQuanta({
+  accumulatorMs, quantumMs, maxQuanta = 5, debtCapMs = 250,
+} = {}) {
+  const due = Math.floor(accumulatorMs / quantumMs);
+  const run = Math.min(due, maxQuanta);
+  const remainderMs = Math.min(
+    accumulatorMs - run * quantumMs,
+    debtCapMs,
+  );
+  return { run, remainderMs, droppedMs: accumulatorMs - run * quantumMs - remainderMs };
+}
+
 export function createTouchKeypadState() {
   const state = {
     mask: 0,
@@ -409,6 +429,11 @@ export function createShell(root, options = {}) {
   // battery / sustained over-budget quanta, render every other
   // quantum, labeled in cockpit as perf mode.
   let stageVisible = true;
+  // scrolling (oz 2027-01-01 scroll-end interrupt): while page
+  // scrolls and briefly after, canvas render yields to scroll
+  // layout/paint; sim+audio never yield. passive listener only
+  // stamps a deadline — no layout reads, no dom work per event.
+  let scrollingUntil = 0;
   let onBattery = false;
   let renderSkip = 1;
   let quantaSinceRender = 0;
@@ -1356,7 +1381,7 @@ export function createShell(root, options = {}) {
       renderConsolePlacement(true);
       return null;
     }
-    if (renderFrame && stageVisible) render(frame);
+    if (renderFrame && stageVisible && performance.now() >= scrollingUntil) render(frame);
     playAudio(frame);
     saveDirty = true;
     if (playPrefs.cockpit) updateCockpit();
@@ -1920,9 +1945,9 @@ export function createShell(root, options = {}) {
       cockpitFps = timestamp > 0 && animationFrame.last ? 1000 / Math.max(1, timestamp - animationFrame.last) : cockpitFps;
       animationFrame.last = timestamp;
       const quantumMs = 1000 / declaration().quantum.hz;
-      let quanta = Math.floor(accumulator / quantumMs);
-      accumulator -= quanta * quantumMs;
-      quanta = Math.min(quanta, 5);
+      const plan = planQuanta({ accumulatorMs: accumulator, quantumMs });
+      const quanta = plan.run;
+      accumulator = plan.remainderMs;
       const deadline = performance.now() + 8;
       for (let index = 0; index < quanta; index += 1) {
         quantaSinceRender += 1;
@@ -1935,7 +1960,7 @@ export function createShell(root, options = {}) {
           // budget spent: keep remaining quantum debt for next raf
           // (capped) instead of dropping it — dropped quanta are
           // dropped audio, periodic underrun (oz 2027-01-01).
-          accumulator = Math.min(accumulator + (quanta - index - 1) * quantumMs, 100);
+          accumulator = Math.min(accumulator + (quanta - index - 1) * quantumMs, 250);
           break;
         }
       }
@@ -1950,6 +1975,9 @@ export function createShell(root, options = {}) {
     requestAnimationFrame(animationFrame);
   }
   requestAnimationFrame(animationFrame);
+  window.addEventListener?.('scroll', () => {
+    scrollingUntil = performance.now() + 120;
+  }, { passive: true, capture: true });
   if (typeof IntersectionObserver !== 'undefined') {
     new IntersectionObserver((entries) => {
       stageVisible = entries.some((entry) => entry.isIntersecting);
