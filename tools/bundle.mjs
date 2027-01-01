@@ -24,12 +24,15 @@ export const BUNDLE_FILES = [
   'src/chip8-core.js',
   'src/gameboy-state-schema.js',
   'src/gameboy-core.js',
+  'src/nes-state-schema.js',
+  'src/nes-core.js',
   'src/cores.js',
   'src/runtime.js',
   'src/netplay.js',
   'src/link.js',
   'fixtures/fixture-rom.js',
   'fixtures/gameboy-fixture-rom.js',
+  'fixtures/nes-fixture-rom.js',
   'src/atlas.js',
   'src/atlas-layers.js',
   'src/assembly.js',
@@ -67,6 +70,7 @@ export function buildBundleText(rootDir) {
 globalThis.corebump = {
   Chip8Core,
   GameboyCore,
+  NesCore,
   Runtime,
   NetplaySession,
   LinkSession,
@@ -97,11 +101,14 @@ globalThis.corebump = {
   importSuitePack,
   chip8Declaration,
   gameboyDeclaration,
+  nesDeclaration,
   CORE_REGISTRY,
   DEFAULT_ASSEMBLY_PROFILE,
   BUNDLED_FIXTURES,
   FIXTURE_ROM_BYTES,
   GAMEBOY_FIXTURE_ROM_BYTES,
+  NES_FIXTURE_ROM_BYTES,
+  NES_MAPPER_FIXTURE_BYTES,
   FIXTURE_ATLAS_PACK,
   saveSessionToStorage,
   loadSessionFromStorage,
@@ -147,7 +154,7 @@ if (typeof document !== 'undefined') {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>corebump — chip-8 and game boy</title>
+<title>corebump — chip-8, game boy, and nes</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 1rem; background: #161a1f; color: #e8f0e8; }
   .corebump-canvas { width: min(92vw, 640px); aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; border: 2px solid #e8f0e8; }

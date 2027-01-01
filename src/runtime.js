@@ -210,14 +210,17 @@ export class Runtime {
 
   // mutator actions apply at the current quantum boundary and are
   // recorded in the event log, so replay and netplay honesty survives
-  // poking. supported actions: poke-register, poke-memory, for cores
-  // that declare the mutator capability.
+  // poking. supported actions: poke-register, poke-memory, and reset
+  // (a recorded reset event at the boundary), for cores that declare
+  // the corresponding mutator capability.
   applyMutator(action) {
     const quantum = this.core.getState().quantumIndex;
     if (action.type === 'poke-register' && typeof this.core.pokeRegister === 'function') {
       this.core.pokeRegister(action.index, action.value);
     } else if (action.type === 'poke-memory' && typeof this.core.pokeMemory === 'function') {
       this.core.pokeMemory(action.address, action.value);
+    } else if (action.type === 'reset' && typeof this.core.reset === 'function') {
+      this.core.reset();
     } else {
       throw runtimeError('bad-mutator', `unknown mutator action: ${action.type}`);
     }

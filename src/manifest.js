@@ -95,6 +95,19 @@ export function buildManifest({
       manifestHash: declaration.inputPorts[0].manifestHash,
       sampling: declaration.inputPorts[0].sampling,
       frameRule: 'frames encode only the declared fields, packed bits in canonical declaration order; no unused fields are carried',
+      ...(declaration.inputPorts.length > 1
+        ? {
+          ports: declaration.inputPorts.map((port) => ({
+            id: port.id,
+            extension: port.extension,
+            fields: port.fields,
+            manifestHash: port.manifestHash,
+            frameFieldPrefix: port.frameFieldPrefix ?? null,
+            sampling: port.sampling,
+          })),
+          frame: declaration.inputFrame ?? null,
+        }
+        : {}),
     },
     stateSchema: {
       id: stateSchema.id,

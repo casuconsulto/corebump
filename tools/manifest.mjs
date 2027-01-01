@@ -12,6 +12,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { gameboyDeclaration } from '../src/gameboy-core.js';
 import { GAMEBOY_STATE_SCHEMA } from '../src/gameboy-state-schema.js';
+import { nesDeclaration } from '../src/nes-core.js';
+import { NES_STATE_SCHEMA } from '../src/nes-state-schema.js';
 import { buildManifest, checkManifest } from '../src/manifest.js';
 
 // the core component's content files: what the content hash covers
@@ -35,6 +37,14 @@ export const GAMEBOY_MANIFEST_CONTENT_FILES = [
   'src/link.js',
 ];
 
+export const NES_MANIFEST_CONTENT_FILES = [
+  'src/hash.js',
+  'src/input.js',
+  'src/accuracy.js',
+  'src/nes-state-schema.js',
+  'src/nes-core.js',
+];
+
 export const MANIFEST_SETS = [
   {
     coreId: 'corebump.chip8',
@@ -47,6 +57,12 @@ export const MANIFEST_SETS = [
     seedPath: 'manifest.gameboy.seed.json',
     manifestPath: 'manifest.gameboy.json',
     contentFiles: GAMEBOY_MANIFEST_CONTENT_FILES,
+  },
+  {
+    coreId: 'corebump.nes',
+    seedPath: 'manifest.nes.seed.json',
+    manifestPath: 'manifest.nes.json',
+    contentFiles: NES_MANIFEST_CONTENT_FILES,
   },
 ];
 
@@ -76,10 +92,22 @@ export function generateGameboyManifest(rootDir) {
   });
 }
 
+export function generateNesManifest(rootDir) {
+  const seed = JSON.parse(readFileSync(join(rootDir, 'manifest.nes.seed.json'), 'utf8'));
+  return buildManifest({
+    seed,
+    contentFiles: readContentFiles(rootDir, NES_MANIFEST_CONTENT_FILES),
+    declaration: nesDeclaration(),
+    stateSchema: NES_STATE_SCHEMA,
+    stateSchemaPublishedAt: 'docs/nes-state-schema.md and src/nes-state-schema.js',
+  });
+}
+
 export function generateManifests(rootDir) {
   return [
     { path: 'manifest.json', manifest: generateManifest(rootDir) },
     { path: 'manifest.gameboy.json', manifest: generateGameboyManifest(rootDir) },
+    { path: 'manifest.nes.json', manifest: generateNesManifest(rootDir) },
   ];
 }
 
@@ -112,7 +140,7 @@ if (isMain) {
       }
     }
     if (failed) process.exit(1);
-    console.log('manifest check passed: manifest.json and manifest.gameboy.json match the generated manifests');
+    console.log('manifest check passed: manifest.json, manifest.gameboy.json, and manifest.nes.json match the generated manifests');
   } else if (process.argv.includes('--write')) {
     for (const { path, manifest } of generateManifests(rootDir)) {
       writeFileSync(join(rootDir, path), manifestText(manifest));

@@ -31,6 +31,7 @@ import { Runtime } from './runtime.js';
 import { ToolSession, createDevConsole } from './tools.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
+import { NES_FIXTURE_ROM_BYTES } from '../fixtures/nes-fixture-rom.js';
 
 // legacy chip-8 control-surface exports, kept for existing callers.
 // the generic shell reads the same mappings from descriptor data.
@@ -110,6 +111,13 @@ export const BUNDLED_FIXTURES = [
     name: 'fixture.gb',
     label: 'bundled game boy fixture (banking, sprite, tone; arrows + x/z)',
     bytes: GAMEBOY_FIXTURE_ROM_BYTES,
+  },
+  {
+    id: 'corebump.fixture.nes',
+    coreId: 'corebump.nes',
+    name: 'fixture.nes',
+    label: 'bundled nes fixture (background, sprite, tone, battery ram; arrows + x/z)',
+    bytes: NES_FIXTURE_ROM_BYTES,
   },
 ];
 
@@ -228,7 +236,7 @@ export function createShell(root, options = {}) {
   const status = shellElement(
     'p',
     'corebump-status',
-    'drag a .ch8 or .gb rom in, or load a bundled fixture rom.',
+    `drag a ${CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions).join(' or ')} rom in, or load a bundled fixture rom.`,
   );
   const controls = shellElement('div', 'corebump-controls');
   const fileInput = shellElement('input');
@@ -424,10 +432,16 @@ export function createShell(root, options = {}) {
     const channels = frame.audio.channels ?? 1;
     const frames = Math.floor(frame.audio.samples.length / channels);
     const buffer = audioContext.createBuffer(channels, frames, frame.audio.sampleRate);
+    // declared sample formats convert generically: float samples are
+    // already centered; int16-unipolar samples center around half
+    // scale so the dc offset does not pin the output.
+    const convert = frame.audio.sampleFormat === 'int16-unipolar'
+      ? (sample) => (sample / 32767) * 2 - 1
+      : (sample) => sample;
     for (let channel = 0; channel < channels; channel += 1) {
       const data = new Float32Array(frames);
       for (let index = 0; index < frames; index += 1) {
-        data[index] = frame.audio.samples[index * channels + channel];
+        data[index] = convert(frame.audio.samples[index * channels + channel]);
       }
       buffer.copyToChannel(data, channel);
     }

@@ -15,7 +15,17 @@ import {
   GameboyCore,
   gameboyDeclaration,
 } from './gameboy-core.js';
-import { CHIP8_INPUT_MANIFEST, GAMEBOY_INPUT_MANIFEST } from './input.js';
+import {
+  NES_CORE_ID,
+  NES_CORE_VERSION,
+  NesCore,
+  nesDeclaration,
+} from './nes-core.js';
+import {
+  CHIP8_INPUT_MANIFEST,
+  GAMEBOY_INPUT_MANIFEST,
+  NES_INPUT_MANIFEST,
+} from './input.js';
 
 const CHIP8_KEYBOARD = {
   Digit1: 'key.1', Digit2: 'key.2', Digit3: 'key.3', Digit4: 'key.c',
@@ -66,6 +76,41 @@ const GAMEBOY_TOUCH_LAYOUT = [
   ],
 ];
 
+const NES_KEYBOARD = {
+  ArrowUp: 'port1.dpad.up',
+  ArrowDown: 'port1.dpad.down',
+  ArrowLeft: 'port1.dpad.left',
+  ArrowRight: 'port1.dpad.right',
+  KeyW: 'port1.dpad.up',
+  KeyS: 'port1.dpad.down',
+  KeyA: 'port1.dpad.left',
+  KeyD: 'port1.dpad.right',
+  KeyX: 'port1.button.a',
+  KeyK: 'port1.button.a',
+  KeyZ: 'port1.button.b',
+  KeyJ: 'port1.button.b',
+  Enter: 'port1.start',
+  ShiftLeft: 'port1.select',
+  ShiftRight: 'port1.select',
+};
+
+const NES_TOUCH_LAYOUT = [
+  [{ field: 'port1.dpad.up', label: 'up' }],
+  [
+    { field: 'port1.dpad.left', label: 'left' },
+    { field: 'port1.dpad.right', label: 'right' },
+  ],
+  [{ field: 'port1.dpad.down', label: 'down' }],
+  [
+    { field: 'port1.button.b', label: 'b' },
+    { field: 'port1.button.a', label: 'a' },
+  ],
+  [
+    { field: 'port1.select', label: 'select' },
+    { field: 'port1.start', label: 'start' },
+  ],
+];
+
 export const CORE_REGISTRY = [
   {
     id: CHIP8_CORE_ID,
@@ -104,6 +149,24 @@ export const CORE_REGISTRY = [
       keyboard: GAMEBOY_KEYBOARD,
       touchLayout: GAMEBOY_TOUCH_LAYOUT,
       hint: 'keyboard: arrows or wasd for the d-pad, x for a, z for b, enter for start, shift for select. fixture rom: right/left move the sprite, a counts presses.',
+    },
+  },
+  {
+    id: NES_CORE_ID,
+    version: NES_CORE_VERSION,
+    name: 'corebump nes core',
+    system: 'NES (NTSC)',
+    inputManifest: NES_INPUT_MANIFEST,
+    mediaExtensions: ['.nes'],
+    fixtureId: 'corebump.fixture.nes',
+    declaration: nesDeclaration,
+    create: () => new NesCore(),
+    defaultConfig: {},
+    configFromSessionHeader: () => ({}),
+    controls: {
+      keyboard: NES_KEYBOARD,
+      touchLayout: NES_TOUCH_LAYOUT,
+      hint: 'keyboard (port 1): arrows or wasd for the d-pad, x for a, z for b, enter for start, shift for select. fixture rom: right/left move the sprite, a counts presses.',
     },
   },
 ];

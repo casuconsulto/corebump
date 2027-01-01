@@ -1,5 +1,5 @@
 {
-  "description": "libre clean-room emulator platform: chip-8 and game boy (dmg) cores, generic runtime and shell, offline bundle",
+  "description": "libre clean-room emulator platform: chip-8, game boy (dmg), and nes (ntsc) cores, generic runtime and shell, offline bundle",
   "name": "corebump",
   "private": true,
   "scripts": {
@@ -9,7 +9,8 @@
     "manifest": "node tools/manifest.mjs --write",
     "manifest:check": "node tools/manifest.mjs --check",
     "test": "node --test",
-    "fixture:gameboy": "node tools/make-gameboy-fixture.mjs"
+    "fixture:gameboy": "node tools/make-gameboy-fixture.mjs",
+    "fixture:nes": "node tools/make-nes-fixture.mjs"
   },
   "type": "module",
   "version": "0.2.0"
