@@ -49,7 +49,7 @@ oz-only gates, always ask:
 - anything destructive or hard to reverse
 
 reporting: one digest per slice completion or blocker hit, in
-this chat. no tiny-update stream. every slice maintains a
+this chat. no tiny-update stream. every slice runs in a casu tx session and maintains a
 casu progress record (casu progress report, class agent, id
 corebump-slice-<n>) updated at each phase change with meter
 against blockers, so status is queried from that record, not
