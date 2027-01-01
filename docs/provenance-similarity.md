@@ -345,3 +345,93 @@ reading:
   "provably uninfluenced".
 - repeat per first-party core before any release claim, per
   roadmap.
+
+# clean-room similarity check — game boy color core, slice 8
+
+run 2027-01-01, after implementation, same method as the checks
+above. the gbc code is a family extension inside the existing
+game boy core, so the subject is the whole family core plus the
+color state schema: `src/gameboy-core.js` plus
+`src/gameboy-color-state-schema.js` (27,722 tokens combined).
+reference code was fetched (shallow clones) to a scratch
+directory outside this repo for automated token comparison only;
+no reference code was read by the implementer. references were
+chosen gbc-capable this time, where the slice 1 sample was
+dmg-focused.
+
+## references compared
+
+four public game boy color implementations, core files each
+(tests, demos, web shells, debuggers, and build config excluded):
+
+- chlik/GameBoy-Online (commit `b756f47`) — `js/GameBoyCore.js`,
+  the grant galitz javascript gbc core (69,729 tokens; same
+  reference and commit as slice 1)
+- ardean/jsGBC-core (commit `0d2c721`) — `src/` typescript core,
+  40 files (74,033 tokens)
+- asterick/JSBoy (commit `b4a143b`) — `src/core/` javascript
+  core, 25 files (34,073 tokens)
+- torch2424/wasmboy (commit `a66638d`) — `core/` assemblyscript
+  core excluding `core/debug/`, 50 files (49,649 tokens; its
+  demo benchmark directory, which vendors a copy of the
+  GameBoy-Online core, was excluded so the sample is not the
+  same code twice)
+
+two of the four are typescript-family sources, tokenized
+identically (type annotations are extra tokens the subject does
+not have, which if anything depresses the match).
+
+## results
+
+| reference | raw 8-gram jaccard | raw shared 8-grams | longest raw run | abstract jaccard | exact shared lines |
+|---|---|---|---|---|---|
+| chlik/GameBoy-Online | 0.0001 | 7 | 9 | 0.0499 | 1 (`switch (address) {`) |
+| ardean/jsGBC-core | 0.0006 | 36 | 14 | 0.0532 | 10 |
+| asterick/JSBoy | 0.0001 | 5 | 9 | 0.0429 | 1 (`return false;`) |
+| torch2424/wasmboy | 0.0001 | 9 | 11 | 0.0475 | 2 (`return false;`, `switch (opcode) {`) |
+
+reading:
+
+- raw similarity is near zero against all four (jaccard at most
+  0.0006). the longest raw token runs are 9–14 tokens —
+  idiom-length fragments, not copied passages: a catch-rethrow
+  header, a run of zero literals in a table row, a double-speed
+  flag mask (`doubleSpeed ? 0x80 : 0`), and a screen-width loop
+  header (`for (let x = 0; x < 160; ...`) — shapes the machine
+  definition and the obvious identifier names force.
+- the ardean numbers are the highest and are accounted for by
+  memory-map dispatch: its ten exact shared lines are
+  address-range headers (`if (address < 0x2000) {`,
+  `} else if (address < 0x4000) {`, and siblings), two
+  `this.cartridge` assignments, a catch header, a switch header,
+  and one method header. none carries implementation content
+  beyond the memory map.
+- abstract jaccard (0.043–0.053) is the same-machine floor seen
+  in the slice 1 game boy check, as expected: the subject is
+  the same family core with the color extension, checked against
+  the same machine. longest abstract runs (33–64 tokens) are
+  register/table shapes any correct implementation shares.
+- no concerning matches. nothing here suggests copied code or
+  carried-over structure beyond what the machine definition
+  dictates.
+
+## limits, stated plainly
+
+- four references is a sample, not the space of all game boy
+  color implementations. a match against an uncompared
+  implementation would not be caught by this check.
+- the references are not fully independent of each other:
+  jsGBC's own readme states its z80 implementation was borrowed
+  from GameBoy-Online, so two of the four share ancestry. the
+  sample is effectively three lineages, not four.
+- two of the four references are typescript-family, not
+  javascript; the token method carries over, but a
+  javascript-only sample of the same size would be a slightly
+  different check.
+- token metrics catch textual/structural copying, not influence.
+  the standing disclosure stands: two-team ensures process
+  separation, not memory separation; the claim remains "built
+  under formal clean-room process with disclosed tooling", not
+  "provably uninfluenced".
+- repeat per first-party core before any release claim, per
+  roadmap.
