@@ -207,7 +207,7 @@ function fixtureSpcProgram() {
     setDsp(0x00, 0x7f); // voll
     setDsp(0x01, 0x7f); // volr
     setDsp(0x02, 0x00); // pitchl
-    setDsp(0x03, 0x10); // pitchh (pitch $1000)
+    setDsp(0x03, 0x04); // pitchh (pitch $0400: quarter rate)
     setDsp(0x04, 0x00); // srcn
     setDsp(0x05, 0x8f); // adsr1: enable, attack 15
     setDsp(0x06, 0xe0); // adsr2: sustain level 7
@@ -227,14 +227,18 @@ function fixtureSpcProgram() {
 
 function fixtureSampleData() {
   // directory at $0300: entry 0 start $0310, loop $0310. brr block
-  // at $0310: shift 12, filter 0, loop+end, nibbles +7/-1.
+  // at $0310: shift 12, filter 0, loop+end, eight +6 nibbles then
+  // eight -6: at pitch $0400 the 16-sample loop plays over 64
+  // output samples, a continuous 500hz square. (alternating
+  // nibbles at pitch $1000 was a 16khz nyquist buzz, oz 2027-01-01.)
   const data = new Uint8Array(0x19);
   data[0] = 0x10;
   data[1] = 0x03;
   data[2] = 0x10;
   data[3] = 0x03;
   data[0x10] = 0xc3;
-  for (let index = 0; index < 8; index += 1) data[0x11 + index] = 0x7f;
+  for (let index = 0; index < 4; index += 1) data[0x11 + index] = 0x66;
+  for (let index = 4; index < 8; index += 1) data[0x11 + index] = 0xaa;
   return data;
 }
 

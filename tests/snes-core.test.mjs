@@ -1211,6 +1211,16 @@ test('dsp: voice tone, adsr, keyoff, endx, loop, pitch, mute silence', () => {
   for (let index = 0; index < 20; index += 1) frames.push(step(core));
   const audible = frames.filter((frame) => frame.audio.samples.some((s) => s !== 0));
   assert.ok(audible.length > 10, 'tone sustained by loop');
+  // continuity: fixture tone is a 500hz square, ~17 sign changes
+  // per 533-sample frame, never sample-rate alternation (the
+  // 16khz buzz oz reported 2027-01-01 had ~533).
+  const tone = audible[audible.length - 1].audio.samples;
+  let signChanges = 0;
+  for (let index = 2; index < tone.length; index += 2) {
+    if ((tone[index] < 0) !== (tone[index - 2] < 0)) signChanges += 1;
+  }
+  assert.ok(signChanges > 4 && signChanges < 60,
+    `tone sign changes per frame ${signChanges}`);
   const audio = core.getState().audio;
   assert.equal(audio.voices[0].ended, false);
   // mute via dsp flg through snapshot edit: exact silence

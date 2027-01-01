@@ -419,6 +419,13 @@ function freshVoice() {
   };
 }
 
+// scanline priority orders, packed: obj class c = c;
+// bg layer l priority p = 4 + l*2 + p. front to back.
+const SNES_ORDER_MODE7 = [3, 5, 4, 2, 1, 0];
+const SNES_ORDER_MODE1_BG3 = [9, 3, 5, 7, 2, 4, 6, 1, 0, 8];
+const SNES_ORDER_MODE1 = [3, 5, 7, 2, 4, 6, 1, 0, 9, 8];
+const SNES_ORDER_DEFAULT = [3, 5, 7, 2, 4, 6, 1, 9, 11, 0, 8, 10];
+
 export class SnesCore {
   constructor(config = {}) {
     if (config === null || typeof config !== 'object') {
@@ -432,6 +439,18 @@ export class SnesCore {
     this.sampleSink = null;
     this.advancedMaster = 0;
     this.extraMaster = 0;
+    // render scratch, not machine state: typed-array scanline
+    // buffers reused every line (per-pixel objects were the frame
+    // budget: ~100ms/quantum headless, gc-dominated).
+    this.renderScratch = {
+      bgColor: new Int32Array(4 * 512),
+      bgPriority: new Uint8Array(4 * 512),
+      objColor: new Int32Array(4 * 512),
+      masks: new Uint8Array(6 * 512),
+      expandLut: new Uint8Array(32),
+      expandBrightness: -1,
+      tileRow: new Uint8Array(8),
+    };
     this.state = this.freshState(null, new Uint8Array(0));
   }
 
@@ -1442,7 +1461,8 @@ export class SnesCore {
   // ---- ppu rendering --------------------------------------------------
   // scanline-granular: a visible line renders whole at its end from
   // current register state, then hdma transfers for the next line.
-  // layer pixels are { color (15-bit), priority, layer } or null.
+  // layer pixels land in renderScratch typed arrays: color 15-bit
+  // or -1 for transparent, priority in a parallel byte array.
 
   cgramColor(index) {
     const at = (index & 0xff) * 2;
@@ -1469,14 +1489,17 @@ export class SnesCore {
     return value;
   }
 
-  // render one bg layer line into an array of width entries.
+  // render one bg layer line into renderScratch at layer*512.
   renderBgLine(layer, line, width) {
     const ppu = this.state.ppu;
+    const scratch = this.renderScratch;
+    const base = layer * 512;
+    scratch.bgColor.fill(-1, base, base + width);
     const mode = ppu.bgmode & 7;
     const depth = this.bgDepths(mode)[layer];
-    const out = new Array(width).fill(null);
-    if (depth === 0) return out;
-    if (mode === 7) return this.renderMode7Line(line, width);
+    if (depth === 0) return;
+    if (mode === 7) { this.renderMode7Line(line, width); return; }
+    const vram = this.state.ppuMem.vram;
     const hires = mode === 5 || mode === 6;
     const sc = ppu.bgSc[layer];
     const mapBase = (sc >> 2) << 10;
@@ -1492,43 +1515,41 @@ export class SnesCore {
     const mosaicOn = ((ppu.mosaic >> layer) & 1) !== 0;
     const mosaicBlock = (ppu.mosaic >> 4) + 1;
     const optMode = mode === 2 || mode === 4 || mode === 6;
+    const mapPixelWidth = mapTilesWide * tilePixelWidth;
+    const mapPixelHeight = mapTilesHigh * tilePixelHeight;
+    const screenY0 = mosaicOn ? Math.floor(line / mosaicBlock) * mosaicBlock : line;
     let cacheKey = -1;
     let cacheEntry = 0;
+    let rowKey = -1;
+    const tileRow = scratch.tileRow;
+    const cgram = this.state.ppuMem.cgram;
     for (let x = 0; x < width; x += 1) {
-      let screenX = x;
-      let screenY = line;
-      if (mosaicOn) {
-        screenX = Math.floor(x / mosaicBlock) * mosaicBlock;
-        screenY = Math.floor(line / mosaicBlock) * mosaicBlock;
-      }
+      const screenX = mosaicOn ? Math.floor(x / mosaicBlock) * mosaicBlock : x;
       let hScroll = ppu.scroll[layer * 2];
       let vScroll = ppu.scroll[layer * 2 + 1];
       if (optMode && layer < 2) {
         const column = Math.floor(screenX / 8);
         const optBase = (ppu.bgSc[2] >> 2) << 10;
         const entryAt = ((optBase + column) & 0x7fff) * 2;
-        const entry = this.state.ppuMem.vram[entryAt]
-          | (this.state.ppuMem.vram[entryAt + 1] << 8);
+        const entry = vram[entryAt] | (vram[entryAt + 1] << 8);
         const applies = layer === 0 ? (entry & 0x2000) !== 0 : (entry & 0x4000) !== 0;
         if (applies) {
           if ((entry & 0x8000) !== 0) vScroll = entry & 0x3ff;
           else hScroll = entry & 0x3ff;
         }
       }
-      const sourceX = (screenX + hScroll) % (mapTilesWide * tilePixelWidth);
-      const sourceY = (screenY + vScroll) % (mapTilesHigh * tilePixelHeight);
+      const sourceX = (screenX + hScroll) % mapPixelWidth;
+      const sourceY = (screenY0 + vScroll) % mapPixelHeight;
       const tileX = Math.floor(sourceX / tilePixelWidth);
       const tileY = Math.floor(sourceY / tilePixelHeight);
       const key = tileY * 64 + tileX;
       if (key !== cacheKey) {
         cacheKey = key;
         const entryAt = ((mapBase + tileY * mapTilesWide + tileX) & 0x7fff) * 2;
-        cacheEntry = this.state.ppuMem.vram[entryAt]
-          | (this.state.ppuMem.vram[entryAt + 1] << 8);
+        cacheEntry = vram[entryAt] | (vram[entryAt + 1] << 8);
       }
       let tile = cacheEntry & 0x3ff;
       const palette = (cacheEntry >> 10) & 7;
-      const priority = (cacheEntry >> 13) & 1;
       let withinX = sourceX % tilePixelWidth;
       let withinY = sourceY % tilePixelHeight;
       if ((cacheEntry & 0x4000) !== 0) withinX = tilePixelWidth - 1 - withinX;
@@ -1543,7 +1564,14 @@ export class SnesCore {
         withinX &= 7;
         withinY &= 7;
       }
-      const value = this.tilePixel(charBase, tile, withinY, withinX, depth);
+      const thisRowKey = (tile << 3) | withinY;
+      if (thisRowKey !== rowKey) {
+        rowKey = thisRowKey;
+        for (let column = 0; column < 8; column += 1) {
+          tileRow[column] = this.tilePixel(charBase, tile, withinY, column, depth);
+        }
+      }
+      const value = tileRow[withinX];
       if (value === 0) continue;
       let color;
       if (depth === 8) {
@@ -1553,40 +1581,42 @@ export class SnesCore {
           const blue = (((value >> 6) & 3) << 3) | (((palette >> 2) & 1) << 2);
           color = red | (green << 5) | (blue << 10);
         } else {
-          color = this.cgramColor(value);
+          color = cgram[(value & 0xff) * 2] | ((cgram[(value & 0xff) * 2 + 1] & 0x7f) << 8);
         }
       } else if (depth === 4) {
-        color = this.cgramColor(palette * 16 + value);
+        { const at = ((palette * 16 + value) & 0xff) * 2; color = cgram[at] | ((cgram[at + 1] & 0x7f) << 8); }
       } else if (mode === 0) {
-        color = this.cgramColor(layer * 32 + palette * 4 + value);
+        { const at = ((layer * 32 + palette * 4 + value) & 0xff) * 2; color = cgram[at] | ((cgram[at + 1] & 0x7f) << 8); }
       } else {
-        color = this.cgramColor(palette * 4 + value);
+        { const at = ((palette * 4 + value) & 0xff) * 2; color = cgram[at] | ((cgram[at + 1] & 0x7f) << 8); }
       }
-      out[x] = { color, priority, layer };
+      scratch.bgColor[base + x] = color;
+      scratch.bgPriority[base + x] = (cacheEntry >> 13) & 1;
     }
-    return out;
   }
 
   renderMode7Line(line, width) {
     const ppu = this.state.ppu;
-    const out = new Array(width).fill(null);
+    const scratch = this.renderScratch;
+    const vram = this.state.ppuMem.vram;
     const signed = (value) => (value >= 0x8000 ? value - 0x10000 : value);
     const centerX = ((ppu.m7[4] << 19) >> 19);
     const centerY = ((ppu.m7[5] << 19) >> 19);
-    const matrix = [signed(ppu.m7[0]), signed(ppu.m7[1]), signed(ppu.m7[2]), signed(ppu.m7[3])];
+    const m0 = signed(ppu.m7[0]); const m1 = signed(ppu.m7[1]);
+    const m2 = signed(ppu.m7[2]); const m3 = signed(ppu.m7[3]);
     const extbg = (ppu.setini & 0x40) !== 0;
     const outside = ppu.m7sel & 3;
+    let screenY = line;
+    if ((ppu.m7sel & 0x80) !== 0) screenY = (this.visibleLines() - 1) - line;
+    const dy = screenY - centerY;
     for (let x = 0; x < width; x += 1) {
       let screenX = x;
-      let screenY = line;
       if ((ppu.m7sel & 0x40) !== 0) screenX = 255 - x;
-      if ((ppu.m7sel & 0x80) !== 0) screenY = (this.visibleLines() - 1) - line;
       const dx = screenX - centerX;
-      const dy = screenY - centerY;
       let sourceX = centerX + ppu.scroll[0]
-        + Math.floor((matrix[0] * dx + matrix[1] * dy) / 256);
+        + Math.floor((m0 * dx + m1 * dy) / 256);
       let sourceY = centerY + ppu.scroll[1]
-        + Math.floor((matrix[2] * dx + matrix[3] * dy) / 256);
+        + Math.floor((m2 * dx + m3 * dy) / 256);
       if (outside === 2 && (sourceX < 0 || sourceX >= 1024 || sourceY < 0 || sourceY >= 1024)) {
         continue;
       }
@@ -1599,40 +1629,40 @@ export class SnesCore {
       }
       const tileX = Math.floor(sourceX / 8);
       const tileY = Math.floor(sourceY / 8);
-      const tile = this.state.ppuMem.vram[(tileY * 128 + tileX) * 2];
+      const tile = vram[(tileY * 128 + tileX) * 2];
       const charAt = (tile * 64 + (sourceY % 8) * 8 + (sourceX % 8));
-      const pixel = this.state.ppuMem.vram[(charAt & 0x7fff) * 2 + 1];
+      const pixel = vram[(charAt & 0x7fff) * 2 + 1];
       if (extbg) {
         const value = pixel & 0x7f;
         if (value === 0) continue;
-        out[x] = { color: this.cgramColor(value), priority: (pixel >> 7) & 1, layer: 0 };
+        scratch.bgColor[x] = this.cgramColor(value);
+        scratch.bgPriority[x] = (pixel >> 7) & 1;
       } else {
         if (pixel === 0) continue;
-        out[x] = { color: this.cgramColor(pixel), priority: 0, layer: 0 };
+        scratch.bgColor[x] = this.cgramColor(pixel);
+        scratch.bgPriority[x] = 0;
       }
     }
-    return out;
   }
 
-  // sprite pixels per priority class 0-3, first drawn wins.
+  // sprite pixels per priority class 0-3 in renderScratch
+  // objColor, first drawn wins, -1 transparent.
   renderSpriteLine(line, width) {
     const ppu = this.state.ppu;
     const oam = this.state.ppuMem.oam;
+    const scratch = this.renderScratch;
+    scratch.objColor.fill(-1);
     const sizes = [[8, 16], [8, 32], [8, 64], [16, 32], [16, 64], [32, 64], [16, 32], [16, 32]][ppu.obsel >> 5];
     const baseWord = (ppu.obsel & 7) << 12;
     const secondWord = baseWord + 0x1000 + (((ppu.obsel >> 3) & 3) << 12);
-    const classes = [0, 1, 2, 3].map(() => new Array(width).fill(null));
-    const order = Array.from({ length: 128 }, (_, index) => index);
-    if (ppu.oamRotation) {
-      const start = (ppu.oamAddr >> 1) & 0x7f;
-      order.sort((left, right) => ((left - start + 128) % 128) - ((right - start + 128) % 128));
-    }
+    const start = ppu.oamRotation ? (ppu.oamAddr >> 1) & 0x7f : 0;
     let spritesOnLine = 0;
     let tilesOnLine = 0;
     let rangeOver = false;
     let timeOver = false;
     const scale = width === 512 ? 2 : 1;
-    for (const index of order) {
+    for (let n = 0; n < 128; n += 1) {
+      const index = (start + n) & 0x7f;
       const at = index * 4;
       const high = oam[512 + (index >> 2)];
       const highBits = (high >> ((index & 3) * 2)) & 3;
@@ -1660,6 +1690,7 @@ export class SnesCore {
       const flipX = (attributes & 0x40) !== 0;
       const flipY = (attributes & 0x80) !== 0;
       const withinY = flipY ? size - 1 - row : row;
+      const classBase = priority * 512;
       for (let column = 0; column < size; column += 1) {
         const screenX = spriteX + column;
         if (screenX < 0 || screenX >= 256) continue;
@@ -1674,18 +1705,20 @@ export class SnesCore {
         const color = this.cgramColor(128 + palette * 16 + value);
         for (let repeat = 0; repeat < scale; repeat += 1) {
           const outX = screenX * scale + repeat;
-          if (classes[priority][outX] === null) {
-            classes[priority][outX] = { color, priority, layer: 4 };
+          if (scratch.objColor[classBase + outX] === -1) {
+            scratch.objColor[classBase + outX] = color;
           }
         }
       }
     }
     ppu.stat77Flags = (rangeOver ? 2 : 0) | (timeOver ? 1 : 0);
-    return classes;
   }
 
   windowMask(layer, width) {
     const ppu = this.state.ppu;
+    const scratch = this.renderScratch;
+    const base = layer * 512;
+    scratch.masks.fill(0, base, base + width);
     let nibble;
     let logic;
     if (layer < 2) {
@@ -1701,11 +1734,10 @@ export class SnesCore {
       nibble = ppu.wobjsel >> 4;
       logic = (ppu.wobjlog >> 2) & 3;
     }
-    const scale = width === 512 ? 2 : 1;
-    const mask = new Array(width).fill(false);
     const enable1 = (nibble & 2) !== 0;
     const enable2 = (nibble & 8) !== 0;
-    if (!enable1 && !enable2) return mask;
+    if (!enable1 && !enable2) return;
+    const scale = width === 512 ? 2 : 1;
     for (let x = 0; x < width; x += 1) {
       const coordinate = Math.floor(x / scale);
       let inside1 = coordinate >= ppu.wh[0] && coordinate <= ppu.wh[1];
@@ -1714,134 +1746,154 @@ export class SnesCore {
       if ((nibble & 4) !== 0) inside2 = !inside2;
       let active;
       if (enable1 && enable2) {
-        active = [inside1 || inside2, inside1 && inside2, inside1 !== inside2, inside1 === inside2][logic];
+        active = logic === 0 ? inside1 || inside2
+          : logic === 1 ? inside1 && inside2
+            : logic === 2 ? inside1 !== inside2 : inside1 === inside2;
       } else {
         active = enable1 ? inside1 : inside2;
       }
-      mask[x] = active;
+      scratch.masks[base + x] = active ? 1 : 0;
     }
-    return mask;
   }
 
   renderScanline(line) {
     const state = this.state;
     const ppu = state.ppu;
+    const scratch = this.renderScratch;
     const mode = ppu.bgmode & 7;
     const pseudoHires = (ppu.setini & 0x08) !== 0 && mode !== 5 && mode !== 6;
     const hires = mode === 5 || mode === 6 || pseudoHires;
     const width = hires ? 512 : 256;
     if (hires) ppu.frameHires = true;
-    const backdrop = { color: this.cgramColor(0), priority: 0, layer: 5 };
+    const backdropColor = this.cgramColor(0);
     const forcedBlank = (ppu.inidisp & 0x80) !== 0;
     const brightness = ppu.inidisp & 0x0f;
     const blank = forcedBlank || brightness === 0;
     const layerWidth = pseudoHires ? 256 : width;
-    const layers = [0, 1, 2, 3].map((layer) => (
-      !blank && ((ppu.tm | ppu.ts) & (1 << layer)) !== 0
-        ? this.renderBgLine(layer, line, layerWidth)
-        : new Array(layerWidth).fill(null)
-    ));
-    const sprites = !blank && ((ppu.tm | ppu.ts) & 0x10) !== 0
-      ? this.renderSpriteLine(line, layerWidth)
-      : [0, 1, 2, 3].map(() => new Array(layerWidth).fill(null));
-    if (blank || ((ppu.tm | ppu.ts) & 0x10) === 0) ppu.stat77Flags = 0;
-    const masks = [0, 1, 2, 3, 4, 5].map((layer) => (
-      layer === 5 || ((ppu.tmw | ppu.tsw) & (1 << layer)) !== 0
-        ? this.windowMask(layer, layerWidth)
-        : new Array(layerWidth).fill(false)
-    ));
-    // priority order, front to back, as [kind, index, priority]
-    // where kind 'bg' selects a layer priority plane and 'obj' a
-    // sprite priority class.
-    let order;
-    if (mode === 7) {
-      order = [['obj', 3], ['bg', 0, 1], ['bg', 0, 0], ['obj', 2], ['obj', 1], ['obj', 0]];
-    } else if (mode === 1 && (ppu.bgmode & 0x08) !== 0) {
-      order = [['bg', 2, 1], ['obj', 3], ['bg', 0, 1], ['bg', 1, 1], ['obj', 2],
-        ['bg', 0, 0], ['bg', 1, 0], ['obj', 1], ['obj', 0], ['bg', 2, 0]];
-    } else if (mode === 1) {
-      order = [['obj', 3], ['bg', 0, 1], ['bg', 1, 1], ['obj', 2],
-        ['bg', 0, 0], ['bg', 1, 0], ['obj', 1], ['obj', 0], ['bg', 2, 1], ['bg', 2, 0]];
+    const enabled = ppu.tm | ppu.ts;
+    for (let layer = 0; layer < 4; layer += 1) {
+      if (!blank && (enabled & (1 << layer)) !== 0) {
+        this.renderBgLine(layer, line, layerWidth);
+      } else {
+        scratch.bgColor.fill(-1, layer * 512, layer * 512 + layerWidth);
+      }
+    }
+    if (!blank && (enabled & 0x10) !== 0) {
+      this.renderSpriteLine(line, layerWidth);
     } else {
-      order = [['obj', 3], ['bg', 0, 1], ['bg', 1, 1], ['obj', 2],
-        ['bg', 0, 0], ['bg', 1, 0], ['obj', 1], ['bg', 2, 1], ['bg', 3, 1],
-        ['obj', 0], ['bg', 2, 0], ['bg', 3, 0]];
+      scratch.objColor.fill(-1);
+      ppu.stat77Flags = 0;
     }
+    const maskEnabled = ppu.tmw | ppu.tsw;
+    for (let layer = 0; layer < 6; layer += 1) {
+      if (layer === 5 || (maskEnabled & (1 << layer)) !== 0) {
+        this.windowMask(layer, layerWidth);
+      } else {
+        scratch.masks.fill(0, layer * 512, layer * 512 + layerWidth);
+      }
+    }
+    // priority order, front to back, packed entries:
+    // obj class c = c; bg layer l priority p = 4 + l*2 + p.
+    const order = mode === 7 ? SNES_ORDER_MODE7
+      : mode === 1 ? ((ppu.bgmode & 0x08) !== 0 ? SNES_ORDER_MODE1_BG3 : SNES_ORDER_MODE1)
+        : SNES_ORDER_DEFAULT;
+    // compose returns color | layer<<15 (layer 5 = backdrop).
     const compose = (enable, maskEnable, x) => {
-      for (const entry of order) {
-        if (entry[0] === 'obj') {
+      for (let i = 0; i < order.length; i += 1) {
+        const entry = order[i];
+        if (entry < 4) {
           if ((enable & 0x10) === 0) continue;
-          if ((maskEnable & 0x10) !== 0 && masks[4][x]) continue;
-          const pixel = sprites[entry[1]][x];
-          if (pixel !== null) return pixel;
+          if ((maskEnable & 0x10) !== 0 && scratch.masks[4 * 512 + x] !== 0) continue;
+          const color = scratch.objColor[entry * 512 + x];
+          if (color !== -1) return color | (4 << 15);
         } else {
-          const layer = entry[1];
+          const layer = (entry - 4) >> 1;
+          const priority = (entry - 4) & 1;
           if ((enable & (1 << layer)) === 0) continue;
-          if ((maskEnable & (1 << layer)) !== 0 && masks[layer][x]) continue;
-          const pixel = layers[layer][x];
-          if (pixel !== null && pixel.priority === entry[2]) return pixel;
+          if ((maskEnable & (1 << layer)) !== 0 && scratch.masks[layer * 512 + x] !== 0) continue;
+          const color = scratch.bgColor[layer * 512 + x];
+          if (color !== -1 && scratch.bgPriority[layer * 512 + x] === priority) {
+            return color | (layer << 15);
+          }
         }
       }
-      return backdrop;
+      return backdropColor | (5 << 15);
     };
-    const expand = (color) => {
-      const channel = (value) => Math.floor((((value << 3) | (value >> 2)) * brightness) / 15);
-      return [channel(color & 31), channel((color >> 5) & 31), channel((color >> 10) & 31)];
-    };
-    const outWidth = pseudoHires ? 256 : width;
-    const row = new Array(width);
-    for (let x = 0; x < outWidth; x += 1) {
-      if (forcedBlank || brightness === 0) {
-        if (pseudoHires) {
-          row[x * 2] = [0, 0, 0];
-          row[x * 2 + 1] = [0, 0, 0];
-        } else {
-          row[x] = [0, 0, 0];
-        }
-        continue;
+    if (scratch.expandBrightness !== brightness) {
+      scratch.expandBrightness = brightness;
+      for (let value = 0; value < 32; value += 1) {
+        scratch.expandLut[value] = Math.floor((((value << 3) | (value >> 2)) * brightness) / 15);
       }
-      const main = compose(ppu.tm, ppu.tmw, x);
-      const sub = compose(ppu.ts, ppu.tsw, x);
-      if (pseudoHires) {
-        row[x * 2] = expand(main.color);
-        row[x * 2 + 1] = expand(sub.color);
-        continue;
-      }
-      let color = main.color;
-      const colorWindow = masks[5][x];
-      const clipMode = (ppu.cgwsel >> 6) & 3;
-      const clipped = clipMode === 3 || (clipMode === 1 && !colorWindow)
-        || (clipMode === 2 && colorWindow);
-      if (clipped) color = 0;
-      const preventMode = (ppu.cgwsel >> 4) & 3;
-      const prevented = preventMode === 3 || (preventMode === 1 && !colorWindow)
-        || (preventMode === 2 && colorWindow);
-      const mathEnabled = ((ppu.cgadsub >> main.layer) & 1) !== 0;
-      if (mathEnabled && !prevented && !clipped) {
-        const useSub = (ppu.cgwsel & 2) !== 0;
-        const other = useSub ? sub.color : ppu.fixedColor;
-        const subtract = (ppu.cgadsub & 0x80) !== 0;
-        const half = (ppu.cgadsub & 0x40) !== 0
-          && !(useSub && sub.layer === 5);
-        let result = 0;
-        for (let shift = 0; shift < 15; shift += 5) {
-          let channel = ((color >> shift) & 31)
-            + (subtract ? -((other >> shift) & 31) : ((other >> shift) & 31));
-          channel = Math.max(0, Math.min(31, channel));
-          if (half) channel = Math.floor(channel / 2);
-          result |= channel << shift;
-        }
-        color = result;
-      }
-      row[x] = expand(color);
     }
+    const lut = scratch.expandLut;
     const pixels = ppu.framePixels;
     const rowAt = line * 512 * 3;
-    for (let x = 0; x < 512; x += 1) {
-      const source = width === 512 ? row[x] : row[Math.floor(x / 2)];
-      pixels[rowAt + x * 3] = source[0];
-      pixels[rowAt + x * 3 + 1] = source[1];
-      pixels[rowAt + x * 3 + 2] = source[2];
+    const outWidth = pseudoHires ? 256 : width;
+    const repeat = width === 512 ? 1 : 2;
+    for (let x = 0; x < outWidth; x += 1) {
+      let mainColor;
+      let subColor = 0;
+      if (blank) {
+        mainColor = -1;
+      } else if (pseudoHires) {
+        mainColor = compose(ppu.tm, ppu.tmw, x) & 0x7fff;
+        subColor = compose(ppu.ts, ppu.tsw, x) & 0x7fff;
+      } else {
+        const main = compose(ppu.tm, ppu.tmw, x);
+        const mainLayer = main >> 15;
+        let color = main & 0x7fff;
+        const colorWindow = scratch.masks[5 * 512 + x] !== 0;
+        const clipMode = (ppu.cgwsel >> 6) & 3;
+        const clipped = clipMode === 3 || (clipMode === 1 && !colorWindow)
+          || (clipMode === 2 && colorWindow);
+        if (clipped) color = 0;
+        const preventMode = (ppu.cgwsel >> 4) & 3;
+        const prevented = preventMode === 3 || (preventMode === 1 && !colorWindow)
+          || (preventMode === 2 && colorWindow);
+        const mathEnabled = ((ppu.cgadsub >> mainLayer) & 1) !== 0;
+        if (mathEnabled && !prevented && !clipped) {
+          const useSub = (ppu.cgwsel & 2) !== 0;
+          const sub = useSub ? compose(ppu.ts, ppu.tsw, x) : 0;
+          const other = useSub ? sub & 0x7fff : ppu.fixedColor;
+          const subtract = (ppu.cgadsub & 0x80) !== 0;
+          const half = (ppu.cgadsub & 0x40) !== 0
+            && !(useSub && (sub >> 15) === 5);
+          let result = 0;
+          for (let shift = 0; shift < 15; shift += 5) {
+            let channel = ((color >> shift) & 31)
+              + (subtract ? -((other >> shift) & 31) : ((other >> shift) & 31));
+            channel = Math.max(0, Math.min(31, channel));
+            if (half) channel = Math.floor(channel / 2);
+            result |= channel << shift;
+          }
+          color = result;
+        }
+        mainColor = color;
+      }
+      if (pseudoHires) {
+        let at = rowAt + x * 6;
+        if (mainColor === -1) {
+          pixels.fill(0, at, at + 6);
+        } else {
+          pixels[at] = lut[mainColor & 31];
+          pixels[at + 1] = lut[(mainColor >> 5) & 31];
+          pixels[at + 2] = lut[(mainColor >> 10) & 31];
+          pixels[at + 3] = lut[subColor & 31];
+          pixels[at + 4] = lut[(subColor >> 5) & 31];
+          pixels[at + 5] = lut[(subColor >> 10) & 31];
+        }
+      } else {
+        const red = mainColor === -1 ? 0 : lut[mainColor & 31];
+        const green = mainColor === -1 ? 0 : lut[(mainColor >> 5) & 31];
+        const blue = mainColor === -1 ? 0 : lut[(mainColor >> 10) & 31];
+        let at = rowAt + x * repeat * 3;
+        for (let r = 0; r < repeat; r += 1) {
+          pixels[at] = red;
+          pixels[at + 1] = green;
+          pixels[at + 2] = blue;
+          at += 3;
+        }
+      }
     }
     ppu.frameLinesRendered = Math.max(ppu.frameLinesRendered, line + 1);
   }
@@ -1851,14 +1903,22 @@ export class SnesCore {
     const width = ppu.frameHires ? 512 : 256;
     const height = Math.max(224, ppu.frameLinesRendered);
     const pixels = new Uint8Array(width * height * 3);
-    for (let line = 0; line < height; line += 1) {
-      for (let x = 0; x < width; x += 1) {
-        const sourceX = width === 512 ? x : x * 2;
-        const from = (line * 512 + sourceX) * 3;
-        const to = (line * width + x) * 3;
-        pixels[to] = ppu.framePixels[from];
-        pixels[to + 1] = ppu.framePixels[from + 1];
-        pixels[to + 2] = ppu.framePixels[from + 2];
+    const source = ppu.framePixels;
+    if (width === 512) {
+      for (let line = 0; line < height; line += 1) {
+        pixels.set(source.subarray(line * 1536, line * 1536 + 1536), line * 1536);
+      }
+    } else {
+      for (let line = 0; line < height; line += 1) {
+        let from = line * 1536;
+        let to = line * 768;
+        for (let x = 0; x < 256; x += 1) {
+          pixels[to] = source[from];
+          pixels[to + 1] = source[from + 1];
+          pixels[to + 2] = source[from + 2];
+          from += 6;
+          to += 3;
+        }
       }
     }
     this.completedFrame = { width, height, pixels };
@@ -3434,7 +3494,7 @@ export class SnesCore {
       }
       const echoLength = Math.max(4, (regs[0x7d] & 0x0f) * 2048);
       audio.echoPos = (audio.echoPos + 4) % echoLength;
-      return [0, 0];
+      return 0;
     }
     const flg = regs[0x6c];
     for (let index = 0; index < 8; index += 1) {
@@ -3551,7 +3611,7 @@ export class SnesCore {
       outRight = 0;
     }
     const clamp = (value) => Math.max(-32768, Math.min(32767, value));
-    return [clamp(outLeft), clamp(outRight)];
+    return (clamp(outLeft) << 16) | (clamp(outRight) & 0xffff);
   }
 
   // ---- time -----------------------------------------------------------
@@ -3654,8 +3714,10 @@ export class SnesCore {
       state.dspSampleAcc += step;
       while (state.dspSampleAcc >= 672) {
         state.dspSampleAcc -= 672;
-        const [left, right] = this.dspSample();
-        if (this.sampleSink !== null) this.sampleSink.push(left, right);
+        const packed = this.dspSample();
+        if (this.sampleSink !== null) {
+          this.sampleSink.push(packed >> 16, (packed << 16) >> 16);
+        }
       }
       state.framePhase = (state.framePhase + step) % SNES_FRAME_MASTER_CYCLES;
       remaining -= step;
