@@ -137,3 +137,55 @@ battery ram, and respond to both controllers under the
 deterministic input script in tests, including in the offline
 bundle headless. real-browser drag/play/save/reopen/resume
 eyeball is named residue.
+
+## snes (ntsc) core areas, slice 7
+
+the machine-readable declaration is the snes areas in
+`src/accuracy.js`; the shell and `manifest.snes.json` display it
+with per-area labels next to the derived tier. areas follow the
+reader behavioral spec's accuracy table (27 areas). any area
+with a non-empty known-failures list is capped at
+`self-reported` by derivation rule v1. declared simplifications
+and spec defects are in `docs/snes.md`.
+
+| area | label | why |
+| --- | --- | --- |
+| cpu-semantics | self-reported | all 256 opcodes executed, modes/widths/wraps/block move/decimal tested; declared flag models in corners |
+| cpu-timing | self-reported | access speeds and busy windows tested; unit-granular bus effects |
+| interrupts | self-reported | nmi, h/v irq, wai/stp, reset tested; boundary polling only |
+| memory-map | test-verified | mirrors, wram port, rom-write ignore, unmapped zero tested |
+| dma | self-reported | modes/direction/step/multi-channel tested; poke-path cost declared uncharged |
+| hdma | self-reported | direct/indirect/repeat/non-repeat/mid-frame enable tested; frame-wrap init declared |
+| ppu-registers | self-reported | oam/cgram latches, vram prefetch, counters, stat tested; vmain remap declared unimplemented |
+| bg-modes-0-1 | self-reported | palettes, scroll wrap, 16x16, flips, mosaic tested; scanline-granular |
+| bg-modes-2-4 | self-reported | offset-per-tile declared model, 8bpp tested |
+| bg-modes-5-6 | self-reported | hires width and rendering tested; declared models |
+| bg-mode-7 | self-reported | identity affine and extbg priority model tested |
+| sprites | self-reported | sizes/flips/priority/left-edge/limits/stat77 tested; rotation declared model |
+| windows-color-math | self-reported | mask logic, invert, add/sub/half, fixed, prevent tested |
+| ppu-timing | self-reported | vblank/nmi/auto-joy/overscan/interlace parity tested; scanline events |
+| spc-cpu-semantics | test-verified | opcode table complete, uploaded program arithmetic/timers/ports tested |
+| spc-cpu-timing | self-reported | 21-cycle interleave with remainder debt; instruction-granular |
+| audio-boot | self-reported | ipl two-block upload and jump tested; protocol state machine, no boot bytes |
+| dsp-voices | self-reported | tone/adsr/loop/endx/mute tested; declared envelope rates |
+| dsp-echo-noise | self-reported | echo/noise bounded nonzero tested; declared layout/approximations |
+| audio-output | self-reported | 32 khz stereo blocks, exact silence tested; declared mapping |
+| cartridge-format | self-reported | lorom/hirom/exhirom, copier header, named refusals incl. chip families tested |
+| sram-persistence | test-verified | battery handshake, aliases, volatile, dirty pickup tested |
+| input | self-reported | auto/manual serial, strobe, tail, undeclared refused tested |
+| boot-state | self-reported | declared power-on values tested |
+| snapshot-state | test-verified | round-trip, restore-continue hash equality, tamper rejection without mutation tested |
+| determinism-replay | test-verified | two-run hash equality every quantum, replay with mutator/reset/pickup, copier-header replay, wrong rom rejected |
+| known-absences | self-reported | chips/pal/peripherals declared absent and refusal tested; the list itself is a declaration |
+
+derived tier for slice 7: `self-reported`, because most areas
+are capped by declared simplifications and the weakest area
+wins. five areas are `test-verified` (memory-map,
+spc-cpu-semantics, sram-persistence, snapshot-state,
+determinism-replay). no area claims `cycle-verified`.
+
+playability, separately: `self-reported`. the hand-authored
+fixture rom runs, draws, sounds, writes battery sram, and
+responds to both controllers under the deterministic input
+script in tests, including in the offline bundle headless.
+real-browser eyeball is named residue.
