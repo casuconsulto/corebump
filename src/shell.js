@@ -799,6 +799,11 @@ export function createShell(root, options = {}) {
       canvas.width = width;
       canvas.height = height;
       canvas.style.aspectRatio = `${width} / ${height}`;
+      // stage scales to available space, aspect preserved: full
+      // column width, capped by height so frame + touch overlay
+      // stay on screen together (oz 2027-01-01 tiny-stage report).
+      stage.style.aspectRatio = `${width} / ${height}`;
+      stage.style.width = `min(100%, 900px, calc(78vh * ${width} / ${height}))`;
     }
     if (!renderCache.image || renderCache.width !== width || renderCache.height !== height) {
       renderCache.image = context2d.createImageData(width, height);
@@ -1011,7 +1016,7 @@ export function createShell(root, options = {}) {
   // cushion instead of firing late buffers back-to-back (tearing);
   // drop audio that is stale beyond the cap rather than playing
   // catch-up; silent frames still advance the timeline.
-  const AUDIO_CUSHION_SECONDS = 0.09;
+  const AUDIO_CUSHION_SECONDS = 0.15;
   const AUDIO_MAX_AHEAD_SECONDS = 0.3;
   function ensureAudio() {
     if (audioContext || typeof AudioContext === 'undefined') return;
@@ -1109,6 +1114,7 @@ export function createShell(root, options = {}) {
   // panels refresh on placement change, console eval, session
   // attach, and throttled while visible — never per quantum, so
   // the console cannot starve the picker or the core.
+  let lastAtlasQuantum = -Infinity;
   let lastPanelQuantum = -1;
   function renderConsolePanels() {
     if (!devConsole || !toolSession) {
@@ -1193,14 +1199,17 @@ export function createShell(root, options = {}) {
     render(frame);
     playAudio(frame);
     saveDirty = true;
-    updateCockpit();
+    if (playPrefs.cockpit) updateCockpit();
     // persistent-storage pickup on the shell's schedule: every
     // quantum, dirty cartridge ram bytes go to shell storage.
     const handshake = runtime.pickupPersistentStorage();
     if (handshake.present && handshake.dirty && storage) {
       savePersistentBytes(storage, runtime.romHash, handshake.bytes);
     }
-    updateAtlasPanel();
+    if (Math.abs((toolSession?.quantum() ?? frame.quantumIndex ?? 0) - lastAtlasQuantum) >= 30) {
+      lastAtlasQuantum = toolSession?.quantum() ?? frame.quantumIndex ?? 0;
+      updateAtlasPanel();
+    }
     if (toolSession && consoleSurfaceState.placement !== 'hidden'
       && Math.abs(toolSession.quantum() - lastPanelQuantum) >= 30) {
       renderConsolePanels();
@@ -1737,7 +1746,10 @@ export function createShell(root, options = {}) {
       for (let index = 0; index < quanta; index += 1) {
         stepOnce();
         if (performance.now() >= deadline) {
-          accumulator = 0;
+          // budget spent: keep remaining quantum debt for next raf
+          // (capped) instead of dropping it — dropped quanta are
+          // dropped audio, periodic underrun (oz 2027-01-01).
+          accumulator = Math.min(accumulator + (quanta - index - 1) * quantumMs, 100);
           break;
         }
       }
