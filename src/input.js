@@ -164,3 +164,110 @@ export function translateBasePadToGameboyValues(basePadState) {
   }
   return values;
 }
+
+// the nes core consumes two standard controllers. each port declares
+// exactly the same eight fields (d-pad, a, b, start, select); the
+// runtime frame carries both ports, field names prefixed by port so
+// one packed frame (two bytes) covers the whole declaration and no
+// undeclared field can ride along. base pad translation (face.1 to
+// button.a, face.2 to button.b, the other six face buttons and every
+// stick/bumper/trigger/home field unserved) happens before a frame
+// exists, per port.
+export const NES_CONTROLLER_FIELDS = [
+  'dpad.up', 'dpad.down', 'dpad.left', 'dpad.right',
+  'button.a', 'button.b', 'start', 'select',
+];
+
+export const NES_PORT_IDS = ['controller-1', 'controller-2'];
+
+export const NES_FIELDS = [
+  ...NES_CONTROLLER_FIELDS.map((field) => `port1.${field}`),
+  ...NES_CONTROLLER_FIELDS.map((field) => `port2.${field}`),
+];
+
+export const NES_INPUT_MANIFEST = createInputManifest({
+  port: 'controllers',
+  extension: null,
+  fields: NES_FIELDS,
+});
+
+// per-port manifests: the declaration each physical port carries. the
+// combined manifest above is what the runtime packs; its hash covers
+// both ports, so a replay recorded against a different subset or a
+// single port is refused, not reinterpreted.
+export const NES_PORT_MANIFESTS = NES_PORT_IDS.map((portId) => createInputManifest({
+  port: portId,
+  extension: null,
+  fields: NES_CONTROLLER_FIELDS,
+}));
+
+export const NES_BASE_PAD_TO_CONTROLLER = {
+  'dpad.up': 'dpad.up',
+  'dpad.down': 'dpad.down',
+  'dpad.left': 'dpad.left',
+  'dpad.right': 'dpad.right',
+  'face.1': 'button.a',
+  'face.2': 'button.b',
+  start: 'start',
+  select: 'select',
+};
+
+// translate one base pad state into one port's worth of frame fields
+// (port is 1 or 2). unserved base pad fields never enter the result.
+export function translateBasePadToNesValues(basePadState, port = 1) {
+  if (port !== 1 && port !== 2) {
+    throw new Error(`nes base pad translation port must be 1 or 2, got ${port}`);
+  }
+  const values = {};
+  for (const field of NES_CONTROLLER_FIELDS) values[`port${port}.${field}`] = 0;
+  for (const [baseField, controllerField] of Object.entries(NES_BASE_PAD_TO_CONTROLLER)) {
+    if (basePadState[baseField]) values[`port${port}.${controllerField}`] = 1;
+  }
+  return values;
+}
+
+// shift-register order per port is a, b, select, start, up, down,
+// left, right (behavioral spec, controllers). a port mask packs that
+// order into bits 0-7; the core latches masks, frames carry fields.
+export const NES_SHIFT_ORDER = [
+  'button.a', 'button.b', 'select', 'start',
+  'dpad.up', 'dpad.down', 'dpad.left', 'dpad.right',
+];
+
+export function nesPortValuesToMask(values) {
+  const declared = new Set(NES_CONTROLLER_FIELDS);
+  let mask = 0;
+  for (const [field, value] of Object.entries(values)) {
+    if (!declared.has(field)) {
+      throw new Error(`undeclared input field in frame: ${field}`);
+    }
+    if (value) mask |= 1 << NES_SHIFT_ORDER.indexOf(field);
+  }
+  return mask;
+}
+
+export function nesFrameValuesToMasks(values) {
+  const declared = new Set(NES_FIELDS);
+  for (const field of Object.keys(values)) {
+    if (!declared.has(field)) {
+      throw new Error(`undeclared input field in frame: ${field}`);
+    }
+  }
+  return [1, 2].map((port) => {
+    const portValues = {};
+    for (const field of NES_CONTROLLER_FIELDS) {
+      portValues[field] = values[`port${port}.${field}`] ? 1 : 0;
+    }
+    return nesPortValuesToMask(portValues);
+  });
+}
+
+export function nesMasksToFrameValues(masks) {
+  const values = {};
+  masks.forEach((mask, portIndex) => {
+    NES_SHIFT_ORDER.forEach((field, bit) => {
+      values[`port${portIndex + 1}.${field}`] = (mask >> bit) & 1;
+    });
+  });
+  return values;
+}

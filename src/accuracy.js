@@ -240,3 +240,149 @@ export function accuracyDeclarationFromAreas(areas, playability) {
 export function gameboyAccuracyDeclaration() {
   return accuracyDeclarationFromAreas(GAMEBOY_ACCURACY_AREAS, GAMEBOY_PLAYABILITY);
 }
+
+// per-area declaration for the nes (ntsc) core, areas as named in the
+// reader behavioral spec (docs/nes-behavioral-spec.md, accuracy
+// areas: 21 areas). labels follow the spec's cap table: areas whose
+// behavior is a declared simplification of hardware stay
+// self-reported however well the declared model is tested, and the
+// known-failures list names the simplification so the derivation cap
+// is mechanical, not editorial. the derived tier is therefore
+// self-reported, as the spec expects for slice 6.
+export const NES_ACCURACY_AREAS = [
+  {
+    id: 'cpu-semantics',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs executes every official opcode at least once and checks flag corners (adc/sbc overflow, bit, cmp), addressing wraps (zero-page indexed, izx, izy pointer), the jmp indirect page bug, stack order, brk vs irq pushed b bit, and binary adc after sed, against hand-authored programs. unofficial opcodes fault deterministically by declaration and open-bus reads return 0, so the area is capped self-reported per the spec.',
+    knownFailures: ['unofficial opcodes fault instead of executing', 'open-bus reads return declared 0', 'read-modify-write performs one write, no hardware dummy write'],
+  },
+  {
+    id: 'cpu-timing',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs checks page-cross cycle addition for indexed loads, no addition for stores and read-modify-write, branch taken/not-taken/page-cross counts, and the 513/514-cycle oam dma halt by parity, via the cycle counter. bus effects land at instruction boundaries, not on their hardware cycle, so the area is self-reported.',
+    knownFailures: ['instruction-boundary ordering of bus effects vs ppu/apu time', 'dmc fetch stall is a fixed 4 cycles at an instruction boundary', 'oam dma source reads apply side effects before halt-cycle events'],
+  },
+  {
+    id: 'interrupts',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs checks nmi on vblank with enable on and off, nmi asserted by enabling during vblank, frame-counter irq with inhibit on and off and $4015 read clearing, mmc3 irq, dmc irq, nmi-over-irq priority at a boundary, and the i flag masking irq but not nmi. polling is at instruction boundaries only, so the area is self-reported.',
+    knownFailures: ['interrupt polling at instruction boundaries; no cli/sei/plp/rti one-instruction delay', 'no nmi hijack of brk/irq dispatch', 'no vblank-set race windows'],
+  },
+  {
+    id: 'ppu-rendering',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs asserts pixel-exact background tile/attribute/palette composition, backdrop through transparent pixels, scroll set in vblank, horizontal wrap into the adjacent nametable, vertical scroll across the 29/30-tile boundary, a mid-frame $2006 split, greyscale masking, and left-column clipping on hand-authored fixtures. rendering is scanline-granular and color emphasis is stored but not applied to emitted indices, so the area is self-reported.',
+    knownFailures: ['scanline-granularity rendering; within-line scroll/palette changes unmodeled', 'color emphasis stored, not applied to emitted palette indices', 'rendering-disabled picture is always backdrop $3f00', '$2007 access during rendering does only the declared increment'],
+  },
+  {
+    id: 'ppu-timing',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs checks vblank set/clear scanlines, nmi timing relative to the frame, the odd-frame dot skip with background enabled and disabled, and quantum dot totals with carried phase. events apply at instruction boundaries and sprite flags set per scanline, so the area is self-reported.',
+    knownFailures: ['ppu events applied at instruction boundaries', 'sprite 0 hit and overflow set at scanline render, not at the hit dot'],
+  },
+  {
+    id: 'sprites',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs checks 8x8 and 8x16 sprites, flips, priority bit both ways, lower-index wins, 9th-sprite overflow and not-drawn, and sprite 0 hit set plus its non-set cases (x=255, left-clipped, one layer disabled, transparent overlap). the hardware overflow diagonal bug is not modeled, so the area is self-reported.',
+    knownFailures: ['sprite overflow uses the correct count, not the hardware diagonal-fetch bug', 'oam read/write during rendering is plain, not corrupted', 'sprite evaluation always starts at sprite 0 regardless of oam address (spec gap)'],
+  },
+  {
+    id: 'apu-channels',
+    label: 'test-verified',
+    evidence: 'tests/nes-core.test.mjs programs each channel and checks duty alternation, envelope decay, constant volume, length-counter expiry silencing, sweep up/down with the pulse1/pulse2 negate difference and sweep muting, triangle linear counter and held output level, noise lfsr spot values in both modes, dmc playback from a known sample with loop, irq at end, direct load, and $4015 read bits and clearing rules, against the behavioral spec.',
+    knownFailures: [],
+  },
+  {
+    id: 'apu-timing',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs checks frame-counter quarter/half effects on envelopes and length counters, 5-step immediate clocks and no irq, and deterministic sample-block length per quantum. sequence offsets are the spec declared model values and the $4017 write reset applies immediately, so the area is self-reported.',
+    knownFailures: ['frame-counter sequence offsets are declared model values, cycle-exactness unverified (spec gap)', '$4017 write reset has no 3-4 cycle hardware delay', 'dmc stall fixed at 4 cycles at a boundary'],
+  },
+  {
+    id: 'apu-output',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs checks nonzero/silent channel output under register programming, silence at the declared dc value, and deterministic 48 khz mono int16 sample blocks. mixing is the declared nonlinear approximation with point sampling and no analog filtering, so the area is self-reported by declaration.',
+    knownFailures: ['declared nonlinear dac approximation, point sampling, no high/low-pass filtering', 'unipolar int16 output; dc offsets pass through', 'ultrasonic triangle periods point-sampled and can alias'],
+  },
+  {
+    id: 'mapper-0-nrom',
+    label: 'test-verified',
+    evidence: 'tests/nes-core.test.mjs checks 16 kb prg mirroring, 32 kb straight mapping, fixed chr, header mirroring, and named refusal of other prg/chr sizes on hand-authored images.',
+    knownFailures: [],
+  },
+  {
+    id: 'mapper-1-mmc1',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs checks serial loading including bit-7 reset mid-sequence, all prg modes, both chr modes, single-screen mirroring select, and the prg ram disable bit. consecutive-write suppression and large-prg variants are unmodeled, so the area is self-reported.',
+    knownFailures: ['mmc1 consecutive-write suppression unmodeled', 'large-prg variants (surom/sxrom) and boards where prg bank bit 4 is not prg-ram-disable unmodeled (spec gap)'],
+  },
+  {
+    id: 'mapper-2-uxrom',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs checks bank switching at $8000 with the last bank fixed at $c000 and bank masking modulo the image. bus conflicts are unmodeled, so the area is self-reported.',
+    knownFailures: ['bus conflicts unmodeled; written value taken as-is'],
+  },
+  {
+    id: 'mapper-3-cnrom',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs checks 8 kb chr bank switching over fixed prg and bank masking modulo the image. bus conflicts are unmodeled, so the area is self-reported.',
+    knownFailures: ['bus conflicts unmodeled; written value taken as-is'],
+  },
+  {
+    id: 'mapper-4-mmc3',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs checks both prg modes, chr inversion both ways with 1 kb and 2 kb banks, mirroring write, prg ram enable/protect, and irq latch counts (n, 0, reload request) with rendering on and off. the irq counter is clocked once per rendered scanline by declaration, not by a12 edges, so the area is self-reported.',
+    knownFailures: ['mmc3 irq clocked once per rendered scanline; a12 edge detail, $2007-driven edges, and low-time filter unmodeled', 'mmc3 irq revision differences unverified (spec gap)'],
+  },
+  {
+    id: 'mapper-7-aorom',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs checks 32 kb bank switching and single-screen page select. bus conflicts are unmodeled, so the area is self-reported.',
+    knownFailures: ['bus conflicts unmodeled; written value taken as-is'],
+  },
+  {
+    id: 'cartridge-format',
+    label: 'test-verified',
+    evidence: 'tests/nes-core.test.mjs checks header validation and every named refusal (bad magic, truncated, trailing bytes, nes 2.0, vs. system, playchoice-10, pal-only, unsupported mapper by number, oversized prg ram), archaic-header cleanup, trainer load address, battery prg ram round-trip through the persistent handshake, and volatile prg ram zeroed at power-on.',
+    knownFailures: [],
+  },
+  {
+    id: 'input',
+    label: 'test-verified',
+    evidence: 'tests/nes-core.test.mjs and tests/nes-runtime.test.mjs check the full 8-button shift sequence on both ports in declared order, 1s after 8 reads, strobe-high reads returning a repeatedly, re-strobe mid-sequence, opposite directions passed through, frames carrying only the sixteen declared fields with undeclared fields refused, and extra base-pad buttons unserved. controller upper read bits are declared 0 with no four-player signature bits, per the spec simplification that keeps this area test-verified for the declared behavior.',
+    knownFailures: [],
+  },
+  {
+    id: 'boot-state',
+    label: 'self-reported',
+    evidence: 'tests/nes-core.test.mjs checks declared power-on register/ram values, first frame parity, and reset preserving ram and mapper state while clearing the named registers. zeroed ram and the other declared choices are not hardware claims, and ppu register write suppression after power-on/reset is unmodeled, so the area is self-reported.',
+    knownFailures: ['power-on ram zeroed by declared choice', 'ppu register write suppression after power-on/reset unmodeled', 'apu frame counter power-on state and reset mode-bit behavior are declared choices (spec gap)', 'vblank flag state across reset unchanged by declared choice (spec gap)'],
+  },
+  {
+    id: 'snapshot-state',
+    label: 'test-verified',
+    evidence: 'tests/nes-runtime.test.mjs verifies snapshot/restore round-trip byte equality, restore-continue hash-equal against a never-stopped run, tampered and non-canonical snapshots rejected without mutation, wrong-rom-hash snapshots refused, and no unlabeled private extension in the schema.',
+    knownFailures: [],
+  },
+  {
+    id: 'determinism-replay',
+    label: 'test-verified',
+    evidence: 'tests/nes-runtime.test.mjs verifies hash-identical state at every quantum across two runs of the fixture input script and bit-exact replay from rom plus input log including a mutator event and a reset event, with a wrong rom rejected.',
+    knownFailures: [],
+  },
+  {
+    id: 'known-absences',
+    label: 'self-reported',
+    evidence: 'declared absences, each named and refusal/fault tested in tests/nes-core.test.mjs: unofficial opcodes (deterministic fault), pal/dendy timing, mappers outside {0, 1, 2, 3, 4, 7}, expansion audio, fds and coprocessors, zapper/light gun and other specialized peripherals, vs. system and playchoice-10, nes 2.0 headers, bus conflicts, open-bus reads. the absence list itself is a declaration, so the area is self-reported.',
+    knownFailures: ['unofficial opcodes, pal, unsupported mappers, expansion audio, specialized peripherals, and nes 2.0 are absent by declaration'],
+  },
+];
+
+export const NES_PLAYABILITY = {
+  label: 'self-reported',
+  evidence: 'the hand-authored fixture roms in fixtures/ (one per mapper in the named set) run, draw background and sprites, sound a tone, bank, write battery prg ram, and respond to both controllers under the deterministic input script in tests, including in the offline bundle headless. real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed.',
+};
+
+export function nesAccuracyDeclaration() {
+  return accuracyDeclarationFromAreas(NES_ACCURACY_AREAS, NES_PLAYABILITY);
+}
