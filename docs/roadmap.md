@@ -39,8 +39,11 @@ tacitus may, without asking per step:
   delegating reader/implementer separation per core
 - commit and push to casuconsulto/corebump and the specs repo,
   per feature set, secret-scanned
-- deploy to a dev property at any time without oz approval
-  (oz, 2027-01-01), run tests, fix verified defects, amend
+- deploy to the corebump property channel=dev at any time
+  without oz approval (oz, 2027-01-01: one property,
+  dev/preview/prod channels inherent; promotion = channel=prod,
+  when oz call; dev live corebump.dev.casuconsulto.click),
+  run tests, fix verified defects, amend
   spec edges the build exposes (labeled)
 - decide reversible implementation detail inside a slice;
   record the decision in the manifest/docs where it lands
