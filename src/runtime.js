@@ -113,7 +113,7 @@ export class Runtime {
   pickupPersistentStorage() {
     const handshake = this.persistentStorageHandshake();
     if (handshake.present && handshake.dirty) {
-      const quantum = this.core.getState().quantumIndex;
+      const quantum = this.quantumIndex();
       this.clearPersistentDirty();
       this.eventLog.push({ type: 'persistent-pickup', quantum });
     }
@@ -167,7 +167,7 @@ export class Runtime {
       ? Uint8Array.from(frame)
       : encodeInputFrame(manifest, frame ?? {});
     const values = decodeInputFrame(manifest, frameBytes);
-    const quantum = this.core.getState().quantumIndex;
+    const quantum = this.quantumIndex();
     this.core.setInputs(manifest.port, values);
     const output = this.core.runQuantum();
     this.eventLog.push({ type: 'input', quantum, frame: bytesToHex(frameBytes) });
@@ -196,7 +196,7 @@ export class Runtime {
       ? Uint8Array.from(frame)
       : encodeInputFrame(manifest, frame ?? {});
     const values = decodeInputFrame(manifest, frameBytes);
-    const quantum = this.core.getState().quantumIndex;
+    const quantum = this.quantumIndex();
     this.core.setInputs(manifest.port, values);
     this.core.beginQuantum();
     return { quantum, frame: bytesToHex(frameBytes) };
@@ -213,7 +213,7 @@ export class Runtime {
   // (a recorded reset event at the boundary), for cores that declare
   // the corresponding mutator capability.
   applyMutator(action) {
-    const quantum = this.core.getState().quantumIndex;
+    const quantum = this.quantumIndex();
     if (action.type === 'poke-register' && typeof this.core.pokeRegister === 'function') {
       this.core.pokeRegister(action.index, action.value);
     } else if (action.type === 'poke-memory' && typeof this.core.pokeMemory === 'function') {
@@ -242,11 +242,21 @@ export class Runtime {
     return this.core.getState();
   }
 
+  // cheap quantum counter: getState() is a full state encode
+  // (base64 ram/vram) and must never run per quantum in the shell
+  // scheduler path — that was the gb+nes audio underrun root
+  // (oz 2027-01-01: notes pause/resume with underrun crackle).
+  quantumIndex() {
+    if (typeof this.core.quantumIndex === 'function') return this.core.quantumIndex();
+    if (typeof this.core.state?.quantumIndex === 'number') return this.core.state.quantumIndex;
+    return this.core.getState().quantumIndex;
+  }
+
   exportSession() {
     return {
       header: this.sessionHeader(),
       events: this.eventLog.map((event) => JSON.parse(JSON.stringify(event))),
-      quantumCount: this.core.getState().quantumIndex,
+      quantumCount: this.quantumIndex(),
       finalStateHash: this.stateHash(),
     };
   }
@@ -290,7 +300,7 @@ export class Runtime {
     });
     const hashes = [];
     for (const event of events) {
-      const currentQuantum = runtime.core.getState().quantumIndex;
+      const currentQuantum = runtime.quantumIndex();
       if (event.quantum !== currentQuantum) {
         throw runtimeError(
           'replay-rejected',

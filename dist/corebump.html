@@ -13986,7 +13986,7 @@ class Runtime {
   pickupPersistentStorage() {
     const handshake = this.persistentStorageHandshake();
     if (handshake.present && handshake.dirty) {
-      const quantum = this.core.getState().quantumIndex;
+      const quantum = this.quantumIndex();
       this.clearPersistentDirty();
       this.eventLog.push({ type: 'persistent-pickup', quantum });
     }
@@ -14040,7 +14040,7 @@ class Runtime {
       ? Uint8Array.from(frame)
       : encodeInputFrame(manifest, frame ?? {});
     const values = decodeInputFrame(manifest, frameBytes);
-    const quantum = this.core.getState().quantumIndex;
+    const quantum = this.quantumIndex();
     this.core.setInputs(manifest.port, values);
     const output = this.core.runQuantum();
     this.eventLog.push({ type: 'input', quantum, frame: bytesToHex(frameBytes) });
@@ -14069,7 +14069,7 @@ class Runtime {
       ? Uint8Array.from(frame)
       : encodeInputFrame(manifest, frame ?? {});
     const values = decodeInputFrame(manifest, frameBytes);
-    const quantum = this.core.getState().quantumIndex;
+    const quantum = this.quantumIndex();
     this.core.setInputs(manifest.port, values);
     this.core.beginQuantum();
     return { quantum, frame: bytesToHex(frameBytes) };
@@ -14086,7 +14086,7 @@ class Runtime {
   // (a recorded reset event at the boundary), for cores that declare
   // the corresponding mutator capability.
   applyMutator(action) {
-    const quantum = this.core.getState().quantumIndex;
+    const quantum = this.quantumIndex();
     if (action.type === 'poke-register' && typeof this.core.pokeRegister === 'function') {
       this.core.pokeRegister(action.index, action.value);
     } else if (action.type === 'poke-memory' && typeof this.core.pokeMemory === 'function') {
@@ -14115,11 +14115,21 @@ class Runtime {
     return this.core.getState();
   }
 
+  // cheap quantum counter: getState() is a full state encode
+  // (base64 ram/vram) and must never run per quantum in the shell
+  // scheduler path — that was the gb+nes audio underrun root
+  // (oz 2027-01-01: notes pause/resume with underrun crackle).
+  quantumIndex() {
+    if (typeof this.core.quantumIndex === 'function') return this.core.quantumIndex();
+    if (typeof this.core.state?.quantumIndex === 'number') return this.core.state.quantumIndex;
+    return this.core.getState().quantumIndex;
+  }
+
   exportSession() {
     return {
       header: this.sessionHeader(),
       events: this.eventLog.map((event) => JSON.parse(JSON.stringify(event))),
-      quantumCount: this.core.getState().quantumIndex,
+      quantumCount: this.quantumIndex(),
       finalStateHash: this.stateHash(),
     };
   }
@@ -14163,7 +14173,7 @@ class Runtime {
     });
     const hashes = [];
     for (const event of events) {
-      const currentQuantum = runtime.core.getState().quantumIndex;
+      const currentQuantum = runtime.quantumIndex();
       if (event.quantum !== currentQuantum) {
         throw runtimeError(
           'replay-rejected',
@@ -14431,7 +14441,7 @@ class NetplaySession {
   }
 
   currentQuantum() {
-    return this.runtime.getState().quantumIndex;
+    return this.runtime.quantumIndex();
   }
 
   confirmedQuantum() {
@@ -14766,8 +14776,8 @@ class LinkSession {
       const mismatch = pinsMismatch(this.pins, expectedPins);
       if (mismatch !== null) throw linkError('link-refused', mismatch);
     }
-    const quantumA = a.getState().quantumIndex;
-    const quantumB = b.getState().quantumIndex;
+    const quantumA = a.quantumIndex();
+    const quantumB = b.quantumIndex();
     if (quantumA !== quantumB) {
       throw linkError(
         'link-refused',
@@ -14796,7 +14806,7 @@ class LinkSession {
   }
 
   quantumIndex() {
-    return this.runtimes.a.getState().quantumIndex;
+    return this.runtimes.a.quantumIndex();
   }
 
   endpointState(endpoint) {
@@ -16332,21 +16342,31 @@ class ToolSession {
     if (runtime.romBytes !== null) this.checkpoint();
   }
 
-  quantum() { return this.runtime.getState().quantumIndex; }
+  quantum() { return this.runtime.quantumIndex(); }
 
   coreCapabilities() {
     return this.runtime.declaration().capabilities.provided.map((cap) => cap.id);
   }
 
-  context(previous = null) {
+  context(previous = null, { eagerMachineState = false } = {}) {
     const atlasValues = {};
     if (this.atlasPack) {
       for (const entry of this.atlasPack.entries) {
         atlasValues[entry.id] = readAtlasEntryLive(this.runtime, entry).stateSchemaValue;
       }
     }
+    // machineState is a full state encode; evaluate lazily, only
+    // when a binding condition actually reads it (previous-context
+    // is eager: it must capture pre-step state). encoding
+    // unconditionally per hook per quantum starved the shell
+    // audio scheduler on gb+nes (oz 2027-01-01 underrun).
+    let machineState = eagerMachineState ? this.runtime.getState() : null;
+    const runtime = this.runtime;
     return {
-      machineState: this.runtime.getState(),
+      get machineState() {
+        if (machineState === null) machineState = runtime.getState();
+        return machineState;
+      },
       atlasValues,
       session: { quantum: this.quantum(), paused: this.paused, bindingFires: this.bindingFires },
       previous,
@@ -16540,6 +16560,12 @@ class ToolSession {
   }
 
   fireHook(hook, previousContext) {
+    // no bindings on this hook: no context, no state encode.
+    let any = false;
+    for (const binding of this.bindings.values()) {
+      if (binding.hook === hook) { any = true; break; }
+    }
+    if (!any) return;
     const context = this.context(previousContext);
     for (const binding of this.bindings.values()) {
       if (binding.hook !== hook) continue;
@@ -16566,7 +16592,9 @@ class ToolSession {
     for (const { action, binding } of pending) this.applyAction(action, binding);
     this.fireHook('quantum-boundary', null);
     if (this.paused) return null;
-    const previous = this.context(null);
+    const needsPrevious = [...this.bindings.values()]
+      .some((binding) => binding.hook === 'frame' || binding.hook === 'watchpoint');
+    const previous = needsPrevious ? this.context(null, { eagerMachineState: true }) : null;
     const output = this.runtime.step(frame);
     this.fireHook('frame', previous);
     this.fireHook('watchpoint', previous);
@@ -19085,7 +19113,7 @@ class CorebumpComponent {
 
   declaration() { return this.runtime.declaration(); }
   stateHash() { return this.runtime.stateHash(); }
-  quantum() { return this.runtime.getState().quantumIndex; }
+  quantum() { return this.runtime.quantumIndex(); }
 
   async loadMedia(bytes, { persistentBytes } = {}) {
     const inspected = this.runtime.inspectMedia(bytes);
@@ -22851,7 +22879,7 @@ function createShell(root, options = {}) {
     const plan = planSpectatorBranch({
       room,
       snapshot: runtime.snapshot(),
-      quantum: runtime.getState().quantumIndex,
+      quantum: runtime.quantumIndex(),
       localLibrary,
       title: romName,
     });
@@ -23046,7 +23074,7 @@ function createShell(root, options = {}) {
     const rows = cockpitRows({
       running: running && !backgroundGate.backgrounded,
       fps: backgroundGate.backgrounded ? 0 : cockpitFps,
-      quantum: runtime?.getState?.().quantumIndex ?? null,
+      quantum: runtime?.quantumIndex?.() ?? null,
       stateHash: runtime ? runtime.stateHash() : null,
       audioState: audioContext ? audioContext.state : 'off (starts on input)',
       saveDirty,
@@ -23727,7 +23755,7 @@ function createShell(root, options = {}) {
   });
   cockpitStateButton.addEventListener('click', () => {
     if (!runtime) return;
-    setStatus(`state: quantum ${runtime.getState().quantumIndex}, hash ${runtime.stateHash()}, rom ${romName ?? 'none'}.`);
+    setStatus(`state: quantum ${runtime.quantumIndex()}, hash ${runtime.stateHash()}, rom ${romName ?? 'none'}.`);
     updateCockpit(true);
   });
   fixtureButton.addEventListener('click', () => loadFixture(fixturePicker.value));
@@ -23891,7 +23919,7 @@ function createShell(root, options = {}) {
       pauseButton.textContent = 'pause';
       audioContext?.resume?.();
       nextAudioTime = 0;
-      setStatus(`resumed from background at quantum ${runtime.getState().quantumIndex}; no catch-up burst, time in background did not run.`);
+      setStatus(`resumed from background at quantum ${runtime.quantumIndex()}; no catch-up burst, time in background did not run.`);
     }
     updateCockpit(true);
   }

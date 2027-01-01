@@ -109,7 +109,7 @@ export class CorebumpComponent {
 
   declaration() { return this.runtime.declaration(); }
   stateHash() { return this.runtime.stateHash(); }
-  quantum() { return this.runtime.getState().quantumIndex; }
+  quantum() { return this.runtime.quantumIndex(); }
 
   async loadMedia(bytes, { persistentBytes } = {}) {
     const inspected = this.runtime.inspectMedia(bytes);

@@ -218,7 +218,7 @@ export class NetplaySession {
   }
 
   currentQuantum() {
-    return this.runtime.getState().quantumIndex;
+    return this.runtime.quantumIndex();
   }
 
   confirmedQuantum() {

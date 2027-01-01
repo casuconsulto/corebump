@@ -294,3 +294,20 @@ test('predicate module round-trips; js entries export labeled, import refused', 
   assert.deepEqual(other.importPredicateModule(module), ['declarative-one']);
   assert.ok(other.overlay.has('declarative-one'));
 });
+
+test('step with no bindings never encodes full state (audio underrun regression)', () => {
+  const session = fixtureSession();
+  let encodes = 0;
+  const original = session.runtime.getState.bind(session.runtime);
+  session.runtime.getState = () => { encodes += 1; return original(); };
+  stepScript(session, 30);
+  assert.equal(encodes, 0);
+  assert.equal(session.quantum(), 30);
+  session.bind({
+    hook: 'frame',
+    condition: pred.machine('quantumIndex').gte(31),
+    action: act.pause(),
+  });
+  stepScript(session, 5);
+  assert.ok(encodes > 0);
+});

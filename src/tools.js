@@ -281,21 +281,31 @@ export class ToolSession {
     if (runtime.romBytes !== null) this.checkpoint();
   }
 
-  quantum() { return this.runtime.getState().quantumIndex; }
+  quantum() { return this.runtime.quantumIndex(); }
 
   coreCapabilities() {
     return this.runtime.declaration().capabilities.provided.map((cap) => cap.id);
   }
 
-  context(previous = null) {
+  context(previous = null, { eagerMachineState = false } = {}) {
     const atlasValues = {};
     if (this.atlasPack) {
       for (const entry of this.atlasPack.entries) {
         atlasValues[entry.id] = readAtlasEntryLive(this.runtime, entry).stateSchemaValue;
       }
     }
+    // machineState is a full state encode; evaluate lazily, only
+    // when a binding condition actually reads it (previous-context
+    // is eager: it must capture pre-step state). encoding
+    // unconditionally per hook per quantum starved the shell
+    // audio scheduler on gb+nes (oz 2027-01-01 underrun).
+    let machineState = eagerMachineState ? this.runtime.getState() : null;
+    const runtime = this.runtime;
     return {
-      machineState: this.runtime.getState(),
+      get machineState() {
+        if (machineState === null) machineState = runtime.getState();
+        return machineState;
+      },
       atlasValues,
       session: { quantum: this.quantum(), paused: this.paused, bindingFires: this.bindingFires },
       previous,
@@ -489,6 +499,12 @@ export class ToolSession {
   }
 
   fireHook(hook, previousContext) {
+    // no bindings on this hook: no context, no state encode.
+    let any = false;
+    for (const binding of this.bindings.values()) {
+      if (binding.hook === hook) { any = true; break; }
+    }
+    if (!any) return;
     const context = this.context(previousContext);
     for (const binding of this.bindings.values()) {
       if (binding.hook !== hook) continue;
@@ -515,7 +531,9 @@ export class ToolSession {
     for (const { action, binding } of pending) this.applyAction(action, binding);
     this.fireHook('quantum-boundary', null);
     if (this.paused) return null;
-    const previous = this.context(null);
+    const needsPrevious = [...this.bindings.values()]
+      .some((binding) => binding.hook === 'frame' || binding.hook === 'watchpoint');
+    const previous = needsPrevious ? this.context(null, { eagerMachineState: true }) : null;
     const output = this.runtime.step(frame);
     this.fireHook('frame', previous);
     this.fireHook('watchpoint', previous);

@@ -280,7 +280,7 @@ export class AtlasRunner {
       type: 'snapshot-created',
       snapshotId,
       label,
-      quantum: runtime.getState().quantumIndex,
+      quantum: runtime.quantumIndex(),
       stateHash: runtime.stateHash(),
     };
   }

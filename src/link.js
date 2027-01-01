@@ -94,8 +94,8 @@ export class LinkSession {
       const mismatch = pinsMismatch(this.pins, expectedPins);
       if (mismatch !== null) throw linkError('link-refused', mismatch);
     }
-    const quantumA = a.getState().quantumIndex;
-    const quantumB = b.getState().quantumIndex;
+    const quantumA = a.quantumIndex();
+    const quantumB = b.quantumIndex();
     if (quantumA !== quantumB) {
       throw linkError(
         'link-refused',
@@ -124,7 +124,7 @@ export class LinkSession {
   }
 
   quantumIndex() {
-    return this.runtimes.a.getState().quantumIndex;
+    return this.runtimes.a.quantumIndex();
   }
 
   endpointState(endpoint) {

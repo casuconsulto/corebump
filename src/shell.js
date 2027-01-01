@@ -770,7 +770,7 @@ export function createShell(root, options = {}) {
     const plan = planSpectatorBranch({
       room,
       snapshot: runtime.snapshot(),
-      quantum: runtime.getState().quantumIndex,
+      quantum: runtime.quantumIndex(),
       localLibrary,
       title: romName,
     });
@@ -965,7 +965,7 @@ export function createShell(root, options = {}) {
     const rows = cockpitRows({
       running: running && !backgroundGate.backgrounded,
       fps: backgroundGate.backgrounded ? 0 : cockpitFps,
-      quantum: runtime?.getState?.().quantumIndex ?? null,
+      quantum: runtime?.quantumIndex?.() ?? null,
       stateHash: runtime ? runtime.stateHash() : null,
       audioState: audioContext ? audioContext.state : 'off (starts on input)',
       saveDirty,
@@ -1646,7 +1646,7 @@ export function createShell(root, options = {}) {
   });
   cockpitStateButton.addEventListener('click', () => {
     if (!runtime) return;
-    setStatus(`state: quantum ${runtime.getState().quantumIndex}, hash ${runtime.stateHash()}, rom ${romName ?? 'none'}.`);
+    setStatus(`state: quantum ${runtime.quantumIndex()}, hash ${runtime.stateHash()}, rom ${romName ?? 'none'}.`);
     updateCockpit(true);
   });
   fixtureButton.addEventListener('click', () => loadFixture(fixturePicker.value));
@@ -1810,7 +1810,7 @@ export function createShell(root, options = {}) {
       pauseButton.textContent = 'pause';
       audioContext?.resume?.();
       nextAudioTime = 0;
-      setStatus(`resumed from background at quantum ${runtime.getState().quantumIndex}; no catch-up burst, time in background did not run.`);
+      setStatus(`resumed from background at quantum ${runtime.quantumIndex()}; no catch-up burst, time in background did not run.`);
     }
     updateCockpit(true);
   }
