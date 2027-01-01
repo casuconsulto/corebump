@@ -2,7 +2,7 @@
 // snapshot/restore with tamper rejection, replay with mutator and
 // reset events, shell-owned persistent storage, registry/assembly
 // genericity, manifest, accuracy derivation, and the offline bundle
-// running all three cores headless.
+// running all cores headless.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -283,9 +283,9 @@ test('persistent handshake: shell-owned storage save, reopen, resume', () => {
 });
 
 test('registry, assembly, and fixture picker carry nes as descriptor data', () => {
-  assert.equal(DEFAULT_ASSEMBLY_PROFILE.version, 4);
+  assert.equal(DEFAULT_ASSEMBLY_PROFILE.version, 5);
   const coreIds = DEFAULT_ASSEMBLY_PROFILE.cores.map((core) => core.id);
-  assert.deepEqual(coreIds, ['corebump.chip8', 'corebump.gameboy', 'corebump.nes']);
+  assert.deepEqual(coreIds, ['corebump.chip8', 'corebump.gameboy', 'corebump.nes', 'corebump.snes']);
   const componentIds = DEFAULT_ASSEMBLY_PROFILE.components.map((component) => component.id);
   assert.ok(componentIds.includes('corebump.nes'));
   assert.ok(componentIds.includes('corebump.fixture.nes'));
@@ -293,7 +293,7 @@ test('registry, assembly, and fixture picker carry nes as descriptor data', () =
     coreId: 'corebump.nes',
   });
   assert.equal(assembly.coreId, 'corebump.nes');
-  assert.equal(BUNDLED_FIXTURES.length, 3);
+  assert.equal(BUNDLED_FIXTURES.length, 4);
   const byCore = Object.fromEntries(BUNDLED_FIXTURES.map((fixture) => [fixture.coreId, fixture]));
   assert.equal(byCore['corebump.nes'].name, 'fixture.nes');
   assert.deepEqual([...byCore['corebump.nes'].bytes], [...NES_FIXTURE_ROM_BYTES]);
@@ -301,7 +301,7 @@ test('registry, assembly, and fixture picker carry nes as descriptor data', () =
 
 test('nes manifest: fields, two ports, mappers, accuracy caps, permissions, provenance', () => {
   const generated = generateManifests(rootDir);
-  assert.equal(generated.length, 3);
+  assert.equal(generated.length, 4);
   const { manifest } = generated.find((entry) => entry.path === 'manifest.nes.json');
   const committed = JSON.parse(readFileSync(join(rootDir, 'manifest.nes.json'), 'utf8'));
   assert.deepEqual(committed, manifest);
@@ -334,7 +334,7 @@ test('nes manifest: fields, two ports, mappers, accuracy caps, permissions, prov
   }
 });
 
-test('offline bundle includes all three cores and fixtures, headless, no regression', () => {
+test('offline bundle includes all four cores and fixtures, headless, no regression', () => {
   const html = readFileSync(join(rootDir, 'dist', 'corebump.html'), 'utf8');
   assert.equal(html, buildBundleText(rootDir), 'dist matches a fresh bundle build');
   assert.ok(!/https?:\/\//.test(html), 'no external references');
@@ -359,8 +359,8 @@ test('offline bundle includes all three cores and fixtures, headless, no regress
   vm.createContext(sandbox);
   vm.runInContext(scriptMatch[1], sandbox);
   assert.equal(typeof sandbox.corebump.NesCore, 'function');
-  assert.equal(sandbox.corebump.CORE_REGISTRY.length, 3);
-  assert.equal(sandbox.corebump.BUNDLED_FIXTURES.length, 3);
+  assert.equal(sandbox.corebump.CORE_REGISTRY.length, 4);
+  assert.equal(sandbox.corebump.BUNDLED_FIXTURES.length, 4);
   assert.deepEqual(
     [...sandbox.corebump.NES_FIXTURE_ROM_BYTES],
     [...NES_FIXTURE_ROM_BYTES],

@@ -1204,6 +1204,21 @@ export class SnesCore {
         this.hdmaReadEntry(channel);
       } else {
         channel.ntrl = (channel.ntrl & 0x80) | lines;
+        if (repeat) {
+          // repeat entries carry one data pattern per line in the
+          // table (direct) or at successive indirect addresses.
+          const patternLength = this.dmaPattern(channel.dmap).length;
+          if ((channel.dmap & 0x40) !== 0) {
+            channel.das = (channel.das + patternLength) & 0xffff;
+          } else {
+            for (let index = 0; index < patternLength; index += 1) {
+              channel.hdmaData[index] = this.readBus(
+                channel.a1b, (channel.a2a + index) & 0xffff,
+              );
+            }
+            channel.a2a = (channel.a2a + patternLength) & 0xffff;
+          }
+        }
       }
     }
   }
@@ -1719,9 +1734,22 @@ export class SnesCore {
     const backdrop = { color: this.cgramColor(0), priority: 0, layer: 5 };
     const forcedBlank = (ppu.inidisp & 0x80) !== 0;
     const brightness = ppu.inidisp & 0x0f;
-    const layers = [0, 1, 2, 3].map((layer) => this.renderBgLine(layer, line, pseudoHires ? 256 : width));
-    const sprites = this.renderSpriteLine(line, pseudoHires ? 256 : width);
-    const masks = [0, 1, 2, 3, 4, 5].map((layer) => this.windowMask(layer, pseudoHires ? 256 : width));
+    const blank = forcedBlank || brightness === 0;
+    const layerWidth = pseudoHires ? 256 : width;
+    const layers = [0, 1, 2, 3].map((layer) => (
+      !blank && ((ppu.tm | ppu.ts) & (1 << layer)) !== 0
+        ? this.renderBgLine(layer, line, layerWidth)
+        : new Array(layerWidth).fill(null)
+    ));
+    const sprites = !blank && ((ppu.tm | ppu.ts) & 0x10) !== 0
+      ? this.renderSpriteLine(line, layerWidth)
+      : [0, 1, 2, 3].map(() => new Array(layerWidth).fill(null));
+    if (blank || ((ppu.tm | ppu.ts) & 0x10) === 0) ppu.stat77Flags = 0;
+    const masks = [0, 1, 2, 3, 4, 5].map((layer) => (
+      layer === 5 || ((ppu.tmw | ppu.tsw) & (1 << layer)) !== 0
+        ? this.windowMask(layer, layerWidth)
+        : new Array(layerWidth).fill(false)
+    ));
     // priority order, front to back, as [kind, index, priority]
     // where kind 'bg' selects a layer priority plane and 'obj' a
     // sprite priority class.
@@ -2665,6 +2693,30 @@ export class SnesCore {
 
   // one spc700 step: an ipl state-machine step, or one instruction.
   // returns spc cycles consumed.
+  advanceSpcTimers(cycles) {
+    this.spcTimersAdvance(cycles);
+  }
+
+  runSpcCycles(cycles) {
+    const audio = this.state.audio;
+    let remaining = cycles;
+    while (remaining > 0) {
+      // idle fast paths with identical observable state: the ipl
+      // ready loop polling a port that has not started an upload,
+      // and sleep/stop. timers still advance in bulk.
+      const iplIdle = audio.pc >= 0xffc0 && (audio.control & 0x80) !== 0
+        && audio.iplMode === 0 && audio.portsIn[0] !== 0xcc;
+      if (iplIdle || audio.halted) {
+        this.advanceSpcTimers(remaining);
+        audio.spcCycles += remaining;
+        return;
+      }
+      const before = audio.spcCycles;
+      this.spcStep();
+      remaining -= audio.spcCycles - before;
+    }
+  }
+
   spcStep() {
     const audio = this.state.audio;
     if (audio.iplMode !== 2) {
@@ -3365,6 +3417,25 @@ export class SnesCore {
   dspSample() {
     const audio = this.state.audio;
     const regs = audio.dspRegs;
+    // silent fast path: soft reset + mute + echo write disabled and
+    // no key-on pending means every voice is ended and the output
+    // is exact silence; only echo position and noise clock advance.
+    if ((regs[0x6c] & 0xe0) === 0xe0
+      && audio.voices.every((voice) => voice.ended && !voice.keyOnPending)) {
+      const period = this.envelopeRatePeriod(regs[0x6c] & 0x1f);
+      if (period > 0) {
+        audio.noiseTick += 1;
+        if (audio.noiseTick >= period) {
+          audio.noiseTick = 0;
+          const feedback = ((audio.noiseLfsr >> 14) ^ (audio.noiseLfsr >> 13)) & 1;
+          audio.noiseLfsr = ((audio.noiseLfsr << 1) & 0x7fff) | feedback;
+          if (audio.noiseLfsr === 0) audio.noiseLfsr = 1;
+        }
+      }
+      const echoLength = Math.max(4, (regs[0x7d] & 0x0f) * 2048);
+      audio.echoPos = (audio.echoPos + 4) % echoLength;
+      return [0, 0];
+    }
     const flg = regs[0x6c];
     for (let index = 0; index < 8; index += 1) {
       if (audio.voices[index].keyOnPending) this.keyOnVoice(index);

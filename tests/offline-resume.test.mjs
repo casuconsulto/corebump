@@ -69,7 +69,7 @@ test('save, close, reopen, resume: persisted bytes alone resume bit-exact', () =
 });
 
 test('bundled fixture picker offers the hand-authored fixtures', () => {
-  assert.equal(BUNDLED_FIXTURES.length, 3);
+  assert.equal(BUNDLED_FIXTURES.length, 4);
   for (const fixture of BUNDLED_FIXTURES) {
     assert.ok(fixture.id && fixture.coreId && fixture.label);
     assert.ok(fixture.bytes.length > 0);

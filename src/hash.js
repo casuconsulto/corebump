@@ -112,41 +112,58 @@ export function sha256Hex(input) {
 
 const BASE64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
+const BASE64_DECODE = (() => {
+  const table = new Int16Array(128).fill(-1);
+  for (let index = 0; index < BASE64_ALPHABET.length; index += 1) {
+    table[BASE64_ALPHABET.charCodeAt(index)] = index;
+  }
+  return table;
+})();
+
 export function bytesToBase64(bytes) {
-  let output = '';
+  const chunks = [];
+  let chunk = '';
   for (let index = 0; index < bytes.length; index += 3) {
     const first = bytes[index];
     const second = index + 1 < bytes.length ? bytes[index + 1] : 0;
     const third = index + 2 < bytes.length ? bytes[index + 2] : 0;
-    output += BASE64_ALPHABET[first >> 2];
-    output += BASE64_ALPHABET[((first & 0x03) << 4) | (second >> 4)];
-    output += index + 1 < bytes.length
-      ? BASE64_ALPHABET[((second & 0x0f) << 2) | (third >> 6)]
-      : '=';
-    output += index + 2 < bytes.length ? BASE64_ALPHABET[third & 0x3f] : '=';
+    chunk += BASE64_ALPHABET[first >> 2]
+      + BASE64_ALPHABET[((first & 0x03) << 4) | (second >> 4)]
+      + (index + 1 < bytes.length
+        ? BASE64_ALPHABET[((second & 0x0f) << 2) | (third >> 6)]
+        : '=')
+      + (index + 2 < bytes.length ? BASE64_ALPHABET[third & 0x3f] : '=');
+    if (chunk.length >= 65536) {
+      chunks.push(chunk);
+      chunk = '';
+    }
   }
-  return output;
+  chunks.push(chunk);
+  return chunks.join('');
 }
 
 export function base64ToBytes(text) {
   if (typeof text !== 'string' || text.length % 4 !== 0) {
     throw new Error('invalid base64 string');
   }
-  const lookup = new Map([...BASE64_ALPHABET].map((character, index) => [character, index]));
   const padding = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0;
   const bytes = new Uint8Array((text.length / 4) * 3 - padding);
   let offset = 0;
   for (let index = 0; index < text.length; index += 4) {
-    const values = [];
+    let values = 0;
     for (let part = 0; part < 4; part += 1) {
-      const character = text[index + part];
-      if (character === '=') values.push(0);
-      else if (lookup.has(character)) values.push(lookup.get(character));
-      else throw new Error('invalid base64 string');
+      const code = text.charCodeAt(index + part);
+      if (code === 61) { // '='
+        values <<= 6;
+      } else if (code < 128 && BASE64_DECODE[code] >= 0) {
+        values = (values << 6) | BASE64_DECODE[code];
+      } else {
+        throw new Error('invalid base64 string');
+      }
     }
-    if (offset < bytes.length) bytes[offset] = (values[0] << 2) | (values[1] >> 4);
-    if (offset + 1 < bytes.length) bytes[offset + 1] = ((values[1] & 0x0f) << 4) | (values[2] >> 2);
-    if (offset + 2 < bytes.length) bytes[offset + 2] = ((values[2] & 0x03) << 6) | values[3];
+    if (offset < bytes.length) bytes[offset] = (values >> 16) & 0xff;
+    if (offset + 1 < bytes.length) bytes[offset + 1] = (values >> 8) & 0xff;
+    if (offset + 2 < bytes.length) bytes[offset + 2] = values & 0xff;
     offset += 3;
   }
   return bytes;

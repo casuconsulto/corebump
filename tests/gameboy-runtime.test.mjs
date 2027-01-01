@@ -279,8 +279,8 @@ test('offline bundle includes the cores and fixtures, headless', () => {
   vm.createContext(sandbox);
   vm.runInContext(scriptMatch[1], sandbox);
   assert.equal(typeof sandbox.corebump.GameboyCore, 'function');
-  assert.equal(sandbox.corebump.CORE_REGISTRY.length, 3);
-  assert.equal(sandbox.corebump.BUNDLED_FIXTURES.length, 3);
+  assert.equal(sandbox.corebump.CORE_REGISTRY.length, 4);
+  assert.equal(sandbox.corebump.BUNDLED_FIXTURES.length, 4);
   assert.deepEqual(
     [...sandbox.corebump.GAMEBOY_FIXTURE_ROM_BYTES],
     [...GAMEBOY_FIXTURE_ROM_BYTES],
@@ -338,7 +338,7 @@ test('offline bundle includes the cores and fixtures, headless', () => {
 });
 
 test('bundled fixture picker offers the hand-authored fixtures', () => {
-  assert.equal(BUNDLED_FIXTURES.length, 3);
+  assert.equal(BUNDLED_FIXTURES.length, 4);
   const byCore = Object.fromEntries(BUNDLED_FIXTURES.map((fixture) => [fixture.coreId, fixture]));
   assert.equal(byCore['corebump.chip8'].name, 'fixture.ch8');
   assert.equal(byCore['corebump.gameboy'].name, 'fixture.gb');
