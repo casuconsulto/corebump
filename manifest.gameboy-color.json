@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "7d0f0660368c7af42375fc2c52178916bffdc04b4a2b1e919ce8dbd2da5bc800",
+  "contentHash": "a41053c3de1f23429054548b573ccf9de20211c99a9abbdfe9ff7542546ffaca",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -266,7 +266,7 @@
     "audioMapping": "centered-unipolar-v1 as the dmg core; samples per quantum are speed-independent (dot clock)",
     "subsystemAdvanceGranularity": "per m-cycle (4 dots normal speed, 2 dots double speed) with in-cycle event resolution where observable at instruction boundaries",
     "speedSwitchStall": "declared fixed 8192 dots; subsystems advance, interrupts pend, new speed from the first instruction after the stall",
-    "hdmaPlacement": "hdma block transfers at the declared mode-0 placement (cpu halt occupies the first 32 dots of mode 0, block lands as the halt completes); armed with lcd off waits; gdma 32 dots per block at either speed",
+    "hdmaPlacement": "hdma block transfers at the declared mode-0 placement (cpu halt occupies the first 32 dots of mode 0, block lands as the halt completes); armed during hblank or with lcd off copies one block immediately; no transfer while cpu halted; gdma 32 dots per block at either speed",
     "vramDmaOutOfRange": "out-of-range sources follow the ordinary memory map; destination wraps 0x9ff0 to 0x8000, source wraps modulo 65536; declared, not hardware-verified",
     "opriKey0": "read-only, mode-derived; writes ignored in both modes",
     "paletteHighByte": "bit 7 of odd palette bytes is not stored and reads 0",
@@ -334,7 +334,7 @@
       {
         "id": "picture-rendering",
         "label": "self-reported",
-        "evidence": "tests/gameboy-color-core.test.mjs asserts exact bgr555 pixels for palette select, tile bank 1 data, x/y flips, the full cgb priority table, oam-order sprite priority vs compat x-priority, and the compat grayscale path. rendering is scanline-granular; within-line effects are not reproduced and compat colors are grayscale by declaration, not hardware colorization.",
+        "evidence": "tests/gameboy-color-core.test.mjs asserts exact bgr555 pixels for palette select, tile bank 1 data, x/y flips, the full cgb priority table, oam-order sprite priority vs compat x-priority, and the compat grayscale path. tests/gameboy-color-visual.test.mjs renders window-split/attribute/sprite-priority scenes across frames and the window y condition (mid-frame wy below ly cannot summon the window; gbc lcdc bit5 clear resets it). rendering is scanline-granular; within-line effects are not reproduced and compat colors are grayscale by declaration, not hardware colorization.",
         "knownFailures": [
           "within-line raster effects not reproduced",
           "compat palettes are grayscale for every game; no checksum table or boot button combinations"
@@ -361,7 +361,7 @@
       {
         "id": "vram-dma",
         "label": "self-reported",
-        "evidence": "tests/gameboy-color-core.test.mjs verifies gdma contents into both vram banks, hdma one-block-per-visible-line pacing, cancel read-back, vbk redirection between blocks, ignored writes while active, and lcd-off arming waiting. block placement within mode 0 and lcd-off behavior are declared simplifications; out-of-range sources follow the memory map by declaration.",
+        "evidence": "tests/gameboy-color-core.test.mjs verifies gdma contents into both vram banks, hdma one-block-per-visible-line pacing, cancel read-back, vbk redirection between blocks, ignored writes while active, lcd-off arming copying exactly one block, hblank arming copying the first block same line, and no transfer while the cpu is halted (tests/gameboy-color-visual.test.mjs). block placement within mode 0 is a declared simplification; out-of-range sources follow the memory map by declaration.",
         "knownFailures": [
           "hdma block lands at the declared mode-0 placement, not hardware-verified",
           "gdma/hdma out-of-range sources and address wraps are declared, not hardware-verified",
@@ -508,6 +508,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "00a40e91af267d041549c8103d10629a0a19210df7dcee1a063955d45a345bf2"
+    "value": "3c6deab32152b9a1ec43ce1b2c8db9717651070589b4c74d5935438e9e9e973b"
   }
 }

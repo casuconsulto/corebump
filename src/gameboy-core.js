@@ -460,7 +460,7 @@ export function gameboyColorDeclaration() {
       audioMapping: 'centered-unipolar-v1 as the dmg core; samples per quantum are speed-independent (dot clock)',
       subsystemAdvanceGranularity: 'per m-cycle (4 dots normal speed, 2 dots double speed) with in-cycle event resolution where observable at instruction boundaries',
       speedSwitchStall: 'declared fixed 8192 dots; subsystems advance, interrupts pend, new speed from the first instruction after the stall',
-      hdmaPlacement: 'hdma block transfers at the declared mode-0 placement (cpu halt occupies the first 32 dots of mode 0, block lands as the halt completes); armed with lcd off waits; gdma 32 dots per block at either speed',
+      hdmaPlacement: 'hdma block transfers at the declared mode-0 placement (cpu halt occupies the first 32 dots of mode 0, block lands as the halt completes); armed during hblank or with lcd off copies one block immediately; no transfer while cpu halted; gdma 32 dots per block at either speed',
       vramDmaOutOfRange: 'out-of-range sources follow the ordinary memory map; destination wraps 0x9ff0 to 0x8000, source wraps modulo 65536; declared, not hardware-verified',
       opriKey0: 'read-only, mode-derived; writes ignored in both modes',
       paletteHighByte: 'bit 7 of odd palette bytes is not stored and reads 0',
@@ -705,6 +705,7 @@ export class GameboyCore {
       mode3EndDot: 252,
       windowLineCounter: 0,
       windowDrawnThisLine: false,
+      windowYCondition: true, // ly 0 == wy 0 at boot
       statLinePrevious: false,
       statCoincidence: true,
       lcdStartup: false,
@@ -1611,7 +1612,12 @@ export class GameboyCore {
     dma.active = true;
     if ((value & 0x80) !== 0) {
       dma.mode = 'hblank';
-      dma.blockHaltDots = 0;
+      // pan docs vdma quirks: starting hdma during hblank copies
+      // the first block immediately; starting while the lcd is
+      // off copies exactly one block, then waits for lcd on.
+      const state = this.state;
+      dma.blockHaltDots = (!state.lcdOn
+        || (state.ly < 144 && state.mode === 0)) ? 32 : 0;
     } else {
       dma.mode = 'gdma';
       dma.blockHaltDots = 32;
@@ -1888,6 +1894,11 @@ export class GameboyCore {
   writeLcdc(value) {
     const state = this.state;
     const wasOn = state.lcdOn;
+    // on gbc, clearing the window enable bit resets the window
+    // y condition for the rest of the frame (pan docs window).
+    if (this.isColor && (state.io.lcdc & 0x20) !== 0 && (value & 0x20) === 0) {
+      state.windowYCondition = false;
+    }
     state.io.lcdc = value;
     state.lcdOn = (value & 0x80) !== 0;
     if (wasOn && !state.lcdOn) {
@@ -1905,6 +1916,7 @@ export class GameboyCore {
       state.mode3EndDot = 252 + (state.io.scx & 7);
       state.windowLineCounter = 0;
       state.windowDrawnThisLine = false;
+      state.windowYCondition = state.io.wy === 0;
       state.framePixels.fill(this.isColor ? 0x7fff : 0);
       this.refreshMode();
       this.evaluateStatLine();
@@ -1976,7 +1988,7 @@ export class GameboyCore {
     const bgMapBase = (io.lcdc & 0x08) !== 0 ? 0x1c00 : 0x1800;
     const windowMapBase = (io.lcdc & 0x40) !== 0 ? 0x1c00 : 0x1800;
     const windowActive = bgEnabled && (io.lcdc & 0x20) !== 0
-      && io.wy <= ly && io.wx <= 166;
+      && state.windowYCondition && io.wx <= 166;
     const windowStartX = io.wx - 7;
     if (this.renderBgColors === undefined) {
       this.renderBgColors = new Uint8Array(160);
@@ -2115,7 +2127,7 @@ export class GameboyCore {
     const bgMapBase = (io.lcdc & 0x08) !== 0 ? 0x1c00 : 0x1800;
     const windowMapBase = (io.lcdc & 0x40) !== 0 ? 0x1c00 : 0x1800;
     const windowActive = bgEnabled && (io.lcdc & 0x20) !== 0
-      && io.wy <= ly && io.wx <= 166;
+      && state.windowYCondition && io.wx <= 166;
     const windowStartX = io.wx - 7;
     if (this.renderBgColors === undefined) {
       this.renderBgColors = new Uint8Array(160);
@@ -2665,7 +2677,8 @@ export class GameboyCore {
         cgb.speedSwitchStallDots = Math.max(0, cgb.speedSwitchStallDots - dots);
       }
       const dma = cgb.vramDma;
-      if (dma.active && dma.blockHaltDots > 0) {
+      // vram dma transfers cannot occur while the cpu is halted.
+      if (!state.halted && dma.active && dma.blockHaltDots > 0) {
         dma.blockHaltDots -= dots;
         if (dma.blockHaltDots <= 0) {
           dma.blockHaltDots = 0;
@@ -2698,10 +2711,19 @@ export class GameboyCore {
         }
         state.ly += 1;
         state.lcdStartup = false;
-        if (state.ly === 144) state.ifBits |= 0x01;
+        if (state.ly === 144) {
+          state.ifBits |= 0x01;
+          state.windowYCondition = false;
+        }
         if (state.ly > 153) {
           state.ly = 0;
           state.windowLineCounter = 0;
+        }
+        // window y condition: latched only when wy == ly at the
+        // beginning of a scanline; a mid-frame wy write below
+        // the current ly cannot summon the window this frame.
+        if (state.ly < 144 && io.wy === state.ly) {
+          state.windowYCondition = true;
         }
       }
       this.refreshMode();
@@ -3380,7 +3402,7 @@ export class GameboyCore {
     const cpu = (durationM) => ({ durationM, dotsPerM, kind: 'cpu' });
     if (this.isColor) {
       const cgb = state.cgb;
-      if (cgb.vramDma.active && cgb.vramDma.blockHaltDots > 0) return idle(1);
+      if (!state.halted && cgb.vramDma.active && cgb.vramDma.blockHaltDots > 0) return idle(1);
       if (cgb.speedSwitchStallDots > 0) return idle(1);
     }
     if (state.stopped) {

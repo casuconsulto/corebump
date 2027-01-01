@@ -575,7 +575,8 @@ test('gdma contents and halt; hdma pacing, cancel, vbk redirect, ignored, lcd of
   assert.equal(redirect.state.vram[8192 + 16], 0x40); // later blocks bank1
   assert.equal(redirect.state.vram[8192 + 48], 0x60);
 
-  // armed with lcd off waits, then paces when lcd turns on.
+  // armed with lcd off copies exactly one block immediately
+  // (pan docs vdma quirk), then paces when lcd turns on.
   const lcdOff = gbcCore([]);
   lcdOff.pokeMemory(0xff40, 0x00);
   for (let index = 0; index < 32; index += 1) lcdOff.pokeMemory(0xc100 + index, 0x70 + index);
@@ -583,7 +584,9 @@ test('gdma contents and halt; hdma pacing, cancel, vbk redirect, ignored, lcd of
   lcdOff.pokeMemory(0xff53, 0x00); lcdOff.pokeMemory(0xff54, 0x00);
   lcdOff.pokeMemory(0xff55, 0x81);
   runQuanta(lcdOff, [0]);
-  assert.equal(lcdOff.state.cgb.vramDma.remaining, 2);
+  assert.equal(lcdOff.state.cgb.vramDma.remaining, 1);
+  assert.equal(lcdOff.state.vram[0], 0x70);
+  assert.equal(lcdOff.state.vram[16], 0x00);
   lcdOff.pokeMemory(0xff40, 0x91);
   runQuanta(lcdOff, [0]);
   assert.equal(lcdOff.state.cgb.vramDma.active, false);

@@ -281,7 +281,7 @@ export const GAMEBOY_COLOR_ACCURACY_AREAS = [
   },
   {
     id: 'picture-rendering', label: 'self-reported',
-    evidence: 'tests/gameboy-color-core.test.mjs asserts exact bgr555 pixels for palette select, tile bank 1 data, x/y flips, the full cgb priority table, oam-order sprite priority vs compat x-priority, and the compat grayscale path. rendering is scanline-granular; within-line effects are not reproduced and compat colors are grayscale by declaration, not hardware colorization.',
+    evidence: 'tests/gameboy-color-core.test.mjs asserts exact bgr555 pixels for palette select, tile bank 1 data, x/y flips, the full cgb priority table, oam-order sprite priority vs compat x-priority, and the compat grayscale path. tests/gameboy-color-visual.test.mjs renders window-split/attribute/sprite-priority scenes across frames and the window y condition (mid-frame wy below ly cannot summon the window; gbc lcdc bit5 clear resets it). rendering is scanline-granular; within-line effects are not reproduced and compat colors are grayscale by declaration, not hardware colorization.',
     knownFailures: ['within-line raster effects not reproduced', 'compat palettes are grayscale for every game; no checksum table or boot button combinations'],
   },
   {
@@ -296,7 +296,7 @@ export const GAMEBOY_COLOR_ACCURACY_AREAS = [
   },
   {
     id: 'vram-dma', label: 'self-reported',
-    evidence: 'tests/gameboy-color-core.test.mjs verifies gdma contents into both vram banks, hdma one-block-per-visible-line pacing, cancel read-back, vbk redirection between blocks, ignored writes while active, and lcd-off arming waiting. block placement within mode 0 and lcd-off behavior are declared simplifications; out-of-range sources follow the memory map by declaration.',
+    evidence: 'tests/gameboy-color-core.test.mjs verifies gdma contents into both vram banks, hdma one-block-per-visible-line pacing, cancel read-back, vbk redirection between blocks, ignored writes while active, lcd-off arming copying exactly one block, hblank arming copying the first block same line, and no transfer while the cpu is halted (tests/gameboy-color-visual.test.mjs). block placement within mode 0 is a declared simplification; out-of-range sources follow the memory map by declaration.',
     knownFailures: ['hdma block lands at the declared mode-0 placement, not hardware-verified', 'gdma/hdma out-of-range sources and address wraps are declared, not hardware-verified', 'vram dma vs oam dma bus contention not modeled beyond each halt rule'],
   },
   {
