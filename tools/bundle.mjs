@@ -226,6 +226,9 @@ if (typeof document !== 'undefined') {
   #corebump-root { max-width: 72rem; margin: 0 auto; min-width: 0; }
   #corebump-root :is(p, li, h1, h2, span, label) { overflow-wrap: anywhere; }
   .corebump-stage { position: relative; width: min(100%, 900px); max-width: 100%; background: #000; }
+  .corebump-stage:focus { outline: 3px solid #e8f0e8; outline-offset: 2px; }
+  .corebump-stage[data-keyboard-focus="focused"] { outline: 3px solid #e8f0e8; outline-offset: 2px; }
+  .corebump-focus-badge { position: absolute; right: 0.5rem; bottom: 0.5rem; max-width: calc(100% - 1rem); background: rgba(10,13,16,0.82); border: 1px solid #e8f0e8; padding: 0.2rem 0.45rem; font-size: 0.75rem; pointer-events: none; }
   .corebump-stage:fullscreen { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
   .corebump-stage:fullscreen .corebump-canvas { width: auto; max-width: 100%; max-height: 100%; }
   .corebump-canvas { width: 100%; height: auto; max-width: 100%; aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; display: block; }

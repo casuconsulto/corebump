@@ -11,6 +11,9 @@
   #corebump-root { max-width: 72rem; margin: 0 auto; min-width: 0; }
   #corebump-root :is(p, li, h1, h2, span, label) { overflow-wrap: anywhere; }
   .corebump-stage { position: relative; width: min(100%, 900px); max-width: 100%; background: #000; }
+  .corebump-stage:focus { outline: 3px solid #e8f0e8; outline-offset: 2px; }
+  .corebump-stage[data-keyboard-focus="focused"] { outline: 3px solid #e8f0e8; outline-offset: 2px; }
+  .corebump-focus-badge { position: absolute; right: 0.5rem; bottom: 0.5rem; max-width: calc(100% - 1rem); background: rgba(10,13,16,0.82); border: 1px solid #e8f0e8; padding: 0.2rem 0.45rem; font-size: 0.75rem; pointer-events: none; }
   .corebump-stage:fullscreen { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
   .corebump-stage:fullscreen .corebump-canvas { width: auto; max-width: 100%; max-height: 100%; }
   .corebump-canvas { width: 100%; height: auto; max-width: 100%; aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; display: block; }
@@ -26780,6 +26783,96 @@ const TOUCH_KEYPAD_LAYOUT = [
   [0xa, 0x0, 0xb, 0xf],
 ];
 
+// keyboard capture (oz 2027-01-01): playing with arrow keys, focus
+// was lost somehow and the page started scrolling. root cause was
+// the repeat guard returning before preventDefault, so a held arrow
+// scrolled on every auto-repeat. capture is now a pure decision:
+// while a session is loaded, mapped game keys (and the scroll keys
+// arrows/space even when a core does not map them) are captured on
+// keydown including repeats and on keyup, wherever focus sits,
+// except text-entry targets (text-like input, textarea, select,
+// contenteditable) and modified shortcuts (ctrl/meta/alt). stage
+// focus is an indicator and click target, never a gate: losing it
+// cannot leak keys to the page.
+const SCROLL_CAPTURE_CODES = new Set([
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space',
+]);
+
+const TEXT_ENTRY_INPUT_TYPES = new Set([
+  '', 'text', 'search', 'password', 'email', 'url', 'tel', 'number',
+  'date', 'time', 'datetime-local', 'month', 'week', 'range',
+]);
+
+function isTextEntryTarget(target) {
+  let node = target;
+  while (node) {
+    const tag = String(node.tagName ?? '').toUpperCase();
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (tag === 'INPUT') {
+      return TEXT_ENTRY_INPUT_TYPES.has(String(node.type ?? '').toLowerCase());
+    }
+    if (node.isContentEditable === true) return true;
+    const editable = node.getAttribute?.('contenteditable');
+    if (editable !== null && editable !== undefined && editable !== 'false') return true;
+    node = node.parentElement ?? null;
+  }
+  return false;
+}
+
+function gameKeyCapture({
+  code, keyboard, sessionLoaded, target, ctrlKey, metaKey, altKey,
+} = {}) {
+  const field = keyboard && Object.prototype.hasOwnProperty.call(keyboard, code)
+    ? keyboard[code]
+    : null;
+  if (!sessionLoaded || ctrlKey || metaKey || altKey) {
+    return { capture: false, field: null };
+  }
+  if (isTextEntryTarget(target)) return { capture: false, field: null };
+  if (field !== null || SCROLL_CAPTURE_CODES.has(code)) {
+    return { capture: true, field };
+  }
+  return { capture: false, field: null };
+}
+
+function createGameKeyHandler({ getKeyboard, isSessionLoaded, pressed, onPress }) {
+  const decide = (event) => gameKeyCapture({
+    code: event.code,
+    keyboard: getKeyboard(),
+    sessionLoaded: isSessionLoaded(),
+    target: event.target,
+    ctrlKey: event.ctrlKey,
+    metaKey: event.metaKey,
+    altKey: event.altKey,
+  });
+  return {
+    keydown(event) {
+      const { capture, field } = decide(event);
+      if (!capture) return false;
+      // preventDefault before the repeat check: held keys repeat,
+      // and every repeat is a page-scroll opportunity.
+      event.preventDefault();
+      if (field !== null && !event.repeat) {
+        onPress?.();
+        pressed.add(field);
+      }
+      return true;
+    },
+    keyup(event) {
+      const { capture } = decide(event);
+      // release unconditionally: focus may have moved into a text
+      // field while the key was held, and the field must not stick.
+      const keyboard = getKeyboard();
+      if (keyboard && Object.prototype.hasOwnProperty.call(keyboard, event.code)) {
+        pressed.delete(keyboard[event.code]);
+      }
+      if (!capture) return false;
+      event.preventDefault();
+      return true;
+    },
+  };
+}
+
 function createTouchKeypadState() {
   const state = {
     mask: 0,
@@ -26982,6 +27075,24 @@ function createShell(root, options = {}) {
   const subtitle = shellElement('p', 'corebump-subtitle');
   const canvas = shellElement('canvas', 'corebump-canvas');
   const stage = shellElement('div', 'corebump-stage');
+  // stage is click-to-focus with a labeled indicator (shape + text,
+  // never color alone). capture does not depend on this focus; the
+  // badge says where keys go either way.
+  stage.tabIndex = 0;
+  stage.setAttribute('role', 'application');
+  stage.setAttribute('aria-label', 'game stage — click to focus keyboard controls');
+  stage.dataset.keyboardFocus = 'unfocused';
+  const focusBadge = shellElement(
+    'div', 'corebump-focus-badge', '⌨ click stage to focus keyboard',
+  );
+  function refreshFocusBadge() {
+    const focused = stage.dataset.keyboardFocus === 'focused';
+    focusBadge.textContent = !runtime
+      ? '⌨ click stage to focus keyboard'
+      : focused
+        ? '⌨ keyboard focused — keys go to the game'
+        : '⌨ keys go to the game — click stage to focus';
+  }
   const touchOverlay = shellElement('div', 'corebump-touch-overlay');
   touchOverlay.style.display = 'none'; // refresh decides; no desktop flash
   const cockpit = shellElement('div', 'corebump-cockpit');
@@ -26993,7 +27104,21 @@ function createShell(root, options = {}) {
   const cockpitStateButton = shellElement('button', null, '⬢ state');
   cockpitActions.append(cockpitStepButton, cockpitRewindButton, cockpitStateButton);
   cockpit.append(cockpitList, cockpitActions);
-  stage.append(canvas, touchOverlay, cockpit);
+  stage.append(canvas, touchOverlay, cockpit, focusBadge);
+  stage.addEventListener('focus', () => {
+    stage.dataset.keyboardFocus = 'focused';
+    refreshFocusBadge();
+  });
+  stage.addEventListener('blur', () => {
+    stage.dataset.keyboardFocus = 'unfocused';
+    refreshFocusBadge();
+  });
+  stage.addEventListener('pointerdown', (event) => {
+    // clicks on controls inside the stage (touch keys, cockpit
+    // buttons, console drawer) keep their own focus behavior.
+    if (event.target?.closest?.('button, input, select, textarea, a, [contenteditable]')) return;
+    stage.focus({ preventScroll: true });
+  });
   const playBar = shellElement('div', 'corebump-controls corebump-play-bar');
   const fullscreenButton = shellElement('button', null, '⛶ fullscreen');
   const cockpitButton = shellElement('button', null, '▭ cockpit');
@@ -27940,6 +28065,8 @@ function createShell(root, options = {}) {
     attachToolSession();
     running = true;
     pauseButton.textContent = 'pause';
+    refreshFocusBadge();
+    stage.focus({ preventScroll: true });
     updateAtlasPanel();
     const titleNote = result.cartridge?.title ? ` "${result.cartridge.title}"` : '';
     const persistentNote = result.persistentBytesLength
@@ -28077,6 +28204,7 @@ function createShell(root, options = {}) {
     attachToolSession();
     running = true;
     pauseButton.textContent = 'pause';
+    refreshFocusBadge();
     updateAtlasPanel();
     setStatus(`resumed ${romName} on the ${nextDescriptor.system} core at quantum ${record.snapshot.header.quantumIndex} from local storage.`);
     return true;
@@ -28379,11 +28507,15 @@ function createShell(root, options = {}) {
   consoleLogs.addEventListener('click', () => {
     downloadText('corebump-log-file.json', JSON.stringify(fileLogEntries, null, 2));
   });
+  const gameKeys = createGameKeyHandler({
+    getKeyboard: () => descriptor.controls.keyboard,
+    isSessionLoaded: () => runtime !== null,
+    pressed: keyboardPressed,
+    onPress: ensureAudio,
+  });
   window.addEventListener('keydown', (event) => {
-    const targetTag = event.target?.tagName;
-    if (event.target === consoleInput || targetTag === 'INPUT'
-      || targetTag === 'TEXTAREA' || targetTag === 'SELECT') return;
-    if (event.code === 'Backquote') {
+    if (event.target === consoleInput || isTextEntryTarget(event.target)) return;
+    if (event.code === 'Backquote' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       consoleSurfaceState.toggleDrawer();
       renderConsolePlacement(true);
@@ -28394,16 +28526,10 @@ function createShell(root, options = {}) {
       renderConsolePlacement();
       return;
     }
-    const field = descriptor.controls.keyboard[event.code];
-    if (field === undefined || event.repeat) return;
-    if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
-    ensureAudio();
-    keyboardPressed.add(field);
+    gameKeys.keydown(event);
   });
   window.addEventListener('keyup', (event) => {
-    const field = descriptor.controls.keyboard[event.code];
-    if (field === undefined) return;
-    keyboardPressed.delete(field);
+    gameKeys.keyup(event);
   });
 
   // background throttle reconciled with console tab: play's
