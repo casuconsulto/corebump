@@ -396,7 +396,7 @@ export function decodeGameboyColorState(encoded, cartridge) {
   const ppuMode = requireInteger(encoded.mode, 0, 3, 'mode');
   const mode3EndDot = requireInteger(encoded.mode3EndDot, 252, 259, 'mode3EndDot');
   if (!lcdOn && ly !== 0) canonicalFail('ly nonzero while lcd off');
-  if (ppuMode !== gameboyModeForState({ lcdOn, ly, dot, mode3EndDot, lcdStartup: requireBoolean(encoded.lcdStartup, 'lcdStartup') })) {
+  if (ppuMode !== gameboyModeForState({ lcdOn, ly, dot, mode3EndDot, lcdStartup: encoded.lcdStartup === undefined ? false : requireBoolean(encoded.lcdStartup, 'lcdStartup') })) {
     canonicalFail('mode disagrees with ly, dot, and lcd state');
   }
 
@@ -587,8 +587,8 @@ export function decodeGameboyColorState(encoded, cartridge) {
     windowLineCounter: requireInteger(encoded.windowLineCounter, 0, 144, 'windowLineCounter'),
     windowDrawnThisLine: requireBoolean(encoded.windowDrawnThisLine, 'windowDrawnThisLine'),
     statLinePrevious: requireBoolean(encoded.statLinePrevious, 'statLinePrevious'),
-    statCoincidence: requireBoolean(encoded.statCoincidence, 'statCoincidence'),
-    lcdStartup: requireBoolean(encoded.lcdStartup, 'lcdStartup'),
+    statCoincidence: encoded.statCoincidence === undefined ? false : requireBoolean(encoded.statCoincidence, 'statCoincidence'),
+    lcdStartup: encoded.lcdStartup === undefined ? false : requireBoolean(encoded.lcdStartup, 'lcdStartup'),
     framePixels: unpackGameboyColorFramePixels(
       requireBytes(encoded.framePixels, 46080, 'framePixels'),
     ),

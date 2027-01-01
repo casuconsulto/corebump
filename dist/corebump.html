@@ -2327,7 +2327,7 @@ const GAMEBOY_STATE_SCHEMA = {
     { path: 'windowLineCounter', type: 'integer', min: 0, max: 144 },
     { path: 'windowDrawnThisLine', type: 'boolean' },
     { path: 'statLinePrevious', type: 'boolean' },
-    { path: 'statCoincidence', type: 'boolean', note: 'latched while lcd off' },
+    { path: 'statCoincidence', type: 'boolean', note: 'latched while lcd off; additive, absent in older v2 snapshots decodes false' },
     { path: 'lcdStartup', type: 'boolean', note: 'first line after lcd enable reports mode 0 for 80 dots' },
     { path: 'framePixels', type: 'pixels', width: 160, height: 144, encoding: 'base64-packed-2bit-row-major-msb-first', length: 5760 },
     { path: 'dma.active', type: 'boolean' },
@@ -2622,7 +2622,7 @@ function decodeGameboyState(encoded, cartridge) {
   if (!lcdOn && ly !== 0) {
     throw new Error('snapshot is not canonical: ly nonzero while lcd off');
   }
-  if (mode !== gameboyModeForState({ lcdOn, ly, dot, mode3EndDot, lcdStartup: gameboyRequireBoolean(encoded.lcdStartup, 'lcdStartup') })) {
+  if (mode !== gameboyModeForState({ lcdOn, ly, dot, mode3EndDot, lcdStartup: encoded.lcdStartup === undefined ? false : gameboyRequireBoolean(encoded.lcdStartup, 'lcdStartup') })) {
     throw new Error('snapshot is not canonical: mode disagrees with ly, dot, and lcd state');
   }
 
@@ -2734,8 +2734,8 @@ function decodeGameboyState(encoded, cartridge) {
     windowLineCounter: gameboyRequireInteger(encoded.windowLineCounter, 0, 144, 'windowLineCounter'),
     windowDrawnThisLine: gameboyRequireBoolean(encoded.windowDrawnThisLine, 'windowDrawnThisLine'),
     statLinePrevious: gameboyRequireBoolean(encoded.statLinePrevious, 'statLinePrevious'),
-    statCoincidence: gameboyRequireBoolean(encoded.statCoincidence, 'statCoincidence'),
-    lcdStartup: gameboyRequireBoolean(encoded.lcdStartup, 'lcdStartup'),
+    statCoincidence: encoded.statCoincidence === undefined ? false : gameboyRequireBoolean(encoded.statCoincidence, 'statCoincidence'),
+    lcdStartup: encoded.lcdStartup === undefined ? false : gameboyRequireBoolean(encoded.lcdStartup, 'lcdStartup'),
     framePixels: unpackGameboyFramePixels(gameboyRequireBytes(encoded.framePixels, 5760, 'framePixels')),
     dma,
     audio: {
@@ -3158,7 +3158,7 @@ function decodeGameboyColorState(encoded, cartridge) {
   const ppuMode = requireInteger(encoded.mode, 0, 3, 'mode');
   const mode3EndDot = requireInteger(encoded.mode3EndDot, 252, 259, 'mode3EndDot');
   if (!lcdOn && ly !== 0) canonicalFail('ly nonzero while lcd off');
-  if (ppuMode !== gameboyModeForState({ lcdOn, ly, dot, mode3EndDot, lcdStartup: requireBoolean(encoded.lcdStartup, 'lcdStartup') })) {
+  if (ppuMode !== gameboyModeForState({ lcdOn, ly, dot, mode3EndDot, lcdStartup: encoded.lcdStartup === undefined ? false : requireBoolean(encoded.lcdStartup, 'lcdStartup') })) {
     canonicalFail('mode disagrees with ly, dot, and lcd state');
   }
 
@@ -3349,8 +3349,8 @@ function decodeGameboyColorState(encoded, cartridge) {
     windowLineCounter: requireInteger(encoded.windowLineCounter, 0, 144, 'windowLineCounter'),
     windowDrawnThisLine: requireBoolean(encoded.windowDrawnThisLine, 'windowDrawnThisLine'),
     statLinePrevious: requireBoolean(encoded.statLinePrevious, 'statLinePrevious'),
-    statCoincidence: requireBoolean(encoded.statCoincidence, 'statCoincidence'),
-    lcdStartup: requireBoolean(encoded.lcdStartup, 'lcdStartup'),
+    statCoincidence: encoded.statCoincidence === undefined ? false : requireBoolean(encoded.statCoincidence, 'statCoincidence'),
+    lcdStartup: encoded.lcdStartup === undefined ? false : requireBoolean(encoded.lcdStartup, 'lcdStartup'),
     framePixels: unpackGameboyColorFramePixels(
       requireBytes(encoded.framePixels, 46080, 'framePixels'),
     ),
