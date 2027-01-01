@@ -314,6 +314,7 @@ export function createShell(root, options = {}) {
 
   root.append(title, subtitle, canvas, status, controls, keyboardHint, touchGrid, accuracyPanel, atlasPanel, consolePanel, assemblyPanel);
   const context2d = canvas.getContext('2d');
+  const renderCache = { image: null, width: 0, height: 0 };
 
   function setStatus(text) {
     status.textContent = text;
@@ -333,7 +334,12 @@ export function createShell(root, options = {}) {
       canvas.height = height;
       canvas.style.aspectRatio = `${width} / ${height}`;
     }
-    const image = context2d.createImageData(width, height);
+    if (!renderCache.image || renderCache.width !== width || renderCache.height !== height) {
+      renderCache.image = context2d.createImageData(width, height);
+      renderCache.width = width;
+      renderCache.height = height;
+    }
+    const image = renderCache.image;
     const rgb888 = frame.video.format === 'rgb888';
     for (let index = 0; index < width * height; index += 1) {
       let red;
@@ -424,7 +430,13 @@ export function createShell(root, options = {}) {
     render(blankFrame());
   }
 
+  let atlasPanelKey = null;
   function updateAtlasPanel() {
+    const key = !runtime ? 'none'
+      : descriptor.id !== FIXTURE_ATLAS_PACK.coreId ? `no-pack:${descriptor.id}`
+        : null;
+    if (key !== null && key === atlasPanelKey) return;
+    atlasPanelKey = key;
     atlasLive.textContent = '';
     if (!runtime) {
       atlasLive.append(shellElement('li', null, 'no rom loaded.'));
@@ -448,17 +460,50 @@ export function createShell(root, options = {}) {
     }
   }
 
+  // audio scheduling resilience (oz 2027-01-01: unplug throttle /
+  // device sample-rate switch tore audio for ~1s). schedule with a
+  // cushion ahead of the device clock; on underrun re-prime the
+  // cushion instead of firing late buffers back-to-back (tearing);
+  // drop audio that is stale beyond the cap rather than playing
+  // catch-up; silent frames still advance the timeline.
+  const AUDIO_CUSHION_SECONDS = 0.09;
+  const AUDIO_MAX_AHEAD_SECONDS = 0.3;
   function ensureAudio() {
     if (audioContext || typeof AudioContext === 'undefined') return;
     audioContext = new AudioContext();
-    nextAudioTime = audioContext.currentTime;
+    nextAudioTime = 0;
+    const reprime = () => { nextAudioTime = 0; };
+    audioContext.addEventListener?.('statechange', () => {
+      if (audioContext.state === 'running') reprime();
+    });
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.addEventListener) {
+      navigator.mediaDevices.addEventListener('devicechange', reprime);
+    }
   }
 
   function playAudio(frame) {
     if (!audioContext || !frame.audio?.samples?.length) return;
-    if (!frame.audio.samples.some((sample) => sample !== 0)) return;
+    if (audioContext.state === 'suspended') {
+      audioContext.resume?.();
+      return;
+    }
     const channels = frame.audio.channels ?? 1;
     const frames = Math.floor(frame.audio.samples.length / channels);
+    const duration = frames / frame.audio.sampleRate;
+    const now = audioContext.currentTime;
+    if (nextAudioTime < now + 0.01) {
+      // underrun or first frame: re-prime cushion, brief gap over
+      // prolonged tearing.
+      nextAudioTime = now + AUDIO_CUSHION_SECONDS;
+    } else if (nextAudioTime > now + AUDIO_MAX_AHEAD_SECONDS) {
+      // stale backlog (throttle recovery): drop, resync to cushion.
+      nextAudioTime = now + AUDIO_CUSHION_SECONDS;
+      return;
+    }
+    if (!frame.audio.samples.some((sample) => sample !== 0)) {
+      nextAudioTime += duration;
+      return;
+    }
     const buffer = audioContext.createBuffer(channels, frames, frame.audio.sampleRate);
     // declared sample formats convert generically: float samples are
     // already centered; int16-unipolar samples center around half
@@ -478,9 +523,8 @@ export function createShell(root, options = {}) {
     const source = audioContext.createBufferSource();
     source.buffer = buffer;
     source.connect(audioContext.destination);
-    nextAudioTime = Math.max(nextAudioTime, audioContext.currentTime);
     source.start(nextAudioTime);
-    nextAudioTime += frames / frame.audio.sampleRate;
+    nextAudioTime += duration;
   }
 
   function currentInputValues() {
@@ -779,7 +823,14 @@ export function createShell(root, options = {}) {
       let quanta = Math.floor(accumulator / quantumMs);
       accumulator -= quanta * quantumMs;
       quanta = Math.min(quanta, 5);
-      for (let index = 0; index < quanta; index += 1) stepOnce();
+      const deadline = performance.now() + 8;
+      for (let index = 0; index < quanta; index += 1) {
+        stepOnce();
+        if (performance.now() >= deadline) {
+          accumulator = 0;
+          break;
+        }
+      }
     } else {
       accumulator = 0;
     }
