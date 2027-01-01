@@ -18105,6 +18105,287 @@ async function ingestZip(bytes, extensions, options = {}) {
   };
 }
 
+// ----- src/dir-library.js -----
+// local directory library import (oz steering 2027-01-01, from the
+// shell mockups): point corebump at a local directory and fill the
+// library from it instead of adding roms one at a time.
+//
+// custody decision, documented: imported entries are hash-keyed
+// metadata + path references by default. rom bytes are NOT copied
+// into local storage unless the user explicitly checks "store rom
+// bytes in this browser" (labeled in the shell); default entries
+// load from the in-session file objects, and after a reopen they
+// are reference-only until the directory is picked again. that
+// keeps a romset from silently duplicating itself into browser
+// storage, and offline acceptance (drag in, play, save, reopen,
+// resume) does not depend on this feature.
+//
+// scanning is chunked and cancellable: the scan yields to the
+// event loop between chunks so picker scroll and input never wait
+// on it. duplicates collapse by sha-256 hash with every path
+// listed. rom-extension files the owning core refuses (mapper,
+// header) stay in the library as refused entries with the reason
+// named, never silently dropped. zip files inside the directory
+// are enumerated through zip ingest; each rom inside becomes an
+// entry whose path names the archive.
+
+
+const DIR_LIBRARY_STORAGE_KEY = 'corebump.library.v1';
+const LIBRARY_VIEWS = ['poster', 'catalog', 'shelf'];
+
+function dirLibraryYield() {
+  return new Promise((resolve) => { setTimeout(resolve, 0); });
+}
+
+function descriptorForLibraryName(descriptors, name) {
+  const lower = String(name ?? '').toLowerCase();
+  return descriptors.find(
+    (descriptor) => descriptor.mediaExtensions.some(
+      (extension) => lower.endsWith(extension.toLowerCase()),
+    ),
+  ) ?? null;
+}
+
+// scan file-likes ({ name, path?, size?, arrayBuffer() }) into
+// library entries. options: descriptors (required, core descriptor
+// data), inspect(bytes, descriptor) optional header check that
+// throws named refusals, onProgress({scanned,total,found,refused}),
+// signal ({aborted} or AbortSignal), chunkSize, yieldControl.
+async function scanDirectoryFiles(files, options = {}) {
+  const descriptors = options.descriptors ?? [];
+  const extensions = descriptors.flatMap((descriptor) => descriptor.mediaExtensions);
+  const chunkSize = options.chunkSize ?? 8;
+  const yieldControl = options.yieldControl ?? dirLibraryYield;
+  const byHash = new Map();
+  const bytesByHash = new Map();
+  const refused = [];
+  let scanned = 0;
+  let skipped = 0;
+  let cancelled = false;
+
+  function addEntry({ name, path, bytes }) {
+    const descriptor = descriptorForLibraryName(descriptors, name);
+    if (descriptor === null) {
+      skipped += 1;
+      return;
+    }
+    const hash = sha256Hex(bytes);
+    let status = 'ready';
+    let reason = null;
+    if (options.inspect) {
+      try {
+        options.inspect(bytes, descriptor);
+      } catch (error) {
+        status = 'refused';
+        reason = error.message;
+        refused.push({ name, path, coreId: descriptor.id, reason });
+      }
+    }
+    const existing = byHash.get(hash);
+    if (existing) {
+      if (!existing.paths.includes(path)) existing.paths.push(path);
+      return;
+    }
+    byHash.set(hash, {
+      hash,
+      name,
+      paths: [path],
+      coreId: descriptor.id,
+      system: descriptor.system,
+      size: bytes.length,
+      status,
+      reason,
+      source: 'directory',
+      custody: 'reference',
+    });
+    bytesByHash.set(hash, bytes);
+  }
+
+  for (let start = 0; start < files.length; start += chunkSize) {
+    if (options.signal?.aborted) {
+      cancelled = true;
+      break;
+    }
+    const chunk = files.slice(start, start + chunkSize);
+    for (const file of chunk) {
+      scanned += 1;
+      const path = file.path ?? file.webkitRelativePath ?? file.name;
+      const lower = String(file.name ?? '').toLowerCase();
+      const isRom = descriptorForLibraryName(descriptors, file.name) !== null;
+      const isZip = lower.endsWith('.zip');
+      if (!isRom && !isZip) {
+        skipped += 1;
+        continue;
+      }
+      let bytes;
+      try {
+        bytes = new Uint8Array(await file.arrayBuffer());
+      } catch (error) {
+        refused.push({ name: file.name, path, coreId: null, reason: `unreadable: ${error.message}` });
+        continue;
+      }
+      if (isZip || looksLikeZip(bytes)) {
+        try {
+          const result = await ingestZip(bytes, extensions);
+          if (result.status === 'single') {
+            addEntry({ name: result.name, path: `${path}!/${result.path}`, bytes: result.bytes });
+          } else if (result.status === 'multiple') {
+            for (const candidate of result.candidates) {
+              addEntry({ name: candidate.name, path: `${path}!/${candidate.path}`, bytes: candidate.bytes });
+            }
+          } else {
+            refused.push({
+              name: file.name, path, coreId: null,
+              reason: `no rom in zip (contains ${result.found.length ? result.found.join(', ') : 'nothing'})`,
+            });
+          }
+        } catch (error) {
+          refused.push({ name: file.name, path, coreId: null, reason: error.message });
+        }
+        continue;
+      }
+      addEntry({ name: file.name, path, bytes });
+    }
+    options.onProgress?.({
+      scanned, total: files.length, found: byHash.size, refused: refused.length, skipped,
+    });
+    if (start + chunkSize < files.length) await yieldControl();
+  }
+
+  return {
+    entries: [...byHash.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    bytesByHash,
+    refused,
+    scanned,
+    skipped,
+    cancelled,
+  };
+}
+
+// recursive walk of a File System Access directory handle.
+// returns file-likes with paths relative to the picked root.
+// chunked + cancellable like the scan; progress counts files seen.
+async function collectDirectoryHandleFiles(handle, options = {}) {
+  const files = [];
+  const yieldControl = options.yieldControl ?? dirLibraryYield;
+  let seen = 0;
+  async function walk(directory, prefix) {
+    for await (const entry of directory.values()) {
+      if (options.signal?.aborted) return;
+      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.kind === 'directory') {
+        await walk(entry, path);
+      } else if (entry.kind === 'file') {
+        const file = await entry.getFile();
+        files.push({
+          name: entry.name,
+          path,
+          size: file.size,
+          arrayBuffer: () => file.arrayBuffer(),
+        });
+        seen += 1;
+        if (seen % 64 === 0) {
+          options.onProgress?.({ scanned: seen, total: null, found: files.length, refused: 0 });
+          await yieldControl();
+        }
+      }
+    }
+  }
+  await walk(handle, '');
+  return { files, cancelled: Boolean(options.signal?.aborted) };
+}
+
+// webkitdirectory fallback: a FileList whose files carry
+// webkitRelativePath. labeled fallback in the shell because it
+// re-picks every time and cannot re-read after reopen.
+function filesFromWebkitDirectory(fileList) {
+  return [...fileList].map((file) => ({
+    name: file.name,
+    path: file.webkitRelativePath || file.name,
+    size: file.size,
+    arrayBuffer: () => file.arrayBuffer(),
+  }));
+}
+
+function directoryPickerAvailable(host = globalThis) {
+  return typeof host.showDirectoryPicker === 'function';
+}
+
+// merge scanned entries into existing library entries: same hash
+// collapses, paths union, ready beats refused (a later core may
+// accept what an earlier refused), custody upgrades only.
+function mergeLibraryEntries(existing, incoming) {
+  const byHash = new Map(existing.map((entry) => [entry.hash, { ...entry, paths: [...entry.paths] }]));
+  for (const entry of incoming) {
+    const current = byHash.get(entry.hash);
+    if (!current) {
+      byHash.set(entry.hash, { ...entry, paths: [...entry.paths] });
+      continue;
+    }
+    for (const path of entry.paths) {
+      if (!current.paths.includes(path)) current.paths.push(path);
+    }
+    if (current.status === 'refused' && entry.status === 'ready') {
+      current.status = 'ready';
+      current.reason = null;
+    }
+    if (entry.custody === 'stored') current.custody = 'stored';
+  }
+  return [...byHash.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// persistence: metadata always; rom bytes only when storeBytes is
+// explicitly true (user choice, labeled in shell). reference
+// entries persist paths so the library shape survives reopen even
+// though loading needs a re-pick.
+function saveLibraryToStorage(storage, entries, { storeBytes = false, bytesByHash = new Map() } = {}) {
+  const record = {
+    version: 1,
+    entries: entries.map((entry) => ({
+      ...entry,
+      custody: storeBytes && bytesByHash.has(entry.hash) ? 'stored' : 'reference',
+      ...(storeBytes && bytesByHash.has(entry.hash)
+        ? { bytesBase64: bytesToBase64(bytesByHash.get(entry.hash)) }
+        : {}),
+    })),
+  };
+  storage.setItem(DIR_LIBRARY_STORAGE_KEY, JSON.stringify(record));
+  return record;
+}
+
+function loadLibraryFromStorage(storage) {
+  const text = storage?.getItem(DIR_LIBRARY_STORAGE_KEY);
+  if (!text) return { entries: [], bytesByHash: new Map() };
+  const record = JSON.parse(text);
+  if (record.version !== 1 || !Array.isArray(record.entries)) {
+    throw new Error('saved library record is malformed');
+  }
+  const bytesByHash = new Map();
+  const entries = record.entries.map((entry) => {
+    const { bytesBase64, ...metadata } = entry;
+    if (bytesBase64) bytesByHash.set(entry.hash, base64ToBytes(bytesBase64));
+    return metadata;
+  });
+  return { entries, bytesByHash };
+}
+
+// library views steering (oz 2027-01-01): all three mockup views
+// kept (poster grid default, dense catalog, spine shelf), sectioned
+// by system, one system at a time, scroll through systems —
+// retroarch-style segregation: roms for one core are not browsed
+// from another. grouping is data; shell renders.
+function groupLibraryBySystem(entries, descriptors) {
+  return descriptors
+    .map((descriptor) => ({
+      coreId: descriptor.id,
+      system: descriptor.system,
+      entries: entries
+        .filter((entry) => entry.coreId === descriptor.id)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    }))
+    .filter((group) => group.entries.length > 0);
+}
+
 // ----- src/analyzer.js -----
 // static analyzer: drop a rom in, get a structured report out
 // instead of raw bytes. per-core analyzers are declared in a
@@ -19211,6 +19492,50 @@ function createShell(root, options = {}) {
   const clearButton = shellElement('button', null, 'clear saved session');
   const analyzeButton = shellElement('button', null, 'analyze loaded rom');
   controls.append(fileInput, fixturePicker, fixtureButton, zipPicker, zipButton, pauseButton, stepButton, saveButton, resumeButton, clearButton, analyzeButton);
+
+  // library panel (oz steering 2027-01-01): point corebump at a
+  // local directory to fill the library; all three mockup views
+  // kept (poster grid default, dense catalog, spine shelf),
+  // sectioned by system, one system at a time. custody: imported
+  // rom bytes stay references unless the store-bytes box is
+  // explicitly checked (see src/dir-library.js).
+  const libraryPanel = shellElement('section', 'corebump-panel corebump-library');
+  libraryPanel.append(shellElement('h2', null, 'library'));
+  const libraryControls = shellElement('div', 'corebump-controls');
+  const dirButton = shellElement('button', null, directoryPickerAvailable()
+    ? 'import rom directory…'
+    : 'import rom directory… (fallback picker)');
+  const dirFallbackInput = shellElement('input');
+  dirFallbackInput.type = 'file';
+  dirFallbackInput.setAttribute('webkitdirectory', '');
+  dirFallbackInput.style.display = 'none';
+  const dirCancelButton = shellElement('button', null, 'cancel scan');
+  dirCancelButton.style.display = 'none';
+  const storeBytesLabel = shellElement('label', null, ' store rom bytes in this browser (default: reference only, re-pick after reopen)');
+  const storeBytesBox = shellElement('input');
+  storeBytesBox.type = 'checkbox';
+  storeBytesLabel.prepend(storeBytesBox);
+  const libraryProgress = shellElement('p', 'corebump-hint', 'bundled roms below; import a directory to add yours.');
+  const libraryViewBar = shellElement('div', 'corebump-controls');
+  const librarySystemBar = shellElement('div', 'corebump-controls');
+  const libraryList = shellElement('div', 'corebump-library-list');
+  const libraryRefused = shellElement('ul', 'corebump-library-refused');
+  libraryControls.append(dirButton, dirFallbackInput, dirCancelButton, storeBytesLabel);
+  libraryPanel.append(libraryControls, libraryProgress, libraryViewBar, librarySystemBar, libraryList, libraryRefused);
+  let libraryView = 'poster';
+  let librarySystem = null;
+  let importedEntries = [];
+  let importedBytes = new Map();
+  let scanSignal = null;
+  if (storage) {
+    try {
+      const restored = loadLibraryFromStorage(storage);
+      importedEntries = restored.entries;
+      importedBytes = restored.bytesByHash;
+    } catch {
+      importedEntries = [];
+    }
+  }
   const keyboardHint = shellElement('p', 'corebump-hint');
   const touchGrid = shellElement('div', 'corebump-touch');
 
@@ -19264,7 +19589,7 @@ function createShell(root, options = {}) {
   const registryList = shellElement('ul', 'corebump-registry');
   consolePanel.append(consoleOutput, consoleInput, consoleRun, consoleExport, consoleLogs, registryList);
 
-  root.append(title, subtitle, canvas, status, controls, keyboardHint, touchGrid, accuracyPanel, atlasPanel, analyzerPanel, consolePanel, assemblyPanel);
+  root.append(title, subtitle, canvas, status, controls, libraryPanel, keyboardHint, touchGrid, accuracyPanel, atlasPanel, analyzerPanel, consolePanel, assemblyPanel);
   const context2d = canvas.getContext('2d');
   const renderCache = { image: null, width: 0, height: 0 };
 
@@ -19749,6 +20074,144 @@ function createShell(root, options = {}) {
     return true;
   }
 
+  function libraryEntries() {
+    const bundled = BUNDLED_LIBRARY.map((entry) => ({
+      hash: entry.id,
+      name: entry.name,
+      label: entry.label,
+      paths: [entry.label],
+      coreId: entry.coreId,
+      system: coreDescriptor(entry.coreId)?.system ?? entry.coreId,
+      size: entry.bytes.length,
+      status: 'ready',
+      reason: null,
+      source: 'bundled',
+      custody: 'bundled',
+      bytes: entry.bytes,
+    }));
+    return [...bundled, ...importedEntries];
+  }
+
+  function loadLibraryEntry(entry) {
+    if (entry.status === 'refused') {
+      setStatus(`library entry ${entry.name} is refused by its core: ${entry.reason}`);
+      return null;
+    }
+    const bytes = entry.bytes ?? importedBytes.get(entry.hash);
+    if (!bytes) {
+      setStatus(`library entry ${entry.name} is reference-only (${entry.paths[0]}); re-pick its directory to load it, or re-import with "store rom bytes" checked.`);
+      return null;
+    }
+    return loadRomBytes(bytes, entry.name, entry.coreId);
+  }
+
+  function renderLibrary() {
+    libraryViewBar.textContent = '';
+    for (const view of LIBRARY_VIEWS) {
+      const button = shellElement('button', null, view === libraryView ? `[${view}]` : view);
+      button.addEventListener('click', () => { libraryView = view; renderLibrary(); });
+      libraryViewBar.append(button);
+    }
+    const groups = groupLibraryBySystem(libraryEntries(), CORE_REGISTRY);
+    if (!groups.some((group) => group.coreId === librarySystem)) {
+      librarySystem = groups[0]?.coreId ?? null;
+    }
+    librarySystemBar.textContent = '';
+    for (const group of groups) {
+      const button = shellElement('button', null,
+        `${group.coreId === librarySystem ? '[' : ''}${group.system} (${group.entries.length})${group.coreId === librarySystem ? ']' : ''}`);
+      button.addEventListener('click', () => { librarySystem = group.coreId; renderLibrary(); });
+      librarySystemBar.append(button);
+    }
+    const group = groups.find((candidate) => candidate.coreId === librarySystem);
+    libraryList.textContent = '';
+    libraryList.className = `corebump-library-list corebump-library-${libraryView}`;
+    libraryList.style.display = libraryView === 'poster' ? 'flex' : 'block';
+    libraryList.style.flexWrap = 'wrap';
+    libraryList.style.gap = '0.5rem';
+    libraryList.style.maxHeight = '20rem';
+    libraryList.style.overflow = 'auto';
+    for (const entry of group?.entries ?? []) {
+      const mark = entry.status === 'refused' ? '✕ refused' : entry.source === 'bundled' ? '◆ bundled' : '● yours';
+      const text = libraryView === 'catalog'
+        ? `${mark} · ${entry.label ?? entry.name} · ${entry.size} bytes · ${entry.paths.join(' · ')}${entry.reason ? ` · ${entry.reason}` : ''}`
+        : libraryView === 'shelf'
+          ? `${entry.name} |`
+          : `${mark}\n${entry.label ?? entry.name}`;
+      const button = shellElement('button', 'corebump-library-entry', text);
+      button.style.whiteSpace = 'pre-wrap';
+      button.style.textAlign = 'left';
+      if (libraryView === 'poster') button.style.width = '11rem';
+      if (libraryView === 'catalog') button.style.display = 'block';
+      button.addEventListener('click', () => loadLibraryEntry(entry));
+      libraryList.append(button);
+    }
+  }
+
+  async function importDirectoryFiles(files) {
+    scanSignal = { aborted: false };
+    dirCancelButton.style.display = '';
+    const result = await scanDirectoryFiles(files, {
+      descriptors: CORE_REGISTRY,
+      signal: scanSignal,
+      inspect: (bytes, entryDescriptor) => entryDescriptor.create().inspectMedia(bytes),
+      onProgress: ({ scanned, total, found, refused: refusedCount }) => {
+        libraryProgress.textContent = `scanning directory… ${scanned}/${total} files, ${found} roms, ${refusedCount} refused.`;
+      },
+    });
+    dirCancelButton.style.display = 'none';
+    importedEntries = mergeLibraryEntries(importedEntries, result.entries);
+    for (const [hash, bytes] of result.bytesByHash) importedBytes.set(hash, bytes);
+    if (storage) {
+      try {
+        saveLibraryToStorage(storage, importedEntries, {
+          storeBytes: storeBytesBox.checked,
+          bytesByHash: importedBytes,
+        });
+      } catch (error) {
+        libraryProgress.textContent = `library imported for this session; saving metadata failed: ${error.message}`;
+      }
+    }
+    libraryRefused.textContent = '';
+    for (const refusal of result.refused) {
+      libraryRefused.append(shellElement('li', null, `refused ${refusal.path}: ${refusal.reason}`));
+    }
+    libraryProgress.textContent = `${result.cancelled ? 'scan cancelled; ' : ''}imported ${result.entries.length} roms (${result.scanned} files scanned, ${result.skipped} non-rom skipped, ${result.refused.length} refused). custody: ${storeBytesBox.checked ? 'rom bytes stored in this browser (your choice)' : 'reference only — re-pick directory after reopen'}.`;
+    renderLibrary();
+    return result;
+  }
+
+  dirButton.addEventListener('click', async () => {
+    if (!directoryPickerAvailable()) {
+      libraryProgress.textContent = 'this browser has no directory picker api; using fallback folder picker (re-pick each time, reference-only).';
+      dirFallbackInput.click();
+      return;
+    }
+    let handle;
+    try {
+      handle = await globalThis.showDirectoryPicker();
+    } catch {
+      return; // user dismissed the picker
+    }
+    scanSignal = { aborted: false };
+    dirCancelButton.style.display = '';
+    const { files } = await collectDirectoryHandleFiles(handle, {
+      signal: scanSignal,
+      onProgress: ({ scanned }) => {
+        libraryProgress.textContent = `walking directory… ${scanned} files seen.`;
+      },
+    });
+    await importDirectoryFiles(files);
+  });
+  dirFallbackInput.addEventListener('change', async () => {
+    if (!dirFallbackInput.files?.length) return;
+    await importDirectoryFiles(filesFromWebkitDirectory(dirFallbackInput.files));
+  });
+  dirCancelButton.addEventListener('click', () => {
+    if (scanSignal) scanSignal.aborted = true;
+  });
+  renderLibrary();
+
   fixtureButton.addEventListener('click', () => loadFixture(fixturePicker.value));
   zipButton.addEventListener('click', () => {
     const candidate = zipCandidates[Number(zipPicker.value)];
@@ -19866,6 +20329,9 @@ function createShell(root, options = {}) {
     loadRomBytes,
     loadFileBytes,
     loadFixture,
+    importDirectoryFiles,
+    renderLibrary,
+    getLibraryEntries: libraryEntries,
     save,
     resume,
     stepOnce,
@@ -19935,6 +20401,10 @@ globalThis.corebump = {
   BUNDLED_LIBRARY,
   HOMEBREW_PACK,
   ingestZip,
+  scanDirectoryFiles,
+  collectDirectoryHandleFiles,
+  groupLibraryBySystem,
+  LIBRARY_VIEWS,
   listZipEntries,
   looksLikeZip,
   ZIP_INGEST_LIMITS,
