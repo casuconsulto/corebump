@@ -1,9 +1,9 @@
 // homebrew + test rom pack: provenance hashes, deterministic headless
 // runs in each entry's core, and honest expected results (mooneye
-// pass protocol, acid2/mealybug reference frame hashes, tobu known
-// issue). failures recorded here feed the accuracy declarations in
-// src/accuracy.js; a result changing means the declaration changes
-// with it, never silently.
+// pass protocol, acid2/mealybug reference frame hashes). failures
+// recorded here feed the accuracy declarations in src/accuracy.js;
+// a result changing means the declaration changes with it, never
+// silently.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -53,15 +53,14 @@ test('pack manifest provenance: every entry hashed, licensed, sourced', () => {
   assert.equal(generated, buildHomebrewPackSource(rootDir), 'generated pack module is not stale');
 });
 
-test('picker surfaces the pack with licenses and the tobu known issue labeled', () => {
+test('picker surfaces the pack with licenses', () => {
   const packIds = new Set(HOMEBREW_PACK.map((entry) => entry.id));
   const inLibrary = BUNDLED_LIBRARY.filter((entry) => packIds.has(entry.id));
   assert.equal(inLibrary.length, HOMEBREW_PACK.length);
   for (const entry of inLibrary) {
     assert.ok(entry.label.includes(entry.license), `${entry.id} label carries its license`);
+    assert.ok(!entry.label.includes('known issue'), `${entry.id} carries no known-issue label`);
   }
-  const tobu = inLibrary.find((entry) => entry.id === 'corebump.pack.tobu-tobu-girl');
-  assert.match(tobu.label, /known issue/);
 });
 
 test('every pack rom loads in its core and runs deterministically', () => {
@@ -139,7 +138,7 @@ test('acid2 pixel-perfect, mealybug within-line failures recorded', () => {
   }
 });
 
-test('homebrew games run; libbet and 2048 respond to input, tobu known issue pinned', () => {
+test('homebrew games run; libbet, 2048, and tobu respond to input', () => {
   const script = (q) => {
     if (q >= 300 && q < 310) return { start: true };
     if (q >= 400 && q < 430) return { 'dpad.right': true };
@@ -161,10 +160,31 @@ test('homebrew games run; libbet and 2048 respond to input, tobu known issue pin
   const tobu = HOMEBREW_PACK.find((entry) => entry.id === 'corebump.pack.tobu-tobu-girl');
   const title = runGameboy(tobu.bytes, 60);
   assert.ok(title.frame.video.pixels.some((p) => p !== 0), 'tobu title renders');
-  const attract = runGameboy(tobu.bytes, 300);
+  // attract demo (intro) runs without crashing: non-blank animated
+  // gameplay frames well past the old q380 freeze.
+  const attract = runGameboy(tobu.bytes, 900);
   assert.ok(
-    attract.frame.video.pixels.every((p) => p === 0),
-    'tobu attract demo crash pinned as known issue; fix the core and update the declaration together',
+    attract.frame.video.pixels.some((p) => p !== 0),
+    'tobu attract demo runs, no freeze',
+  );
+  // start skips intro to title, start again to stage select, a
+  // enters gameplay: final frame is a lit gameplay frame distinct
+  // from the idle attract frame at the same quantum.
+  const tap = (at, values) => (q) => (q >= at && q < at + 5 ? values : {});
+  const played = runGameboy(tobu.bytes, 1100, (q) => ({
+    ...tap(720, { start: true })(q),
+    ...tap(780, { start: true })(q),
+    ...tap(960, { 'button.a': true })(q),
+  }));
+  const idle = runGameboy(tobu.bytes, 1100);
+  assert.ok(
+    played.frame.video.pixels.reduce((sum, p) => sum + (p ? 1 : 0), 0) > 1000,
+    'tobu gameplay renders a non-blank frame',
+  );
+  assert.notEqual(
+    sha256Hex(played.frame.video.pixels),
+    sha256Hex(idle.frame.video.pixels),
+    'tobu start sequence enters gameplay, distinct from attract',
   );
 });
 

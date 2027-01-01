@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.2.0",
-  "contentHash": "30fb2e5e0b90e6a4b2d0ea138ffcf26c129efb9b713f7c4beddfaf69e24597cc",
+  "contentHash": "1ee0de21e3fcd6a6377187af0c805d79a13f170753f9d94fdc28efcbb073256f",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -255,7 +255,7 @@
       {
         "id": "interrupts",
         "label": "test-verified",
-        "evidence": "tests/gameboy-core.test.mjs verifies priority order, dispatch clearing only the winning if bit, ei one-instruction delay, di cancellation, reti immediate re-enable, halt wake with ime set and clear, and stop wake at a quantum boundary. mooneye acceptance ei_timing, intr_timing, and halt_ime1_timing pass in tests/homebrew-pack.test.mjs.",
+        "evidence": "tests/gameboy-core.test.mjs verifies priority order, dispatch clearing only the winning if bit, ei one-instruction delay, di cancellation, reti immediate re-enable, halt wake with ime set and clear, ei;halt with a pending interrupt returning to the halt (tobu freeze regression), and stop wake at a quantum boundary. mooneye acceptance ei_timing, intr_timing, and halt_ime1_timing pass in tests/homebrew-pack.test.mjs.",
         "knownFailures": [],
         "effectiveLabel": "test-verified"
       },
@@ -367,7 +367,7 @@
     "derivedTier": "self-reported",
     "playability": {
       "label": "self-reported",
-      "evidence": "the hand-authored fixture rom in fixtures/ runs, draws background/window/sprites, sounds a tone, banks, writes cartridge ram, and responds to joypad input under the deterministic input script in tests, including in the offline bundle headless. bundled homebrew (pack/homebrew-pack.json): libbet and the magic floor and 2048 run and respond to input headless; tobu tobu girl title/attract runs but the attract demo crashes in this core and start at title did not enter gameplay headless, a pinned known issue in tests/homebrew-pack.test.mjs. real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed."
+      "evidence": "the hand-authored fixture rom in fixtures/ runs, draws background/window/sprites, sounds a tone, banks, writes cartridge ram, and responds to joypad input under the deterministic input script in tests, including in the offline bundle headless. bundled homebrew (pack/homebrew-pack.json): libbet and the magic floor, 2048, and tobu tobu girl run and respond to input headless; tobu attract demo runs without crashing and start,start,a enters gameplay (tests/homebrew-pack.test.mjs). real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed."
     }
   },
   "determinism": {
@@ -433,6 +433,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "e48e361570a14e172027799f92e46a3d619ea14827d7be480eb8f981b24b584a"
+    "value": "21c7ab9cbf02575d221f892c895b6bf6afc639a9dfde91a06c36f048f72fb328"
   }
 }

@@ -138,7 +138,7 @@ export const GAMEBOY_ACCURACY_AREAS = [
   {
     id: 'interrupts',
     label: 'test-verified',
-    evidence: 'tests/gameboy-core.test.mjs verifies priority order, dispatch clearing only the winning if bit, ei one-instruction delay, di cancellation, reti immediate re-enable, halt wake with ime set and clear, and stop wake at a quantum boundary. mooneye acceptance ei_timing, intr_timing, and halt_ime1_timing pass in tests/homebrew-pack.test.mjs.',
+    evidence: 'tests/gameboy-core.test.mjs verifies priority order, dispatch clearing only the winning if bit, ei one-instruction delay, di cancellation, reti immediate re-enable, halt wake with ime set and clear, ei;halt with a pending interrupt returning to the halt (tobu freeze regression), and stop wake at a quantum boundary. mooneye acceptance ei_timing, intr_timing, and halt_ime1_timing pass in tests/homebrew-pack.test.mjs.',
     knownFailures: [],
   },
   {
@@ -221,7 +221,7 @@ export const GAMEBOY_ACCURACY_AREAS = [
 
 export const GAMEBOY_PLAYABILITY = {
   label: 'self-reported',
-  evidence: 'the hand-authored fixture rom in fixtures/ runs, draws background/window/sprites, sounds a tone, banks, writes cartridge ram, and responds to joypad input under the deterministic input script in tests, including in the offline bundle headless. bundled homebrew (pack/homebrew-pack.json): libbet and the magic floor and 2048 run and respond to input headless; tobu tobu girl title/attract runs but the attract demo crashes in this core and start at title did not enter gameplay headless, a pinned known issue in tests/homebrew-pack.test.mjs. real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed.',
+  evidence: 'the hand-authored fixture rom in fixtures/ runs, draws background/window/sprites, sounds a tone, banks, writes cartridge ram, and responds to joypad input under the deterministic input script in tests, including in the offline bundle headless. bundled homebrew (pack/homebrew-pack.json): libbet and the magic floor, 2048, and tobu tobu girl run and respond to input headless; tobu attract demo runs without crashing and start,start,a enters gameplay (tests/homebrew-pack.test.mjs). real-browser drag/play/save/reopen/resume eyeball is named residue, not yet claimed.',
 };
 
 export function accuracyDeclarationFromAreas(areas, playability) {

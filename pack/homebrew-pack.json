@@ -56,8 +56,8 @@
       "bytes": 262144,
       "sha256": "5d3871cae77db2287807e8914fd21f76203e73aa3fec20955489d45cb4571d8f",
       "expected": {
-        "result": "known-issue",
-        "note": "title/attract sequence runs; attract demo crashes in this core (pc reaches 0x38, blank frame) and start press at title did not enter gameplay headless. regression target, labeled in picker"
+        "result": "pass",
+        "note": "logos/intro/title run; attract demo runs without crashing and start,start,a enters gameplay headless (tests/homebrew-pack.test.mjs). formerly froze at the attract transition: ei;halt with a pending interrupt duplicated the handler's first fetch (halt-bug flag applied at dispatch), unbalancing the stack; fixed in the core with a fixture test in tests/gameboy-core.test.mjs"
       }
     },
     {

@@ -185,6 +185,25 @@ test('halt bug: one-byte instruction executes twice, operand stream shifts', () 
     0x16, 0x77, 0x76, 0x06, 0x42, // ld d,77; halt; ld b,42 -> b = 06, then 42 = ld b,d
   ]);
   assert.equal(registers(shifted.core).b, 0x77);
+
+  // ei;halt with an interrupt already pending: the interrupt
+  // dispatches, the handler's first fetch is not duplicated, and
+  // reti returns to the halt itself, which then waits normally
+  // (ime set) for the next interrupt; only that second wake
+  // resumes after halt, so inc b runs exactly once and the
+  // handler counter keeps counting vblanks. (tobu tobu girl's
+  // wait loop; the duplicated handler push unbalanced its stack
+  // into a crash.)
+  const { bytes, labels } = assembleGameboy([
+    [0x3e, 0x01, 0xea, 0xff, 0xff, 0xe0, 0x0f], // ie = 1, if = 1
+    [0x06, 0x00, 0xfb, 0x76, 0x04, 0x18, 0xfe], // ld b,0; ei; halt; inc b
+    { label: 'handler' },
+    [0xf5, 0xfa, 0x00, 0xc0, 0x3c, 0xea, 0x00, 0xc0, 0xf1, 0xd9],
+  ]);
+  const eiHalt = coreWithCode([...bytes], { vectors: { 0x40: labels.handler } });
+  runQuanta(eiHalt, [0, 0, 0]);
+  assert.equal(registers(eiHalt).b, 1, 'inc b runs once, after the second wake');
+  assert.ok(wramByte(eiHalt, 0xc000) >= 2, 'handler runs per vblank, stack balanced');
 });
 
 test('ei delay, di cancellation, interrupt priority', () => {

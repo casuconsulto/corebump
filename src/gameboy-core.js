@@ -2219,6 +2219,16 @@ export class GameboyCore {
         const pending = (state.ieBits & state.ifBits) !== 0;
         if (!state.ime && pending) {
           state.haltBugFetchPending = true;
+          if (state.pendingEi) {
+            // ei;halt with an interrupt already pending: ime takes
+            // effect after halt, the interrupt dispatches, and the
+            // handler returns to the halt itself (the halt bug's
+            // failed pc increment), so halt runs again and waits.
+            // pc already points past halt; step back onto it. the
+            // dispatch clears the bug flag so the handler's first
+            // fetch is not duplicated.
+            state.pc = (state.pc - 1) & 0xffff;
+          }
         } else if (!pending) {
           state.halted = true;
         }
@@ -2247,6 +2257,10 @@ export class GameboyCore {
     state.ifBits &= ~(1 << bit);
     state.ime = false;
     state.pendingEi = false;
+    // a halt-bug flag still set at dispatch belongs to the ei;halt
+    // case, where the pushed pc already encodes the failed
+    // increment; it must not duplicate the handler's first fetch.
+    state.haltBugFetchPending = false;
     this.push16(state.pc);
     state.pc = 0x40 + bit * 8;
     return 5;

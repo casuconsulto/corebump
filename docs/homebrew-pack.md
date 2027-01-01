@@ -59,9 +59,14 @@ m3_window_timing (matt currie, mit); timendus chip-8 test suite
 - chip-8 suite: runs to result screens, no faults, frame hashes
   pinned as regression evidence.
 - games: libbet and 2048 run and respond to input headless.
-  tobu tobu girl title/attract runs; the attract demo crashes in
-  this core and start at title did not enter gameplay headless.
-  pinned as a known issue and labeled in the picker.
+  tobu tobu girl logos/intro/title run, the attract demo runs
+  without crashing, and start,start,a enters gameplay headless.
+  it formerly froze at the attract transition (oz confirmed in a
+  real browser 2027-01-01): `ei;halt` with an interrupt already
+  pending applied the halt-bug flag to the handler's first fetch,
+  duplicating its push and unbalancing the stack into pc 0x38.
+  fixed in the core; fixture test in tests/gameboy-core.test.mjs,
+  acceptance in tests/homebrew-pack.test.mjs.
 
 nes entries: all five run 240 quanta deterministically, render
 real frames, and respond to input headless. 240p is a display

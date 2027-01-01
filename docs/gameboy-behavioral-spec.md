@@ -386,6 +386,13 @@ register `IF` (`0xff0f`) and the interrupt enable register `IE`
     taken between `HALT` and that fetch, which the quantum-boundary
     rule prevents; it is still enumerated in the state section for
     completeness.
+    amendment (2027-01-01, tobu freeze): the `EI;HALT` composition
+    was unspecified. if `EI` immediately precedes `HALT` and an
+    enabled interrupt is already pending, `IME` takes effect after
+    `HALT`, the interrupt dispatches normally (the handler's first
+    fetch is not duplicated), and the pushed return address is the
+    `HALT` itself — the failed `PC` increment — so `RETI` returns
+    to `HALT`, which runs again and waits for the next interrupt.
 - `STOP` semantics: executing `STOP` resets the divider counter to
   zero (as a write to `DIV` does, including the possible timer
   increment side effect described under timers), then suspends the
