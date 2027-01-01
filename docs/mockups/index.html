@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>corebump shell sketches — steering only</title>
+<style>
+:root{--bg:#101014;--panel:#1a1a21;--panel2:#22222c;--ink:#f2f2ea;--mut:#b8b8ae;--line:#3a3a48;--acc:#37e08b;--acc2:#ff5da2;--acc3:#39c6e8;--warn:#ffb84d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 ui-monospace,Menlo,Consolas,monospace}
+header{padding:18px 16px 8px;max-width:1180px;margin:auto}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:26px 0 6px}h3{font-size:14px;margin:0 0 6px}
+.sketch-banner{border:2px dashed var(--warn);padding:8px 12px;margin:12px 0;background:repeating-linear-gradient(45deg,#1d1a12 0 12px,#17150f 12px 24px)}
+nav.tabs{display:flex;gap:6px;flex-wrap:wrap;position:sticky;top:0;background:var(--bg);padding:10px 16px;z-index:5;border-bottom:1px solid var(--line)}
+nav.tabs button{background:var(--panel);color:var(--ink);border:1px solid var(--line);padding:10px 14px;font:inherit;cursor:pointer}
+nav.tabs button[aria-selected=true]{border-color:var(--acc);box-shadow:inset 0 -3px 0 var(--acc)}
+main{max-width:1180px;margin:auto;padding:0 16px 60px}
+section.surface{display:none}section.surface.on{display:block}
+.dirs{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-top:12px}
+.dir{background:var(--panel);border:1px solid var(--line);padding:14px}
+.dir .tag{display:inline-block;border:1px solid var(--acc3);padding:1px 7px;font-size:12px;margin-bottom:8px}
+.frame{border:2px solid var(--line);background:#0b0b0f;padding:10px;min-height:340px}
+.frame.phone{max-width:300px;margin:auto;border-radius:22px;padding:16px 12px}
+.bar{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:7px;margin-bottom:9px;font-size:13px}
+.pill{border:1px solid var(--line);border-radius:99px;padding:1px 8px;font-size:11px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tile{border:1px solid var(--line);background:var(--panel2);padding:9px;min-height:86px}
+.tile .art{height:34px;margin-bottom:6px;background:repeating-linear-gradient(90deg,var(--acc) 0 4px,transparent 4px 8px),repeating-linear-gradient(0deg,#333 0 3px,transparent 3px 6px)}
+.tile:nth-child(2) .art{background:radial-gradient(circle at 30% 50%,var(--acc2) 0 8px,transparent 9px),repeating-linear-gradient(45deg,#333 0 4px,transparent 4px 8px)}
+.tile:nth-child(3) .art{background:repeating-conic-gradient(var(--acc3) 0 12deg,transparent 12deg 24deg)}
+.tile:nth-child(4) .art{background:repeating-linear-gradient(0deg,var(--warn) 0 3px,transparent 3px 9px)}
+.sys{font-size:11px;color:var(--mut)} .tier{font-size:11px;border:1px dotted var(--mut);padding:0 5px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:8px 4px;border-bottom:1px solid #2b2b36;align-items:center}
+.row .meta{color:var(--mut);font-size:12px;text-align:right}
+.shelf{display:flex;gap:8px;overflow-x:auto;padding:6px 2px 12px}
+.spine{flex:0 0 52px;height:190px;border:1px solid var(--line);writing-mode:vertical-rl;padding:10px 6px;background:linear-gradient(180deg,#262633,#17171f)}
+.spine:nth-child(odd){background:repeating-linear-gradient(0deg,#262633 0 14px,#1b1b24 14px 28px)}
+.screen{aspect-ratio:10/9;background:#9bbc0f;background:repeating-linear-gradient(0deg,#8bac0f 0 6px,#9bbc0f 6px 12px);display:grid;place-items:center;color:#0f380f;font-weight:700;border:4px solid #333;text-align:center;padding:8px}
+.screen.snes{aspect-ratio:4/3;background:repeating-linear-gradient(90deg,#24304d 0 18px,#1a2338 18px 36px);color:#dfe8ff}
+.pad{display:flex;justify-content:space-between;align-items:center;margin-top:14px}
+.dpad{display:grid;grid-template-columns:repeat(3,34px);grid-template-rows:repeat(3,34px)}
+.dpad i{background:#2c2c38;border:1px solid #111}.dpad i:nth-child(2),.dpad i:nth-child(4),.dpad i:nth-child(5),.dpad i:nth-child(6),.dpad i:nth-child(8){background:#3d3d4e}
+.btns{display:grid;grid-template-columns:44px 44px;gap:8px}.btns b{width:44px;height:44px;border-radius:50%;background:#3d3d4e;display:grid;place-items:center;border:2px solid var(--line)}
+.hud{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.hud span{border:1px solid var(--line);padding:2px 7px;font-size:11px}
+.meter{height:10px;border:1px solid var(--line);background:repeating-linear-gradient(90deg,var(--acc) 0 10px,transparent 10px 14px);width:72%}
+pre{background:#0b0b0f;border:1px solid #2b2b36;padding:9px;overflow:auto;font-size:12px;margin:8px 0}
+.k{color:var(--acc3)}.s{color:var(--warn)}.c{color:var(--mut)}
+.chip{display:inline-block;border:1px solid var(--line);padding:3px 8px;margin:2px;font-size:12px}
+.chip.on{border-color:var(--acc);text-decoration:underline}
+.steer{border-left:4px solid var(--acc2);padding:8px 12px;background:var(--panel);margin-top:16px}
+ul{margin:6px 0;padding-left:20px}small{color:var(--mut)}
+.drop{border:2px dashed var(--acc3);padding:14px;text-align:center;margin:10px 0}
+@media(max-width:560px){.dirs{grid-template-columns:1fr}}
+</style></head><body>
+<header>
+<h1>corebump shell — visual sketches</h1>
+<div class="sketch-banner"><strong>sketches for steering, not the product.</strong> nothing here is wired. pick directions, mix pieces, kill pieces. labels + shapes carry meaning, never color alone.</div>
+<p><small>constraints baked in: touch first-class · offline · control surfaces · picker list virtualized/paginated so scroll stays responsive while a rom runs · lowercase · glitch available, legibility first.</small></p>
+</header>
+<nav class="tabs" role="tablist">
+<button aria-selected="true" data-t="library">▦ library</button>
+<button aria-selected="false" data-t="play">▶ play</button>
+<button aria-selected="false" data-t="console">⌘ console</button>
+<button aria-selected="false" data-t="netplay">⇄ netplay</button>
+</nav>
+<main>
+
+<section class="surface on" id="library">
+<h2>library — finding a game</h2>
+<p>32 bundled roms today, user library unbounded tomorrow. search/filter + pagination in all three; difference is browsing shape.</p>
+<div class="dirs">
+<div class="dir"><span class="tag">a · grid of tiles</span><h3>poster grid</h3>
+<div class="frame phone"><div class="bar"><span>corebump</span><span class="pill">offline ✓</span></div>
+<div class="drop">drop rom / zip anywhere</div>
+<div class="grid">
+<div class="tile"><div class="art"></div>libbet<div class="sys">gb · Damian Yerrick</div><span class="tier">▣ self-reported</span></div>
+<div class="tile"><div class="art"></div>tobu tobu girl<div class="sys">gb · Tangram</div><span class="tier">▣ self-reported</span></div>
+<div class="tile"><div class="art"></div>solar wars<div class="sys">nes · Covell</div><span class="tier">▣ self-reported</span></div>
+<div class="tile"><div class="art"></div>thwaite<div class="sys">nes · Yerrick</div><span class="tier">▣ self-reported</span></div>
+</div><p><small>page 1 / 3 · ‹ › · filter: [all ▾] [gb] [nes] [snes]</small></p></div>
+<ul><li>fast recognition, art-forward</li><li>weak at 500 roms, metadata hidden</li></ul></div>
+
+<div class="dir"><span class="tag">b · dense list</span><h3>catalog rows</h3>
+<div class="frame"><div class="bar"><span>library · 32 bundled · 3 yours</span><span class="pill">⌕ search</span></div>
+<div class="row"><span>▶ libbet<br><small>gb · mbc1 · zlib</small></span><span class="meta">last played tue<br>save ✓ slot 1</span></div>
+<div class="row"><span>▶ tobu tobu girl<br><small>gb · mit + cc-by</small></span><span class="meta">known issue ⚠<br>fix in progress</span></div>
+<div class="row"><span>▶ solar wars<br><small>nes · mapper 3 · freeware</small></span><span class="meta">2p local<br>no save yet</span></div>
+<div class="row"><span>🧪 dmg-acid2<br><small>test · gb · mit</small></span><span class="meta">pass ✓<br>pixel-perfect</span></div>
+<div class="row"><span>🧪 mooneye ×14<br><small>test · gb · mit</small></span><span class="meta">8 ✓ / 6 ✗<br>named</span></div>
+<p><small>virtualized rows · only visible render · scroll never waits on core</small></p></div>
+<ul><li>scales, honest metadata, tests visible</li><li>utilitarian, less inviting</li></ul></div>
+
+<div class="dir"><span class="tag">c · shelf</span><h3>spine shelf by system</h3>
+<div class="frame"><div class="bar"><span>shelves</span><span class="pill">gb ▾</span></div>
+<p><small>game boy</small></p><div class="shelf"><div class="spine">libbet</div><div class="spine">tobu tobu girl</div><div class="spine">2048</div><div class="spine">dmg-acid2 🧪</div><div class="spine">mooneye 🧪</div></div>
+<p><small>nes</small></p><div class="shelf"><div class="spine">solar wars</div><div class="spine">thwaite</div><div class="spine">240p test 🧪</div></div>
+<p><small>yours (dragged in, local only)</small></p><div class="shelf"><div class="spine">lsdj 9.4.2</div><div class="spine">+ drop</div></div></div>
+<ul><li>physical, browsable, yours-vs-bundled obvious</li><li>horizontal scroll per shelf, search still needed</li></ul></div>
+</div>
+<div class="steer"><strong>steer:</strong> grid / list / shelf — or list as home with grid toggle? tests in main library or separate bench shelf?</div>
+</section>
+
+<section class="surface" id="play">
+<h2>play — the game surface</h2>
+<div class="dirs">
+<div class="dir"><span class="tag">a · minimal</span><h3>game is the ui</h3>
+<div class="frame phone"><div class="bar"><span>‹ libbet</span><span>⏸ ⛶</span></div>
+<div class="screen">game frame<br><small>integer-scaled, no filter</small></div>
+<div class="pad"><div class="dpad"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="btns"><b>b</b><b>a</b><b>sel</b><b>sta</b></div></div>
+<p><small>chrome fades after 3s · tap edge to recall</small></p></div>
+<ul><li>immersive, touch targets huge</li><li>saves/states hidden behind pause</li></ul></div>
+
+<div class="dir"><span class="tag">b · instrumented</span><h3>cockpit</h3>
+<div class="frame"><div class="bar"><span>▶ snes fixture</span><span class="pill">60.0 fps</span></div>
+<div class="screen snes">game frame</div>
+<div class="hud"><span>quantum 12,408</span><span>hash 9f3a…</span><span>audio 32khz ▂▄▆</span><span>save ● dirty</span></div>
+<div class="hud"><span>⏮ rewind</span><span>⏸ pause</span><span>⏭ step</span><span>💾 state</span><span>🎛 surface: pad ▾</span></div>
+<p><small>frame budget</small></p><div class="meter"></div><small>core 11.2ms / 16.7ms</small></div>
+<ul><li>determinism/perf visible, debugging native</li><li>busy for casual play</li></ul></div>
+
+<div class="dir"><span class="tag">c · control-surface first</span><h3>game-specific skin</h3>
+<div class="frame phone"><div class="bar"><span>‹ pokemon (yours)</span><span class="pill">surface: drag-walk</span></div>
+<div class="screen">game frame<br><small>tap tile = walk there</small></div>
+<div class="hud"><span>👆 tap menu item</span><span>↕ drag = move</span><span>atlas: room 12 · x 7 y 3</span></div>
+<div class="pad"><div class="dpad"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="btns"><b>b</b><b>a</b></div></div>
+<p><small>surface translates gestures → deterministic inputs before frame exists; replay-safe</small></p></div>
+<ul><li>the differentiator, touch-native</li><li>per-game work, needs atlas</li></ul></div>
+</div>
+<div class="steer"><strong>steer:</strong> minimal default with cockpit as toggle? surface picker always visible or per-game remembered?</div>
+</section>
+
+<section class="surface" id="console">
+<h2>console — tools / gdb surface</h2>
+<div class="dirs">
+<div class="dir"><span class="tag">a · repl-first</span><h3>terminal with machine bound</h3>
+<div class="frame"><div class="bar"><span>⌘ console</span><span class="pill">paused @ q12,408</span></div>
+<pre><span class="c">// machine, pred, act, bind bound</span>
+&gt; machine.atlas(<span class="s">'lives'</span>)
+<span class="k">3</span> <span class="c">observed · bundled layer</span>
+&gt; breakpoint(pred.atlas(<span class="s">'lives'</span>).lt(2))
+<span class="k">binding #4</span> hook=quantum-boundary
+&gt; poke(<span class="s">'lives'</span>, 9)
+<span class="c">ephemeral mutator @ next boundary · promotable</span></pre>
+<div class="hud"><span>⏭ step quantum</span><span>⏮ rewind</span><span>⎇ branch</span><span>export module</span></div></div>
+<ul><li>power, llm-shaped, scriptable</li><li>hostile to touch-only users</li></ul></div>
+
+<div class="dir"><span class="tag">b · registry-first</span><h3>panels, no typing required</h3>
+<div class="frame"><div class="bar"><span>tools</span><span class="pill">bindings 4</span></div>
+<details open><summary>watch (3)</summary>
+<div class="row"><span>lives</span><b>3</b></div><div class="row"><span>player-x</span><b>72</b></div><div class="row"><span>room-id</span><b>12</b></div></details>
+<details><summary>breakpoints (1)</summary><div class="row"><span>lives &lt; 2 → pause</span><span>⏸</span></div></details>
+<details><summary>actions / poke</summary><div class="row"><span>lives [−] 3 [+]</span><span>promote…</span></div></details>
+<details><summary>trace (event log)</summary><p><small>q12,400 input · q12,405 poke · q12,408 binding fired</small></p></details>
+</div>
+<ul><li>touch-friendly, discoverable</li><li>composition (all/any/not) gets clunky</li></ul></div>
+
+<div class="dir"><span class="tag">c · split</span><h3>registry feeds repl</h3>
+<div class="frame"><div class="bar"><span>console</span><span class="pill">one substrate</span></div>
+<div><span class="chip on">machine.*</span><span class="chip">atlas.*</span><span class="chip">session.*</span><span class="chip">log.*</span></div>
+<pre>&gt; <span class="c">tap chip inserts dsl ↓</span>
+bind(hook.quantum,
+  pred.atlas(<span class="s">'score'</span>).gte(10000),
+  act.log.console(<span class="s">'milestone'</span>))</pre>
+<p><small>definitions land in local overlay · save session = predicate module export</small></p></div>
+<ul><li>learn by tapping, graduate to typing</li><li>two panes to keep coherent</li></ul></div>
+</div>
+<div class="steer"><strong>steer:</strong> repl / panels / split? console as overlay drawer over play, or its own tab?</div>
+</section>
+
+<section class="surface" id="netplay">
+<h2>netplay — rooms + link cable</h2>
+<div class="dirs">
+<div class="dir"><span class="tag">a · room-first</span><h3>lobby</h3>
+<div class="frame"><div class="bar"><span>⇄ netplay</span><span class="pill">rollback · delay 2</span></div>
+<div class="row"><span>● solar wars — oz<br><small>nes · 1/2 · hash ✓</small></span><b>join</b></div>
+<div class="row"><span>○ libbet — waiting<br><small>gb · link cable</small></span><b>join</b></div>
+<div class="drop">create room · pick game · share code<br><b>CB-7F3K</b></div>
+<p><small>handshake pins rom hash + core + mutators; mismatch refuses by name</small></p></div>
+<ul><li>social, discoverable</li><li>needs relay/rooms backend story</li></ul></div>
+
+<div class="dir"><span class="tag">b · link-first</span><h3>cable between two machines</h3>
+<div class="frame"><div class="bar"><span>link cable</span><span class="pill">paired sim</span></div>
+<div style="display:flex;gap:10px;align-items:center"><div class="screen" style="flex:1">gb · you</div><div style="font-size:22px">⇄<br><small>serial</small></div><div class="screen" style="flex:1">gb · peer</div></div>
+<div class="hud"><span>byte swap pulse-granular</span><span>desync = honest end + replay artifact</span></div>
+<p><small>local/direct transport today; relay is a seam, not a requirement</small></p></div>
+<ul><li>matches what exists, pokemon-trade shaped</li><li>two screens eat phone space</li></ul></div>
+
+<div class="dir"><span class="tag">c · spectate / replay</span><h3>watch the input stream</h3>
+<div class="frame"><div class="bar"><span>👁 spectating</span><span class="pill">delay buffer 180q</span></div>
+<div class="screen snes">game frame · local sim</div>
+<div class="hud"><span>inputs only on wire</span><span>hash ✓ q12,400</span><span>⏮ scrub replay</span><span>⎇ branch from here</span></div>
+<p><small>spectator runs core locally from confirmed inputs; no video stream</small></p></div>
+<ul><li>cheap, deterministic, tas-shaped</li><li>not a social surface by itself</li></ul></div>
+</div>
+<div class="steer"><strong>steer:</strong> room lobby vs cable metaphor as home? spectate as first-class tab or room sub-state?</div>
+</section>
+
+<p style="margin-top:30px"><small>sketch file: docs/mockups/index.html · directions are mixable across surfaces; nothing here ships as-is.</small></p>
+</main>
+<script>
+document.querySelectorAll('nav.tabs button').forEach(b=>b.onclick=()=>{
+ document.querySelectorAll('nav.tabs button').forEach(x=>x.setAttribute('aria-selected','false'));
+ b.setAttribute('aria-selected','true');
+ document.querySelectorAll('section.surface').forEach(s=>s.classList.toggle('on',s.id===b.dataset.t));
+});
+</script></body></html>
