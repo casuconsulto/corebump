@@ -1284,7 +1284,10 @@ export class SnesCore {
       case 0x2139: case 0x213a: {
         const high = address === 0x213a;
         const value = ppu.prefetch[high ? 1 : 0];
-        if (sideEffects && ((ppu.vmain & 0x04) !== 0) === high) {
+        // vmain bit 7 selects increment after high-byte access
+        // (reader spec said bit 2 / bit 7 unused: reader defect,
+        // corrected 2027-01-01; bit 2 is remapping mode low bit).
+        if (sideEffects && ((ppu.vmain & 0x80) !== 0) === high) {
           this.vramIncrement();
           this.refillVramBuffer();
         }
@@ -1397,7 +1400,7 @@ export class SnesCore {
       case 0x2118: case 0x2119: {
         const high = address === 0x2119;
         state.ppuMem.vram[(ppu.vmadd & 0x7fff) * 2 + (high ? 1 : 0)] = value;
-        if (((ppu.vmain & 0x04) !== 0) === high) this.vramIncrement();
+        if (((ppu.vmain & 0x80) !== 0) === high) this.vramIncrement();
         break;
       }
       case 0x211a: ppu.m7sel = value; break;
@@ -1550,7 +1553,16 @@ export class SnesCore {
       const key = tileY * 64 + tileX;
       if (key !== cacheKey) {
         cacheKey = key;
-        const entryAt = ((mapBase + tileY * mapTilesWide + tileX) & 0x7fff) * 2;
+        // tilemaps are composed of 32x32 screens: 64-wide maps put
+        // the right screen at +$400 words, 64-high maps the lower
+        // screen after the upper row of screens. a linear
+        // tileY*width+tileX stride reads the wrong entries for any
+        // map larger than 32x32 (garbled tiles/palettes, dkc2 title).
+        const screenBlock = (tileY >= 32 ? mapTilesWide / 32 : 0)
+          + (tileX >= 32 ? 1 : 0);
+        const entryWord = mapBase + screenBlock * 0x400
+          + (tileY & 31) * 32 + (tileX & 31);
+        const entryAt = (entryWord & 0x7fff) * 2;
         cacheEntry = vram[entryAt] | (vram[entryAt + 1] << 8);
       }
       let tile = cacheEntry & 0x3ff;

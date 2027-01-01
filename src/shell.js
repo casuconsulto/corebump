@@ -1750,27 +1750,16 @@ export function createShell(root, options = {}) {
   // catalog answers (bare html file / offline). bundled base and
   // local directory layers work regardless.
   if (typeof globalThis.fetch === 'function' && /^https?:$/.test(globalThis.location?.protocol ?? '')) {
-    // deposits appear automatically: server watches the shelf,
-    // shell re-checks the catalog on a timer and re-renders when
-    // the scan timestamp moves. no manual refresh.
-    let serverScannedAt = undefined;
-    const pollServerCatalog = () => {
-      fetchServerCatalog(globalThis.fetch.bind(globalThis))
-        .then((catalog) => {
-          serverAbsentReason = catalog.absentReason ?? null;
-          if (catalog.configured && catalog.scannedAt !== serverScannedAt) {
-            serverScannedAt = catalog.scannedAt;
-            serverEntries = catalog.entries;
-            libraryProgress.textContent = catalog.scanning && !catalog.scannedAt
-              ? 'server library layer: first scan running in the background; deposits appear here automatically.'
-              : `server library layer: ${catalog.entries.length} roms deposited on this host (operator-provided; corebump ships none)${catalog.scannedAt ? `, scanned ${catalog.scannedAt}` : ''}. bundled below, yours on top.`;
-            renderLibrary();
-          }
-        })
-        .catch(() => { serverAbsentReason = 'server catalog check failed'; });
-    };
-    pollServerCatalog();
-    setInterval(pollServerCatalog, 5000);
+    fetchServerCatalog(globalThis.fetch.bind(globalThis))
+      .then((catalog) => {
+        serverEntries = catalog.entries;
+        serverAbsentReason = catalog.absentReason ?? null;
+        if (catalog.configured) {
+          libraryProgress.textContent = `server library layer: ${catalog.entries.length} roms deposited on this host (operator-provided; corebump ships none). bundled below, yours on top.`;
+        }
+        renderLibrary();
+      })
+      .catch(() => { serverAbsentReason = 'server catalog check failed'; });
   } else {
     serverAbsentReason = 'no server (offline bundle): server library layer absent';
   }
@@ -1965,14 +1954,11 @@ export function createShell(root, options = {}) {
       const plan = planQuanta({ accumulatorMs: accumulator, quantumMs });
       const quanta = plan.run;
       accumulator = plan.remainderMs;
-      const deadline = performance.now() + 8;
+      const deadline = performance.now() + 12;
+      let lastFrame = null;
       for (let index = 0; index < quanta; index += 1) {
         quantaSinceRender += 1;
-        const lastInBatch = index === quanta - 1;
-        stepOnce({
-          renderFrame: lastInBatch && quantaSinceRender >= renderSkip,
-        });
-        if (lastInBatch && quantaSinceRender >= renderSkip) quantaSinceRender = 0;
+        lastFrame = stepOnce({ renderFrame: false }) ?? lastFrame;
         if (performance.now() >= deadline) {
           // budget spent: keep remaining quantum debt for next raf
           // (capped) instead of dropping it — dropped quanta are
@@ -1980,6 +1966,15 @@ export function createShell(root, options = {}) {
           accumulator = Math.min(accumulator + (quanta - index - 1) * quantumMs, 250);
           break;
         }
+      }
+      // render the last executed quantum even when the deadline
+      // broke the batch early: rendering only the planned last
+      // quantum meant a heavy core (snes real games) never reached
+      // it, canvas froze while sim+audio advanced, and only an
+      // alt-tab debt reset let one frame through (oz 2027-01-01).
+      if (lastFrame && quantaSinceRender >= renderSkip) {
+        quantaSinceRender = 0;
+        if (stageVisible && performance.now() >= scrollingUntil) render(lastFrame);
       }
       cockpitFrameMs = performance.now() - frameStart;
       // adaptive: sustained over-budget (battery throttling) skips

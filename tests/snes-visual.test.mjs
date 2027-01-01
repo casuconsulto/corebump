@@ -129,3 +129,71 @@ test('boot sequence: dma upload, nmi, auto-joy, spc signature, stable frames', (
   assert.equal(wram[0x0202], 0xaa, 'spc ipl signature low');
   assert.equal(wram[0x0203], 0xbb, 'spc ipl signature high');
 });
+
+test('tilemap screens: 64-wide/64-high maps read 32x32 screen blocks', () => {
+  // hardware tilemaps compose 32x32 screens (right/lower screen at
+  // +$400 words), not one linear stride. a linear read garbles
+  // tiles and palettes on any map larger than 32x32 (dkc2 title).
+  const cases = [
+    { sc: 0x05, h: 256, v: 0, blocks: [1, 2] },
+    { sc: 0x06, h: 0, v: 256, blocks: [1, 2] },
+    { sc: 0x07, h: 256, v: 256, blocks: [1, 1, 1, 2] },
+  ];
+  for (const { sc, h, v, blocks } of cases) {
+    const tilemap = [];
+    for (const tile of blocks) {
+      for (let index = 0; index < 1024; index += 1) tilemap.push(tile, 0x00);
+    }
+    const program = assemble65816(0x8000, (e) => {
+      e.data(PROLOGUE);
+      const lda = (value) => e.b(0xa9, value);
+      const sta = (address) => e.b(0x8d, address & 0xff, address >> 8);
+      const dma = (mode, bbad, label, len) => {
+        lda(mode); sta(0x4300); lda(bbad); sta(0x4301);
+        e.abs(0xa2, label); e.b(0x8e, 0x02, 0x43);
+        lda(0x00); sta(0x4304);
+        lda(len & 0xff); sta(0x4305); lda(len >> 8); sta(0x4306);
+        lda(0x01); sta(0x420b);
+      };
+      lda(0x8f); sta(0x2100);
+      lda(0x80); sta(0x2115); lda(0x00); sta(0x2116); sta(0x2117);
+      dma(0x01, 0x18, 'tiles', 96);
+      lda(0x00); sta(0x2116); lda(0x04); sta(0x2117);
+      dma(0x01, 0x18, 'tilemap', tilemap.length);
+      lda(0x00); sta(0x2121);
+      dma(0x00, 0x22, 'palette', 8);
+      lda(0x01); sta(0x2105);
+      lda(sc); sta(0x2107); // bg1 map $0400, size in low bits
+      lda(0x00); sta(0x210b);
+      lda(h & 0xff); sta(0x210d); lda(h >> 8); sta(0x210d);
+      lda(v & 0xff); sta(0x210e); lda(v >> 8); sta(0x210e);
+      lda(0x01); sta(0x212c);
+      lda(0x0f); sta(0x2100);
+      e.label('park'); e.b(0x80, 0xfe);
+      e.label('tiles');
+      e.data(new Array(32).fill(0x00));
+      // 4bpp: planes 0/1 interleaved first 16 bytes, planes 2/3 next
+      e.data(Array.from({ length: 16 }, (_, i) => (i % 2 === 0 ? 0xff : 0x00))
+        .concat(new Array(16).fill(0x00)));
+      e.data(Array.from({ length: 16 }, (_, i) => (i % 2 === 1 ? 0xff : 0x00))
+        .concat(new Array(16).fill(0x00)));
+      e.label('palette'); e.data([0x00, 0x00, 0x1f, 0x00, 0xe0, 0x03, 0xff, 0x7f]);
+      e.label('tilemap'); e.data(tilemap);
+    });
+    const core = new SnesCore();
+    core.loadMedia(makeLoromImage(program.bytes, {
+      region: 1,
+      vectors: { reset: 0x8000, nmi: program.labels.park, irq: program.labels.park },
+    }));
+    const frames = captureFrames(core, 12);
+    const analysis = analyzeFrames(frames, { width: 256, warmup: 2 });
+    // solid green scene: harness calls uniform frames blank, so
+    // exact pixel color below is the assertion, not blank list.
+    assert.equal(analysis.unique, 1, `sc ${sc} stable`);
+    const px = frames.at(-1);
+    const [r, g, b] = [px[0], px[1], px[2]];
+    assert.ok(g > r && g > b, `sc ${sc} far screen green tile2, got ${r},${g},${b}`);
+    const mid = (112 * 256 + 128) * 3;
+    assert.ok(px[mid + 1] > px[mid], `sc ${sc} center green`);
+  }
+});

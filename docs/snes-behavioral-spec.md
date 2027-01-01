@@ -748,7 +748,10 @@ read 0 where readable.
   `$210e` double as m7hofs/m7vofs) — declared: one stored value
   serves both.
 - `$2115` vmain: bits 1-0 increment amount (1, 32, 128, 128 words),
-  bit 2 increment after high-byte access instead of low, bits 3-2
+  bit 7 increment after high-byte access instead of low (reader
+  defect corrected 2027-01-01: originally bit 2, bit 7 unused —
+  that corrupted every dma vram upload using the standard $80
+  setting), bits 3-2
   address remapping mode (declared simplified: remapping modes
   1-3, the bitplane-interleave translations, are implemented as
   the documented bit rotations of the vram address — if the
@@ -757,7 +760,7 @@ read 0 where readable.
   are: mode 1 rotates address bits [7:0] left by 3 within the low
   byte pattern `aaaaaaaaRRRbbbbb`... see spec gaps: this is the
   reader's weakest area and the fixture must pin whatever is
-  built), bit 7 unused.
+  built).
 - `$2116`/`$2117` vmaddl/vmaddh: vram word address, 15 bits.
   writing either sets the address and refills the read prefetch
   buffer (see `$2139`).

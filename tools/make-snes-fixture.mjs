@@ -353,7 +353,7 @@ export function makeMainSnesFixture() {
     ldaImm(0x02); staAbs(0x210b); // bg12nba bg1 char $2000
     ldaImm(0x03); staAbs(0x210c); // bg34nba bg3 char $3000
     ldaImm(0x00); staAbs(0x2101); // obsel
-    ldaImm(0x04); staAbs(0x2115); // vmain increment after high
+    ldaImm(0x80); staAbs(0x2115); // vmain increment after high (bit 7)
     vmadd(0x2000); dma('bg1Tiles', tiles.bg1.length, 0x18, 0x01);
     vmadd(0x3000); dma('bg3Tiles', tiles.bg3.length, 0x18, 0x01);
     vmadd(0x0000); dma('spriteTile', tiles.sprite.length, 0x18, 0x01);
