@@ -60,13 +60,18 @@ never writes files.
 the behavioral spec's open choices, each declared in the manifest
 and/or state schema:
 
-- audio: 48,000hz stereo, point sampling of channel amplitudes at
-  m-cycle granularity, no interpolation or resampling filter.
-  mapping `centered-unipolar-v1`: per side, when any routed dac is
-  on, sample is `((sum of routed amplitudes / 60) * ((side volume +
-  1) / 8)) * 2 - 1`; exactly 0 when no routed dac is on that side
-  or power is off. vin bits ignored. no dc offset or high-pass
-  modeling.
+- audio: 48,000hz stereo, interval-averaged (box-filtered) channel
+  amplitudes over each sample interval, integrated exactly at
+  channel timer events. point sampling aliased ultrasonic content
+  to a constant full-amplitude whine (oz 2027-01-01, crystalis
+  gbc). mapping `centered-unipolar-v1`: per side, the instantaneous
+  value when any routed dac is on is `((sum of routed amplitudes /
+  60) * ((side volume + 1) / 8)) * 2 - 1`, exactly 0 when no routed
+  dac is on that side or power is off; the emitted sample is its
+  time average over the interval. vin bits ignored. no dc offset
+  or high-pass modeling. integer filter accumulators are snapshot
+  state (additive schema fields, absent in older snapshots decode
+  as zero).
 - snapshot encoding: json plus base64 regions, frame pixels packed
   two bits per pixel; fault code as a string; sha-256 over canonical
   json for cartridge and state hashes; sample accumulator as an

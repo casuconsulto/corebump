@@ -862,14 +862,16 @@ test('fixture rom: generator match, banking, joypad, timer, ppu, apu, cart ram',
   assert.equal(frame.video.pixels[0], 3);
   assert.equal(frame.video.pixels[11], 2);
   assert.equal(frame.video.pixels[120 * 160], 1);
-  // tone: level transitions near twice 440hz per quantum
+  // tone: mean crossings near twice 440hz per quantum (samples are
+  // interval-averaged, so raw level transitions overcount edges)
   const left = [];
   toneFrame.audio.samples.forEach((sample, index) => {
     if (index % 2 === 0) left.push(sample);
   });
+  const mean = left.reduce((sum, value) => sum + value, 0) / left.length;
   let transitions = 0;
   for (let index = 1; index < left.length; index += 1) {
-    if (left[index] !== left[index - 1]) transitions += 1;
+    if ((left[index - 1] - mean) * (left[index] - mean) < 0) transitions += 1;
   }
   const estimatedHz = (transitions / 2) * (4194304 / 70224);
   assert.ok(Math.abs(estimatedHz - 440) / 440 < 0.1, `tone ${estimatedHz}hz`);

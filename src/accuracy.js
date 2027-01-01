@@ -190,7 +190,7 @@ export const GAMEBOY_ACCURACY_AREAS = [
   {
     id: 'audio-output',
     label: 'self-reported',
-    evidence: 'tests/gameboy-core.test.mjs verifies a triggered square tone frequency within one percent, duty high fraction, panning and master volume scaling, and silence when powered off. output is behavioral point sampling at m-cycle granularity with a declared centered mapping, not sample-exact analog reproduction; no dc or high-pass modeling.',
+    evidence: 'tests/gameboy-core.test.mjs verifies a triggered square tone frequency within one percent, duty high fraction, panning and master volume scaling, and silence when powered off. output is interval-averaged (box-filtered) over each sample interval with a declared centered mapping, not sample-exact analog reproduction; no dc or high-pass modeling. tests/gameboy-apu-alias.test.mjs verifies ultrasonic square/wave/noise no longer alias to a full-amplitude whine and dac-off/length-expired emit no tone.',
     knownFailures: ['not sample-exact analog audio', 'no dc offset or high-pass filter modeled'],
   },
   {
@@ -311,7 +311,7 @@ export const GAMEBOY_COLOR_ACCURACY_AREAS = [
   },
   {
     id: 'audio-output', label: 'self-reported',
-    evidence: 'tests/gameboy-color-core.test.mjs verifies sample-block hash invariance across a speed switch before a trigger. output is behavioral point sampling with the declared centered mapping, not sample-exact analog reproduction.',
+    evidence: 'tests/gameboy-color-core.test.mjs verifies sample-block hash invariance across a speed switch before a trigger. output is interval-averaged (box-filtered) with the declared centered mapping, not sample-exact analog reproduction; alias regression in tests/gameboy-apu-alias.test.mjs.',
     knownFailures: ['not sample-exact analog audio', 'no dc offset or high-pass filter modeled'],
   },
   {

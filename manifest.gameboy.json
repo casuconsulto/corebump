@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.2.0",
-  "contentHash": "a41053c3de1f23429054548b573ccf9de20211c99a9abbdfe9ff7542546ffaca",
+  "contentHash": "835de882fcd2385432e598590ed05ce7747ee6b96000e344516003f2dae8a603",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -213,7 +213,7 @@
     "sampleRate": 48000,
     "channels": 2,
     "mapping": "centered-unipolar-v1",
-    "sampling": "point sampling of channel amplitudes at m-cycle granularity, interleaved stereo"
+    "sampling": "interval-averaged (box-filtered) channel amplitudes over each 48khz sample interval, interleaved stereo"
   },
   "persistentStorage": {
     "present": true,
@@ -232,7 +232,7 @@
     "errorSurface": "thrown Error with a stable code string; rejected loads and restores name their reason and do not mutate the machine",
     "audioSampleRate": 48000,
     "audioMapping": "centered-unipolar-v1: per side, when any routed dac is on, sample = ((sum of routed amplitudes / 60) * ((side volume + 1) / 8)) * 2 - 1; exactly 0 when no routed dac is on that side or power is off. vin bits ignored",
-    "audioSampling": "point sampling at m-cycle granularity; no interpolation or resampling filter, so no filter state exists",
+    "audioSampling": "interval-averaged (box-filtered) over each sample interval, integrated exactly at channel timer events; integer filter accumulators are snapshot state; no dc/high-pass modeling",
     "subsystemAdvanceGranularity": "per m-cycle with in-cycle event resolution where observable at instruction boundaries",
     "cartridgeTitleDisplay": "shell may surface the header title; non-printable bytes render as question marks and bytes after the first zero are ignored",
     "ram2kMirroring": "2 kilobyte cartridge ram is mirrored across the window in 2 kilobyte repeats (declared choice)",
@@ -337,7 +337,7 @@
       {
         "id": "audio-output",
         "label": "self-reported",
-        "evidence": "tests/gameboy-core.test.mjs verifies a triggered square tone frequency within one percent, duty high fraction, panning and master volume scaling, and silence when powered off. output is behavioral point sampling at m-cycle granularity with a declared centered mapping, not sample-exact analog reproduction; no dc or high-pass modeling.",
+        "evidence": "tests/gameboy-core.test.mjs verifies a triggered square tone frequency within one percent, duty high fraction, panning and master volume scaling, and silence when powered off. output is interval-averaged (box-filtered) over each sample interval with a declared centered mapping, not sample-exact analog reproduction; no dc or high-pass modeling. tests/gameboy-apu-alias.test.mjs verifies ultrasonic square/wave/noise no longer alias to a full-amplitude whine and dac-off/length-expired emit no tone.",
         "knownFailures": [
           "not sample-exact analog audio",
           "no dc offset or high-pass filter modeled"
@@ -445,6 +445,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "633a046f16c6fbca1c534bb7da07f89febf854a5121177880c5fa8d9cb3a99e3"
+    "value": "91c491c75064e19ec02a0c5273fa9da5dec6313503d3d58d0fbb60afb8db1d9e"
   }
 }

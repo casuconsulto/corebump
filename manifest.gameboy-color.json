@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "a41053c3de1f23429054548b573ccf9de20211c99a9abbdfe9ff7542546ffaca",
+  "contentHash": "835de882fcd2385432e598590ed05ce7747ee6b96000e344516003f2dae8a603",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -243,7 +243,7 @@
     "sampleRate": 48000,
     "channels": 2,
     "mapping": "centered-unipolar-v1",
-    "sampling": "point sampling of channel amplitudes at m-cycle granularity, interleaved stereo"
+    "sampling": "interval-averaged (box-filtered) channel amplitudes over each 48khz sample interval, interleaved stereo"
   },
   "persistentStorage": {
     "present": true,
@@ -389,7 +389,7 @@
       {
         "id": "audio-output",
         "label": "self-reported",
-        "evidence": "tests/gameboy-color-core.test.mjs verifies sample-block hash invariance across a speed switch before a trigger. output is behavioral point sampling with the declared centered mapping, not sample-exact analog reproduction.",
+        "evidence": "tests/gameboy-color-core.test.mjs verifies sample-block hash invariance across a speed switch before a trigger. output is interval-averaged (box-filtered) with the declared centered mapping, not sample-exact analog reproduction; alias regression in tests/gameboy-apu-alias.test.mjs.",
         "knownFailures": [
           "not sample-exact analog audio",
           "no dc offset or high-pass filter modeled"
@@ -508,6 +508,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "3c6deab32152b9a1ec43ce1b2c8db9717651070589b4c74d5935438e9e9e973b"
+    "value": "67d21571add4916c6893064d578332d06723f3b3ce5006645cba9726c0f25cca"
   }
 }

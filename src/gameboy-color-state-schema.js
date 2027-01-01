@@ -253,6 +253,11 @@ export function encodeGameboyColorState(state, cartridge) {
         }),
       ],
       samplePhaseNumerator: state.audio.samplePhaseNumerator,
+      sampleAccumLeft: state.audio.sampleAccumLeft,
+      sampleAccumRight: state.audio.sampleAccumRight,
+      sampleDacDotsLeft: state.audio.sampleDacDotsLeft,
+      sampleDacDotsRight: state.audio.sampleDacDotsRight,
+      sampleAccumDots: state.audio.sampleAccumDots,
     },
     cgb: {
       mode: cgb.mode === 'cgb' ? 'cgb' : 'dmg-compat',
@@ -618,6 +623,16 @@ export function decodeGameboyColorState(encoded, cartridge) {
       samplePhaseNumerator: requireInteger(
         audioEncoded.samplePhaseNumerator, 0, GAMEBOY_SYSTEM_CLOCK_HZ - 1, 'audio.samplePhaseNumerator',
       ),
+      sampleAccumLeft: audioEncoded.sampleAccumLeft === undefined ? 0
+        : requireInteger(audioEncoded.sampleAccumLeft, 0, 60 * 8 * 128, 'audio.sampleAccumLeft'),
+      sampleAccumRight: audioEncoded.sampleAccumRight === undefined ? 0
+        : requireInteger(audioEncoded.sampleAccumRight, 0, 60 * 8 * 128, 'audio.sampleAccumRight'),
+      sampleDacDotsLeft: audioEncoded.sampleDacDotsLeft === undefined ? 0
+        : requireInteger(audioEncoded.sampleDacDotsLeft, 0, 128, 'audio.sampleDacDotsLeft'),
+      sampleDacDotsRight: audioEncoded.sampleDacDotsRight === undefined ? 0
+        : requireInteger(audioEncoded.sampleDacDotsRight, 0, 128, 'audio.sampleDacDotsRight'),
+      sampleAccumDots: audioEncoded.sampleAccumDots === undefined ? 0
+        : requireInteger(audioEncoded.sampleAccumDots, 0, 128, 'audio.sampleAccumDots'),
     },
     cgb,
     quantumIndex: requireInteger(encoded.quantumIndex, 0, Number.MAX_SAFE_INTEGER, 'quantumIndex'),

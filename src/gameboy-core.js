@@ -13,8 +13,8 @@
 //
 // declared implementer choices (the spec's open choices, each also
 // declared in the manifest):
-// - audio: 48000hz stereo, point sampling at m-cycle granularity,
-//   centered-unipolar-v1 mapping, no resampling filter, no dc or
+// - audio: 48000hz stereo, interval-averaged (box-filtered) sampling,
+//   centered-unipolar-v1 mapping, no dc or
 //   high-pass modeling.
 // - snapshot encoding, pixel packing, fault code, hashes, and the
 //   sample accumulator representation: see gameboy-state-schema.js.
@@ -145,7 +145,7 @@ export const GAMEBOY_AUDIO = {
   sampleRate: GAMEBOY_AUDIO_SAMPLE_RATE,
   channels: 2,
   mapping: GAMEBOY_AUDIO_MAPPING_ID,
-  sampling: 'point sampling of channel amplitudes at m-cycle granularity, interleaved stereo',
+  sampling: 'interval-averaged (box-filtered) channel amplitudes over each 48khz sample interval, interleaved stereo',
 };
 
 const GAMEBOY_CARTRIDGE_TYPES = {
@@ -338,7 +338,7 @@ export function gameboyDeclaration() {
       errorSurface: 'thrown Error with a stable code string; rejected loads and restores name their reason and do not mutate the machine',
       audioSampleRate: GAMEBOY_AUDIO_SAMPLE_RATE,
       audioMapping: 'centered-unipolar-v1: per side, when any routed dac is on, sample = ((sum of routed amplitudes / 60) * ((side volume + 1) / 8)) * 2 - 1; exactly 0 when no routed dac is on that side or power is off. vin bits ignored',
-      audioSampling: 'point sampling at m-cycle granularity; no interpolation or resampling filter, so no filter state exists',
+      audioSampling: 'interval-averaged (box-filtered) over each sample interval, integrated exactly at channel timer events; integer filter accumulators are snapshot state; no dc/high-pass modeling',
       subsystemAdvanceGranularity: 'per m-cycle with in-cycle event resolution where observable at instruction boundaries',
       cartridgeTitleDisplay: 'shell may surface the header title; non-printable bytes render as question marks and bytes after the first zero are ignored',
       ram2kMirroring: '2 kilobyte cartridge ram is mirrored across the window in 2 kilobyte repeats (declared choice)',
@@ -734,6 +734,11 @@ export class GameboyCore {
           envelopeVolume: 0, envelopeTimer: 0,
         },
         samplePhaseNumerator: 0,
+        sampleAccumLeft: 0,
+        sampleAccumRight: 0,
+        sampleDacDotsLeft: 0,
+        sampleDacDotsRight: 0,
+        sampleAccumDots: 0,
       },
       quantumIndex: 0,
       fault: null,
@@ -2503,15 +2508,24 @@ export class GameboyCore {
     return (channel.lfsr & 1) === 0 ? channel.envelopeVolume : 0;
   }
 
-  // one stereo sample under the declared centered-unipolar-v1
-  // mapping, pushed as a flat left/right pair onto the sink.
-  mixSample(sampleSink) {
+  // interval-averaged (box-filtered) sampling under the declared
+  // centered-unipolar-v1 mapping. point sampling aliased ultrasonic
+  // channel content (square/wave/noise clocks above the 48khz
+  // nyquist) to a constant full-amplitude high whine — oz
+  // 2027-01-01, crystalis gbc. instead the instantaneous mixed
+  // value is integrated over each sample interval: per side we
+  // accumulate sum(amplitude) * (volume + 1) * dots and the dots a
+  // routed dac was on, both integers, so the filter state is exact
+  // and snapshot-carried. emitted sample per side =
+  //   (2 / (60 * 8)) * accum / dots - dacDots / dots
+  // which is the time average of ((sum / 60) * ((vol + 1) / 8)) * 2
+  // - 1 over dac-on time and 0 over dac-off time.
+  accumulateAudio(dots) {
     const state = this.state;
     const io = state.io;
-    if (!state.audio.power) {
-      sampleSink.push(0, 0);
-      return;
-    }
+    const audio = state.audio;
+    audio.sampleAccumDots += dots;
+    if (!audio.power) return;
     let leftSum = 0;
     let rightSum = 0;
     let leftDac = false;
@@ -2528,11 +2542,54 @@ export class GameboyCore {
         if (dacOn) rightDac = true;
       }
     }
-    const left = leftDac
-      ? ((leftSum / 60) * ((((io.nr50 >> 4) & 0x07) + 1) / 8)) * 2 - 1 : 0;
-    const right = rightDac
-      ? ((rightSum / 60) * (((io.nr50 & 0x07) + 1) / 8)) * 2 - 1 : 0;
+    if (leftDac) {
+      audio.sampleAccumLeft += leftSum * (((io.nr50 >> 4) & 0x07) + 1) * dots;
+      audio.sampleDacDotsLeft += dots;
+    }
+    if (rightDac) {
+      audio.sampleAccumRight += rightSum * ((io.nr50 & 0x07) + 1) * dots;
+      audio.sampleDacDotsRight += dots;
+    }
+  }
+
+  emitAudioSample(sampleSink) {
+    const audio = this.state.audio;
+    const dots = audio.sampleAccumDots;
+    if (dots === 0) {
+      sampleSink.push(0, 0);
+      return;
+    }
+    const left = (2 / (60 * 8)) * (audio.sampleAccumLeft / dots)
+      - audio.sampleDacDotsLeft / dots;
+    const right = (2 / (60 * 8)) * (audio.sampleAccumRight / dots)
+      - audio.sampleDacDotsRight / dots;
+    audio.sampleAccumLeft = 0;
+    audio.sampleAccumRight = 0;
+    audio.sampleDacDotsLeft = 0;
+    audio.sampleDacDotsRight = 0;
+    audio.sampleAccumDots = 0;
     sampleSink.push(left, right);
+  }
+
+  resetAudioAccumulator() {
+    const audio = this.state.audio;
+    audio.sampleAccumLeft = 0;
+    audio.sampleAccumRight = 0;
+    audio.sampleDacDotsLeft = 0;
+    audio.sampleDacDotsRight = 0;
+    audio.sampleAccumDots = 0;
+  }
+
+  // dots until the next active channel timer event changes an
+  // amplitude; integration segments split there so the average is
+  // exact, not m-cycle-quantized.
+  nextAudioEventDots() {
+    const audio = this.state.audio;
+    let next = Infinity;
+    for (const channel of [audio.ch1, audio.ch2, audio.ch3, audio.ch4]) {
+      if (channel.active) next = Math.min(next, channel.timerCountdownT);
+    }
+    return next === Infinity ? Infinity : Math.max(1, next);
   }
 
   advanceAudioTimers(dots = 4) {
@@ -2748,13 +2805,19 @@ export class GameboyCore {
         (GAMEBOY_SYSTEM_CLOCK_HZ - state.audio.samplePhaseNumerator)
           / GAMEBOY_AUDIO_SAMPLE_RATE,
       ));
-      const segment = Math.min(remainingDots, dotsToSample);
+      const segment = Math.min(
+        remainingDots, dotsToSample, this.nextAudioEventDots(),
+      );
+      // integrate the amplitude holding over [now, now + segment),
+      // then advance timers across the event at its end.
+      this.accumulateAudio(segment);
       this.advanceAudioTimers(segment);
       state.audio.samplePhaseNumerator += GAMEBOY_AUDIO_SAMPLE_RATE * segment;
       remainingDots -= segment;
       while (state.audio.samplePhaseNumerator >= GAMEBOY_SYSTEM_CLOCK_HZ) {
         state.audio.samplePhaseNumerator -= GAMEBOY_SYSTEM_CLOCK_HZ;
-        if (sampleSink !== null) this.mixSample(sampleSink);
+        if (sampleSink !== null) this.emitAudioSample(sampleSink);
+        else this.resetAudioAccumulator();
       }
     }
   }
@@ -3528,6 +3591,7 @@ export class GameboyCore {
         state.audio.samplePhaseNumerator
         + GAMEBOY_QUANTUM_T_CYCLES * GAMEBOY_AUDIO_SAMPLE_RATE
       ) % GAMEBOY_SYSTEM_CLOCK_HZ;
+      this.resetAudioAccumulator();
       while (partial.sampleSink.length < expectedSamples * 2) {
         partial.sampleSink.push(0, 0);
       }
@@ -3562,6 +3626,7 @@ export class GameboyCore {
             state.audio.samplePhaseNumerator
             + remainingDots * GAMEBOY_AUDIO_SAMPLE_RATE
           ) % GAMEBOY_SYSTEM_CLOCK_HZ;
+          this.resetAudioAccumulator();
           while (partial.sampleSink.length < partial.expectedSamples * 2) {
             partial.sampleSink.push(0, 0);
           }

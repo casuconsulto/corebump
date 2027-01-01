@@ -384,6 +384,11 @@ export function encodeGameboyState(state) {
         }),
       ],
       samplePhaseNumerator: state.audio.samplePhaseNumerator,
+      sampleAccumLeft: state.audio.sampleAccumLeft,
+      sampleAccumRight: state.audio.sampleAccumRight,
+      sampleDacDotsLeft: state.audio.sampleDacDotsLeft,
+      sampleDacDotsRight: state.audio.sampleDacDotsRight,
+      sampleAccumDots: state.audio.sampleAccumDots,
     },
     quantumIndex: state.quantumIndex,
     fault: {
@@ -638,6 +643,16 @@ export function decodeGameboyState(encoded, cartridge) {
       samplePhaseNumerator: gameboyRequireInteger(
         audioEncoded.samplePhaseNumerator, 0, GAMEBOY_SYSTEM_CLOCK_HZ - 1, 'audio.samplePhaseNumerator',
       ),
+      sampleAccumLeft: audioEncoded.sampleAccumLeft === undefined ? 0
+        : gameboyRequireInteger(audioEncoded.sampleAccumLeft, 0, 60 * 8 * 128, 'audio.sampleAccumLeft'),
+      sampleAccumRight: audioEncoded.sampleAccumRight === undefined ? 0
+        : gameboyRequireInteger(audioEncoded.sampleAccumRight, 0, 60 * 8 * 128, 'audio.sampleAccumRight'),
+      sampleDacDotsLeft: audioEncoded.sampleDacDotsLeft === undefined ? 0
+        : gameboyRequireInteger(audioEncoded.sampleDacDotsLeft, 0, 128, 'audio.sampleDacDotsLeft'),
+      sampleDacDotsRight: audioEncoded.sampleDacDotsRight === undefined ? 0
+        : gameboyRequireInteger(audioEncoded.sampleDacDotsRight, 0, 128, 'audio.sampleDacDotsRight'),
+      sampleAccumDots: audioEncoded.sampleAccumDots === undefined ? 0
+        : gameboyRequireInteger(audioEncoded.sampleAccumDots, 0, 128, 'audio.sampleAccumDots'),
     },
     quantumIndex: gameboyRequireInteger(encoded.quantumIndex, 0, Number.MAX_SAFE_INTEGER, 'quantumIndex'),
     fault: faultEncoded.code === null ? null : { code: faultEncoded.code, pc: faultPc, opcode: faultOpcode },
