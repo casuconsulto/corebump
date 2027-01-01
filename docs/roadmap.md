@@ -1,6 +1,6 @@
 # corebump roadmap — slices, blockers, autonomy
 
-status: draft for oz ratification, 2027-01-01. design spec:
+status: ratified by oz, 2027-01-01. autonomy contract in force. design spec:
 casuconsulto/specs `corebump.md`. slice zero landed `a0722e3`.
 
 ## how slices work
@@ -25,7 +25,7 @@ casuconsulto/specs `corebump.md`. slice zero landed `a0722e3`.
   changing a settled oz ruling is not an amendment, it is a
   question back to oz.
 
-## autonomy contract (proposed)
+## autonomy contract (ratified)
 
 tacitus may, without asking per step:
 
