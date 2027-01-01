@@ -49,7 +49,11 @@ oz-only gates, always ask:
 - anything destructive or hard to reverse
 
 reporting: one digest per slice completion or blocker hit, in
-this chat. no tiny-update stream. stop means stop, no relaunch
+this chat. no tiny-update stream. every slice maintains a
+casu progress record (casu progress report, class agent, id
+corebump-slice-<n>) updated at each phase change with meter
+against blockers, so status is queried from that record, not
+agent liveness (oz, 2027-01-01). stop means stop, no relaunch
 without fresh go-ahead.
 
 ## slice 0 — chip-8 vertical (landed)
