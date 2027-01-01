@@ -29,6 +29,7 @@ import {
 import { base64ToBytes, bytesToBase64, sha256Hex } from './hash.js';
 import { Runtime } from './runtime.js';
 import { ToolSession, createDevConsole } from './tools.js';
+import { consolePanels, coreShouldRun, createConsoleSurfaceState } from './console-surface.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
 import { NES_FIXTURE_ROM_BYTES } from '../fixtures/nes-fixture-rom.js';
@@ -342,7 +343,9 @@ export function createShell(root, options = {}) {
   const resumeButton = shellElement('button', null, 'resume saved session');
   const clearButton = shellElement('button', null, 'clear saved session');
   const analyzeButton = shellElement('button', null, 'analyze loaded rom');
-  controls.append(fileInput, fixturePicker, fixtureButton, zipPicker, zipButton, pauseButton, stepButton, saveButton, resumeButton, clearButton, analyzeButton);
+  const consoleDrawerButton = shellElement('button', null, 'console drawer');
+  consoleDrawerButton.setAttribute('aria-expanded', 'false');
+  controls.append(fileInput, fixturePicker, fixtureButton, zipPicker, zipButton, pauseButton, stepButton, saveButton, resumeButton, clearButton, analyzeButton, consoleDrawerButton);
 
   // library panel (oz steering 2027-01-01): point corebump at a
   // local directory to fill the library; all three mockup views
@@ -424,23 +427,122 @@ export function createShell(root, options = {}) {
   }
   assemblyPanel.append(assemblyList);
 
-  // dev console: js repl with machine api bound + registry pane
-  // inserting dsl into the repl. one substrate (src/tools.js); the
-  // shell only renders panes. log.file collects structured entries
-  // for download; log.stream writes into the console output.
+  // dev console surface (oz steering 2027-01-01, split direction):
+  // overlay drawer over play + own tab; the repl is the primary
+  // console control surface in both placements, and the full tab
+  // adds registry panels (watch / breakpoints / actions / trace)
+  // around the same repl. one substrate (src/tools.js); the same
+  // surface node moves between drawer host and tab host, so repl
+  // output/input/session survive switching, and the game keeps
+  // running in the console tab (only a hidden document pauses).
+  // log.file collects structured entries for download; log.stream
+  // writes into the console output.
+  const consoleSurfaceState = createConsoleSurfaceState();
+  const tabBar = shellElement('nav', 'corebump-tabs');
+  tabBar.setAttribute('role', 'tablist');
+  tabBar.setAttribute('aria-label', 'corebump views');
+  const playTabButton = shellElement('button', null, '▶ play');
+  playTabButton.setAttribute('role', 'tab');
+  const consoleTabButton = shellElement('button', null, '⌘ console');
+  consoleTabButton.setAttribute('role', 'tab');
+  tabBar.append(playTabButton, consoleTabButton);
+  tabBar.style.display = 'flex';
+  tabBar.style.gap = '0.5rem';
+  tabBar.style.margin = '0.75rem 0';
+
+  const playView = shellElement('div', 'corebump-view corebump-play-view');
+  const consoleView = shellElement('div', 'corebump-view corebump-console-view');
+  consoleView.style.display = 'none';
+
+  // drawer host overlays the play stage (canvas + touch overlay +
+  // cockpit live there; drawer sits above them, below nothing).
+  const drawerHost = shellElement('div', 'corebump-console-drawer');
+  drawerHost.style.position = 'absolute';
+  drawerHost.style.left = '0';
+  drawerHost.style.right = '0';
+  drawerHost.style.bottom = '0';
+  drawerHost.style.maxHeight = '75%';
+  drawerHost.style.overflow = 'auto';
+  drawerHost.style.background = 'rgba(16, 20, 24, 0.94)';
+  drawerHost.style.borderTop = '2px solid #e8f0e8';
+  drawerHost.style.padding = '0.5rem';
+  drawerHost.style.zIndex = '5';
+  drawerHost.style.display = 'none';
+  stage.append(drawerHost);
+
   const consolePanel = shellElement('section', 'corebump-panel corebump-console');
-  consolePanel.append(shellElement('h2', null, 'dev console (machine api + registry)'));
+  const consoleHeading = shellElement('h2', null, 'console — repl (primary)');
   const consoleOutput = shellElement('pre', 'corebump-console-output', 'load a rom, then try: machine.quantum · machine.pokeRegister(0, 42) · breakpoint(pred.session(\'quantum\').gte(600))');
+  const consoleInputRow = shellElement('div', 'corebump-controls');
   const consoleInput = shellElement('input', 'corebump-console-input');
   consoleInput.type = 'text';
   consoleInput.placeholder = 'machine.state · define(\'x-big\', \'x big\', pred.machine(\'registers[0]\').gt(30)) · exportModule()';
+  consoleInput.setAttribute('aria-label', 'console repl input');
   const consoleRun = shellElement('button', null, 'run');
   const consoleExport = shellElement('button', null, 'export predicate module');
   const consoleLogs = shellElement('button', null, 'download log.file entries');
-  const registryList = shellElement('ul', 'corebump-registry');
-  consolePanel.append(consoleOutput, consoleInput, consoleRun, consoleExport, consoleLogs, registryList);
+  const consoleCloseDrawer = shellElement('button', null, 'close drawer');
+  consoleInputRow.append(consoleInput, consoleRun, consoleExport, consoleLogs, consoleCloseDrawer);
+  consolePanel.append(consoleHeading, consoleOutput, consoleInputRow);
 
-  root.append(title, subtitle, playBar, stage, status, controls, libraryPanel, keyboardHint, accuracyPanel, atlasPanel, analyzerPanel, consolePanel, assemblyPanel);
+  // full-tab registry panels around the repl. collapsible sections
+  // with count badges; only watch defaults open. rows are chips:
+  // clicking inserts dsl into the repl, never a second syntax.
+  const consolePanelsHost = shellElement('div', 'corebump-console-panels');
+  const panelSections = {};
+  for (const [key, label] of [
+    ['watch', '◉ watch'],
+    ['breakpoints', '■ breakpoints'],
+    ['actions', '⚡ actions'],
+    ['trace', '≡ trace'],
+    ['registry', '⌘ registry'],
+  ]) {
+    const details = shellElement('details', `corebump-console-panel-${key}`);
+    if (key === 'watch') details.open = true;
+    const summary = shellElement('summary', null, `${label} (0)`);
+    const list = shellElement('ul', `corebump-console-${key}`);
+    details.append(summary, list);
+    consolePanelsHost.append(details);
+    panelSections[key] = { details, summary, list, label };
+  }
+  const consoleTabNote = shellElement(
+    'p', 'corebump-hint',
+    'full console: repl above, registry panels below. the game keeps running here; a hidden browser tab pauses it.',
+  );
+  consoleView.append(consoleTabNote, consolePanelsHost);
+
+  const hiddenConsoleHost = shellElement('div');
+  hiddenConsoleHost.style.display = 'none';
+  hiddenConsoleHost.append(consolePanel);
+
+  playView.append(playBar, stage, status, controls, libraryPanel, keyboardHint, accuracyPanel, atlasPanel, analyzerPanel, assemblyPanel);
+  root.append(title, subtitle, tabBar, playView, consoleView, hiddenConsoleHost);
+
+  function renderConsolePlacement(focusInput = false) {
+    const { view, drawerOpen, placement } = consoleSurfaceState.snapshot();
+    playView.style.display = view === 'play' ? '' : 'none';
+    consoleView.style.display = view === 'console' ? '' : 'none';
+    drawerHost.style.display = placement === 'drawer' ? '' : 'none';
+    playTabButton.textContent = view === 'play' ? '[▶ play]' : '▶ play';
+    consoleTabButton.textContent = view === 'console' ? '[⌘ console]' : '⌘ console';
+    playTabButton.setAttribute('aria-selected', String(view === 'play'));
+    consoleTabButton.setAttribute('aria-selected', String(view === 'console'));
+    consoleDrawerButton.setAttribute('aria-expanded', String(drawerOpen && view === 'play'));
+    consoleCloseDrawer.style.display = placement === 'drawer' ? '' : 'none';
+    consoleHeading.textContent = placement === 'tab'
+      ? 'console — repl (primary), full control surface'
+      : 'console drawer — repl (primary)';
+    if (placement === 'drawer') drawerHost.append(consolePanel);
+    else if (placement === 'tab') consoleView.prepend(consolePanel);
+    else hiddenConsoleHost.append(consolePanel);
+    if (placement !== 'hidden') renderConsolePanels();
+    if (focusInput && placement !== 'hidden') consoleInput.focus();
+    return consoleSurfaceState.snapshot();
+  }
+  playTabButton.addEventListener('click', () => { consoleSurfaceState.showPlay(); renderConsolePlacement(); });
+  consoleTabButton.addEventListener('click', () => { consoleSurfaceState.showConsole(); renderConsolePlacement(true); });
+  consoleDrawerButton.addEventListener('click', () => { consoleSurfaceState.toggleDrawer(); renderConsolePlacement(true); });
+  consoleCloseDrawer.addEventListener('click', () => { consoleSurfaceState.closeDrawer(); renderConsolePlacement(); });
   const context2d = canvas.getContext('2d');
   const renderCache = { image: null, width: 0, height: 0 };
 
@@ -735,24 +837,57 @@ export function createShell(root, options = {}) {
     return values;
   }
 
-  function renderRegistryPane() {
-    registryList.textContent = '';
-    if (!devConsole) {
-      registryList.append(shellElement('li', null, 'registry: load a rom to open the tool session.'));
+  function renderPanelRows(key, rows, emptyText) {
+    const section = panelSections[key];
+    section.summary.textContent = `${section.label} (${rows.length})`;
+    section.list.textContent = '';
+    if (!rows.length) {
+      section.list.append(shellElement('li', null, emptyText));
       return;
     }
-    for (const row of devConsole.registryPane()) {
+    for (const row of rows) {
       const item = shellElement('li');
-      const button = shellElement('button', null, `${row.kind}: ${row.name} — ${row.label}${row.overlay ? ' (local overlay)' : ''}${row.translatable === false ? ' (js, untranslatable)' : ''}`);
-      button.type = 'button';
-      button.addEventListener('click', () => {
-        consoleInput.value = row.snippet;
-        consoleInput.focus();
-      });
-      item.append(button);
-      registryList.append(item);
+      if (row.snippet) {
+        const button = shellElement('button', null, `${row.label} — ${row.detail}`);
+        button.type = 'button';
+        button.title = `insert into repl: ${row.snippet}`;
+        button.addEventListener('click', () => {
+          consoleInput.value = row.snippet;
+          consoleInput.focus();
+        });
+        item.append(button);
+      } else {
+        item.textContent = row.detail ? `${row.label} — ${row.detail}` : row.label;
+      }
+      section.list.append(item);
     }
   }
+
+  // panels refresh on placement change, console eval, session
+  // attach, and throttled while visible — never per quantum, so
+  // the console cannot starve the picker or the core.
+  let lastPanelQuantum = -1;
+  function renderConsolePanels() {
+    if (!devConsole || !toolSession) {
+      for (const key of Object.keys(panelSections)) {
+        renderPanelRows(key, [], 'load a rom to open the tool session.');
+      }
+      return;
+    }
+    const panels = consolePanels(toolSession);
+    renderPanelRows('watch', panels.watch, 'nothing watched yet.');
+    renderPanelRows('breakpoints', panels.breakpoints, 'no breakpoints. try: breakpoint(pred.session(\'quantum\').gte(600))');
+    renderPanelRows('actions', panels.actions, 'no actions bound. registry chips below insert bind dsl.');
+    renderPanelRows('trace', panels.trace, 'no trace events yet.');
+    const registryRows = devConsole.registryPane().map((row) => ({
+      label: `${row.kind}: ${row.name}`,
+      detail: `${row.label}${row.overlay ? ' (local overlay)' : ''}${row.translatable === false ? ' (js, untranslatable)' : ''}`,
+      snippet: row.snippet,
+    }));
+    renderPanelRows('registry', registryRows, 'registry empty.');
+    lastPanelQuantum = toolSession.quantum();
+  }
+  const renderRegistryPane = renderConsolePanels;
 
   function attachToolSession() {
     toolSession = new ToolSession(runtime, {
@@ -808,6 +943,8 @@ export function createShell(root, options = {}) {
       pauseButton.textContent = 'resume';
       const surfaced = toolSession.surfaced[toolSession.surfaced.length - 1];
       if (surfaced) setStatus(`breakpoint surfaced: ${surfaced.label} at quantum ${surfaced.quantum}. resume from the console (machine.resume()) or the pause button.`);
+      if (consoleSurfaceState.view === 'play') consoleSurfaceState.openDrawer();
+      renderConsolePlacement(true);
       return null;
     }
     render(frame);
@@ -821,6 +958,10 @@ export function createShell(root, options = {}) {
       savePersistentBytes(storage, runtime.romHash, handshake.bytes);
     }
     updateAtlasPanel();
+    if (toolSession && consoleSurfaceState.placement !== 'hidden'
+      && Math.abs(toolSession.quantum() - lastPanelQuantum) >= 30) {
+      renderConsolePanels();
+    }
     if (frame.fault) {
       running = false;
       pauseButton.textContent = 'resume';
@@ -1271,7 +1412,20 @@ export function createShell(root, options = {}) {
     downloadText('corebump-log-file.json', JSON.stringify(fileLogEntries, null, 2));
   });
   window.addEventListener('keydown', (event) => {
-    if (event.target === consoleInput) return;
+    const targetTag = event.target?.tagName;
+    if (event.target === consoleInput || targetTag === 'INPUT'
+      || targetTag === 'TEXTAREA' || targetTag === 'SELECT') return;
+    if (event.code === 'Backquote') {
+      event.preventDefault();
+      consoleSurfaceState.toggleDrawer();
+      renderConsolePlacement(true);
+      return;
+    }
+    if (event.code === 'Escape' && consoleSurfaceState.placement === 'drawer') {
+      consoleSurfaceState.closeDrawer();
+      renderConsolePlacement();
+      return;
+    }
     const field = descriptor.controls.keyboard[event.code];
     if (field === undefined || event.repeat) return;
     if (event.code.startsWith('Arrow') || event.code === 'Space') event.preventDefault();
@@ -1284,8 +1438,14 @@ export function createShell(root, options = {}) {
     keyboardPressed.delete(field);
   });
 
+  // background throttle reconciled with console tab: play's
+  // backgroundGate pauses on hidden document / unfocused window
+  // (no cpu burn, no catch-up burst); switching to the in-shell
+  // console tab does neither, so the game keeps running there.
+  // coreShouldRun encodes that: view never gates the core.
   let lastTimestamp = null;
   let accumulator = 0;
+
   function animationFrame(timestamp) {
     if (backgroundGate.backgrounded) {
       // hidden/unfocused: no quanta, no catch-up debt. raf stops
@@ -1298,7 +1458,7 @@ export function createShell(root, options = {}) {
     if (lastTimestamp === null) lastTimestamp = timestamp;
     accumulator += Math.min(timestamp - lastTimestamp, 250);
     lastTimestamp = timestamp;
-    if (running && runtime) {
+    if (coreShouldRun({ running, documentHidden: backgroundGate.backgrounded }) && runtime) {
       const frameStart = performance.now();
       cockpitFps = timestamp > 0 && animationFrame.last ? 1000 / Math.max(1, timestamp - animationFrame.last) : cockpitFps;
       animationFrame.last = timestamp;
@@ -1361,6 +1521,7 @@ export function createShell(root, options = {}) {
     if (!document.hidden) exitBackground();
   });
 
+  renderConsolePlacement();
   applyDescriptor(descriptor);
   updateAtlasPanel();
   // offline resume path: a saved session from a previous visit is
@@ -1427,5 +1588,33 @@ export function createShell(root, options = {}) {
     getLastSavedSnapshot() {
       return lastSavedSnapshot;
     },
+    // console surface: drawer over play + full tab, repl primary.
+    // switching views never pauses the core; only a hidden
+    // document does (coreShouldRun).
+    openConsoleDrawer() {
+      consoleSurfaceState.openDrawer();
+      return renderConsolePlacement(true);
+    },
+    closeConsoleDrawer() {
+      consoleSurfaceState.closeDrawer();
+      return renderConsolePlacement();
+    },
+    showConsoleTab() {
+      consoleSurfaceState.showConsole();
+      return renderConsolePlacement(true);
+    },
+    showPlayTab() {
+      consoleSurfaceState.showPlay();
+      return renderConsolePlacement();
+    },
+    getConsoleSurfaceState() {
+      return {
+        ...consoleSurfaceState.snapshot(),
+        running,
+        documentHidden: backgroundGate.backgrounded,
+        quantum: toolSession ? toolSession.quantum() : null,
+      };
+    },
+    renderConsolePanels,
   };
 }

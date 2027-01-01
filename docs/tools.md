@@ -98,6 +98,33 @@ machine (unsandboxed `Function` evaluation). sandboxing shared
 plugins with enforced permissions is slice 5; nothing here claims
 otherwise.
 
+## console surface (oz steering 2027-01-01)
+
+split direction, implemented in `src/console-surface.js` (model) +
+shell rendering, tested in `tests/console-surface.test.mjs`:
+
+- **overlay drawer over play** (console drawer button or backquote;
+  escape closes): the repl is the primary control surface, overlaid
+  on the game frame. a surfaced breakpoint opens the drawer.
+- **own tab** (play / console tab bar): full control surface — the
+  same repl on top, collapsible registry panels below (watch /
+  breakpoints / actions / trace / registry, count badges, watch
+  defaults open). panel rows are chips that insert dsl into the
+  repl; there is no second syntax.
+- one surface node moves between drawer host and tab host, so repl
+  output, input, and the tool session survive switching.
+- **the game keeps running in the console tab.** running is gated
+  only by the shell run flag and document visibility
+  (`coreShouldRun`): a hidden browser tab/window pauses the core
+  (background throttle, no catch-up burst on return); the in-shell
+  console tab does not hide the document, so it never pauses.
+- panels refresh on placement change, console eval, session attach,
+  and at most every 30 quanta while visible — never per quantum.
+- game keys do not fire while typing in any input/textarea/select.
+
+owed: real-browser eyeball (drawer over frame, tab switch while
+running, breakpoint drawer) — headless evidence only here.
+
 ## stretch status
 
 - instruction breakpoints: refused labeled (no core declares the

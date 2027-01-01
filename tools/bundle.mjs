@@ -40,6 +40,7 @@ export const BUNDLE_FILES = [
   'src/atlas-layers.js',
   'src/assembly.js',
   'src/tools.js',
+  'src/console-surface.js',
   'src/observation.js',
   'src/scenario.js',
   'src/storage.js',
@@ -89,6 +90,10 @@ globalThis.corebump = {
   createShell,
   ToolSession,
   createDevConsole,
+  createConsoleSurfaceState,
+  consolePanels,
+  coreShouldRun,
+  CONSOLE_VIEWS,
   pred,
   act,
   createAtlasLayer,
@@ -212,6 +217,12 @@ if (typeof document !== 'undefined') {
   .corebump-panel { max-width: 60rem; }
   .corebump-console-output { white-space: pre-wrap; max-height: 16rem; overflow: auto; background: #101418; padding: 0.5rem; }
   .corebump-console-input { width: min(92vw, 40rem); }
+  .corebump-tabs { display: flex; gap: 0.5rem; margin: 0.75rem 0; }
+  .corebump-stage { position: relative; width: fit-content; max-width: 100%; }
+  .corebump-console-drawer { position: absolute; left: 0; right: 0; bottom: 0; max-height: 75%; overflow: auto; background: rgba(16,20,24,0.94); border-top: 2px solid #e8f0e8; padding: 0.5rem; }
+  .corebump-console-panels details { margin: 0.5rem 0; max-width: 60rem; }
+  .corebump-console-panels summary { cursor: pointer; font-weight: 600; }
+  .corebump-console-panels ul { max-height: 14rem; overflow: auto; }
   button { cursor: pointer; }
 </style>
 </head>
