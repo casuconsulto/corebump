@@ -225,8 +225,8 @@ export class ReactiveMachine {
     const tokens = { glance: 200, reflect: 1000, deep: 4000 }[def.thinkingDegree] ?? 200;
     this.spent.thinkingTokens += tokens;
     this.spent.callbacks.push(this.clock.humanMs);
-    this.#record('thinking-callback', { name: def.name, degree: def.thinkingDegree, tokens, reason, budget: this.remainingBudget() });
-    this.onThinking?.({ hook: def.name, degree: def.thinkingDegree, reason, clock: { ...this.clock }, budget: this.remainingBudget() });
+    this.#record('thinking-callback', { name: def.name, degree: def.thinkingDegree, allowance: tokens, spentTokens: tokens, tokens, reason, budget: this.remainingBudget() });
+    this.onThinking?.({ hook: def.name, degree: def.thinkingDegree, allowance: tokens, spentTokens: tokens, reason, clock: { ...this.clock }, budget: this.remainingBudget() });
   }
 
   #budgetPause() {

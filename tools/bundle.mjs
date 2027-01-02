@@ -76,6 +76,7 @@ export const BUNDLE_FILES = [
   'src/reactive-callbacks.js',
   'src/field-guide.js',
   'src/hypothesis-promotion.js',
+  'src/thinking-watching.js',
   'src/input-procedures.js',
   'src/shell.js',
 ];
