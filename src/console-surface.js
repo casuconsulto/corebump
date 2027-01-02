@@ -183,7 +183,7 @@ export function formatTraceEvent(event) {
 // inline promote row.
 export function consolePanels(session, { traceLimit = 50 } = {}) {
   if (!session) {
-    return { watch: [], breakpoints: [], actions: [], trace: [], registry: [], atlas: [], pokes: [] };
+    return { watch: [], breakpoints: [], actions: [], trace: [], registry: [], atlas: [], pokes: [], summary: devtoolsSummary(null) };
   }
   const watch = [
     { label: 'quantum', detail: String(session.quantum()), snippet: 'machine.quantum' },
@@ -197,6 +197,7 @@ export function consolePanels(session, { traceLimit = 50 } = {}) {
     for (const entry of session.atlasPack.entries) {
       const live = readAtlasEntryLive(session.runtime, entry);
       const row = {
+        id: entry.id, kind: 'atlas',
         label: entry.label,
         detail: `machine 0x${entry.machineAddress.toString(16)} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue}`,
         snippet: `machine.pokeAtlas('${entry.id}', ${live.stateSchemaValue})`,
@@ -238,6 +239,198 @@ export function consolePanels(session, { traceLimit = 50 } = {}) {
       snippet: `machine.promotePoke(${event.id})`,
     }));
   const trace = session.trace().slice(-traceLimit).reverse()
-    .map((event) => ({ label: formatTraceEvent(event), detail: event.source }));
-  return { watch, breakpoints, actions, trace, atlas, pokes };
+    .map((event) => ({
+      label: formatTraceEvent(event),
+      detail: `${event.source} · ${event.type} · tap chip loads trace filter`,
+      kind: event.type, quantum: event.quantum, source: event.source,
+      snippet: `machine.trace({ types: ['${event.type}'] })`,
+    }));
+  const panels = { watch, breakpoints, actions, trace, registry: [], atlas, pokes };
+  panels.summary = devtoolsSummary(session, panels);
+  return panels;
+}
+
+// ---- devtools scaffolding (oz 2027-01-01 20:51) -------------------
+// functional panels beyond anchors: object inspection tree, repl
+// history + completion, registry grouping/filtering, session
+// summary. pure model here; shell renders. mobile stays
+// registry-first: every action is a tap chip, typing optional.
+
+export const REPL_BASE_COMPLETIONS = Object.freeze([
+  'machine.quantum', 'machine.state', 'machine.hash', 'machine.paused',
+  'machine.pokeRegister(', 'machine.pokeMemory(', 'machine.pokeAtlas(',
+  'machine.promotePoke(', 'machine.step(', 'machine.resume()',
+  'machine.rewind(', 'machine.branch(', 'machine.trace(',
+  'pred.always()', 'pred.never()', 'pred.machine(', 'pred.atlas(',
+  'pred.session(', 'pred.all(', 'pred.any(', 'pred.not(', 'pred.js(',
+  'act.pause()', 'act.pokeRegister(', 'act.pokeMemory(', 'act.log(',
+  'act.js(', 'bind(', 'breakpoint(', 'define(', 'exportModule()', 'print(',
+]);
+
+export function replCompletionCandidates(registryRows = []) {
+  const names = new Set(REPL_BASE_COMPLETIONS);
+  for (const row of registryRows) {
+    if (row?.name) names.add(row.kind === 'condition' ? `breakpoint('${row.name}')` : row.name);
+    if (row?.snippet) names.add(row.snippet);
+  }
+  return [...names].sort();
+}
+
+// completion over the trailing identifier/path token. returns the
+// token being completed, matching candidates, and the longest
+// common extension (tab applies it; chips apply one candidate).
+export function completeReplInput(input, candidates = REPL_BASE_COMPLETIONS) {
+  const text = String(input ?? '');
+  const match = /[A-Za-z_$][\w$.'"(-]*$/.exec(text);
+  const token = match ? match[0] : '';
+  if (!token) return { token, prefix: text, matches: [], extension: '' };
+  const matches = candidates.filter((c) => c.startsWith(token) && c !== token);
+  let extension = '';
+  if (matches.length) {
+    let common = matches[0];
+    for (const candidate of matches.slice(1)) {
+      while (!candidate.startsWith(common)) common = common.slice(0, -1);
+    }
+    extension = common.slice(token.length);
+  }
+  return { token, prefix: text.slice(0, text.length - token.length), matches, extension };
+}
+
+export function createReplHistory(limit = 100) {
+  const entries = [];
+  let cursor = null;
+  let draft = '';
+  return {
+    get entries() { return [...entries]; },
+    get cursor() { return cursor; },
+    push(line) {
+      const text = String(line ?? '').trim();
+      cursor = null; draft = '';
+      if (!text || entries[entries.length - 1] === text) return entries.length;
+      entries.push(text);
+      while (entries.length > limit) entries.shift();
+      return entries.length;
+    },
+    prev(current = '') {
+      if (!entries.length) return current;
+      if (cursor === null) { draft = String(current ?? ''); cursor = entries.length - 1; }
+      else cursor = Math.max(0, cursor - 1);
+      return entries[cursor];
+    },
+    next() {
+      if (cursor === null) return draft;
+      cursor += 1;
+      if (cursor >= entries.length) { cursor = null; return draft; }
+      return entries[cursor];
+    },
+  };
+}
+
+function inspectType(value) {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return `array[${value.length}]`;
+  if (ArrayBuffer.isView(value)) return `${value.constructor.name}[${value.length}]`;
+  return typeof value;
+}
+
+function inspectPreview(value) {
+  if (typeof value === 'string') return JSON.stringify(value.length > 80 ? `${value.slice(0, 77)}…` : value);
+  if (typeof value === 'bigint') return `${value}n`;
+  if (typeof value === 'function') return `ƒ ${value.name || 'anonymous'}()`;
+  if (value === undefined) return 'undefined';
+  if (value === null || typeof value !== 'object') return String(value);
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) {
+    const head = [...value.slice(0, 8)].join(', ');
+    return `[${head}${value.length > 8 ? ', …' : ''}]`;
+  }
+  const keys = Object.keys(value);
+  return `{${keys.slice(0, 6).join(', ')}${keys.length > 6 ? ', …' : ''}}`;
+}
+
+// expandable inspection tree rows, budgeted: depth + row caps are
+// named truncation rows, never silent omission. circular refs are
+// labeled, typed arrays previewed without dumping every byte.
+export function inspectValue(value, { maxDepth = 3, maxRows = 120, rootLabel = 'result' } = {}) {
+  const rows = [];
+  const seen = new WeakSet();
+  const walk = (node, label, path, depth) => {
+    if (rows.length >= maxRows) return;
+    const expandable = node !== null && typeof node === 'object';
+    const circular = expandable && seen.has(node);
+    rows.push({
+      path, label, depth, type: inspectType(node),
+      detail: circular ? '↺ circular reference' : inspectPreview(node),
+      expandable: expandable && !circular && depth < maxDepth,
+      truncated: expandable && !circular && depth >= maxDepth,
+    });
+    if (!expandable || circular) return;
+    seen.add(node);
+    if (depth >= maxDepth) return;
+    const entries = Array.isArray(node) || ArrayBuffer.isView(node)
+      ? [...node.entries()].slice(0, 32)
+      : Object.entries(node).slice(0, 32);
+    for (const [key, child] of entries) {
+      const childPath = Array.isArray(node) || ArrayBuffer.isView(node)
+        ? `${path}[${key}]` : `${path}.${key}`;
+      walk(child, String(key), childPath, depth + 1);
+      if (rows.length >= maxRows) break;
+    }
+    const total = Array.isArray(node) || ArrayBuffer.isView(node) ? node.length : Object.keys(node).length;
+    if (total > entries.length && rows.length < maxRows) {
+      rows.push({
+        path: `${path}.…`, label: '…', depth: depth + 1, type: 'truncated',
+        detail: `${total - entries.length} more entries not shown (budget)`,
+        expandable: false, truncated: true,
+      });
+    }
+  };
+  walk(value, rootLabel, rootLabel, 0);
+  if (rows.length >= maxRows) {
+    rows.push({
+      path: '…', label: '…', depth: 0, type: 'truncated',
+      detail: `row budget ${maxRows} reached`, expandable: false, truncated: true,
+    });
+  }
+  return rows;
+}
+
+export function filterPanelRows(rows, query) {
+  const needle = String(query ?? '').trim().toLowerCase();
+  if (!needle) return [...rows];
+  return rows.filter((row) => [row.label, row.detail, row.kind, row.name, row.snippet]
+    .filter(Boolean).join(' ').toLowerCase().includes(needle));
+}
+
+export const REGISTRY_KIND_ORDER = Object.freeze(['hook', 'condition', 'action', 'binding']);
+export const REGISTRY_KIND_MARKS = Object.freeze({
+  hook: '⚓ hook', condition: '◇ condition', action: '⚡ action', binding: '⛓ binding',
+});
+
+export function groupRegistryRows(rows) {
+  const groups = new Map(REGISTRY_KIND_ORDER.map((kind) => [kind, []]));
+  for (const row of rows) {
+    if (!groups.has(row.kind)) groups.set(row.kind, []);
+    groups.get(row.kind).push(row);
+  }
+  return [...groups.entries()]
+    .filter(([, grouped]) => grouped.length)
+    .map(([kind, grouped]) => ({
+      kind, label: REGISTRY_KIND_MARKS[kind] ?? kind, count: grouped.length, rows: grouped,
+    }));
+}
+
+export function devtoolsSummary(session, panels = null) {
+  if (!session) {
+    return [{ label: 'session', detail: '○ no rom loaded', snippet: null }];
+  }
+  const resolved = panels ?? consolePanels(session);
+  return [
+    { label: 'core', detail: session.runtime.assembly?.coreId ?? 'unknown core', snippet: 'machine.state' },
+    { label: 'quantum', detail: `q${session.quantum()}`, snippet: 'machine.quantum' },
+    { label: 'run state', detail: session.paused ? '■ paused' : '▶ running', snippet: 'machine.paused' },
+    { label: 'bindings', detail: `${session.bindings.size} bound · ${session.bindingFires} fires`, snippet: "machine.trace({ types: ['binding-fired'] })" },
+    { label: 'pokes', detail: `${resolved.pokes.length} recent · promote in watch`, snippet: null },
+    { label: 'trace', detail: `${resolved.trace.length} shown`, snippet: 'machine.trace()' },
+    { label: 'atlas', detail: session.atlasPack ? `${resolved.atlas.length} entries · ${session.atlasPack.id}` : '○ no atlas pack for this rom', snippet: null },
+  ];
 }

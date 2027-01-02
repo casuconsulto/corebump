@@ -129,3 +129,38 @@ tested in `tests/console-surface.test.mjs`:
   gated only by the shell run flag and document visibility
   (`coreShouldRun`); a hidden browser tab pauses, devtools
   placement never does.
+
+## devtools scaffolding (oz 2027-01-01 20:51)
+
+beyond anchors, the panels are functional surfaces, skinned by a
+style node that travels with the panel into every anchor and the
+undocked window (shape+label, never color alone; coarse-pointer
+touch targets):
+
+- **status line** under the heading: run state, quantum, system,
+  binding count, state-hash prefix; tab labels carry live counts
+  (registry/watch/trace/atlas).
+- **console**: structured entries (input/result/error/log), object
+  results get an expandable inspection tree (`inspectValue`,
+  budgeted depth/rows, circular labeled, truncation named), quick
+  action chips (resume/step/state/hash/trace/break), clear output.
+  repl history on ↑/↓ with draft preserved; tab completion +
+  completion chips from the api surface and registry names
+  (`completeReplInput`); input has autocorrect/autocapitalize/
+  autocomplete/spellcheck off — autocorrect is the enemy of code.
+- **registry**: grouped by kind (⚓ hook / ◇ condition / ⚡ action /
+  ⛓ binding) with counts and a filter box; actions section below.
+  phone stays registry-first, tap chip / tap ▶, minimal typing.
+- **watch**: session summary section (core/quantum/run state/
+  bindings/pokes/trace/atlas) above watch/breakpoints/poke→promote.
+- **trace**: source filter chips (all/runtime/tool/binding-fired/
+  poke) + text filter; rows carry a trace-filter snippet chip.
+- **atlas**: pack status line, per-entry poke chips with pointer
+  agreement ✓/✕; no-pack state named with the runner/analyzer path.
+- **analyzer**: status line, analyze + download-report actions in
+  the tab itself, not only in play controls.
+
+model functions are pure in `src/console-surface.js`
+(`inspectValue`, `createReplHistory`, `completeReplInput`,
+`replCompletionCandidates`, `groupRegistryRows`, `filterPanelRows`,
+`devtoolsSummary`), tested in `tests/console-surface.test.mjs`.

@@ -263,6 +263,10 @@ if (typeof document !== 'undefined') {
   .corebump-console-panels details { margin: 0.5rem 0; max-width: 100%; }
   .corebump-console-panels summary { cursor: pointer; font-weight: 600; }
   .corebump-console-panels ul { max-height: 14rem; overflow: auto; }
+  .corebump-devtools { max-width: 100%; min-width: 0; }
+  .corebump-devtools-tabs { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .corebump-repl-entries { max-height: 18rem; overflow: auto; }
+  .corebump-devtools-search { width: 100%; max-width: 100%; }
   @media (max-width: 480px) { body { padding: 0.5rem; } .corebump-controls > button, .corebump-controls > select { flex: 1 1 auto; } }
   button { cursor: pointer; }
 </style>

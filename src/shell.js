@@ -30,7 +30,7 @@ import {
 import { base64ToBytes, bytesToBase64, sha256Hex } from './hash.js';
 import { Runtime } from './runtime.js';
 import { ToolSession, createDevConsole } from './tools.js';
-import { DEVTOOLS_ANCHORS, DEVTOOLS_TABS, consolePanels, coreShouldRun, createConsoleSurfaceState, isPhoneDevtools, loadDevtoolsPrefs, saveDevtoolsPrefs } from './console-surface.js';
+import { DEVTOOLS_ANCHORS, DEVTOOLS_TABS, completeReplInput, consolePanels, coreShouldRun, createConsoleSurfaceState, createReplHistory, filterPanelRows, groupRegistryRows, inspectValue, isPhoneDevtools, loadDevtoolsPrefs, replCompletionCandidates, saveDevtoolsPrefs } from './console-surface.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
 import { GAMEBOY_COLOR_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-color-fixture-rom.js';
@@ -463,6 +463,46 @@ export function clearSavedSession(storage) {
   storage.removeItem(SHELL_SAVE_LATEST_KEY);
 }
 
+// devtools skin (oz 2027-01-01 20:51): functional panels, not one
+// text input. style node travels with the panel into every anchor
+// and the undocked window. shape+label everywhere, never color
+// alone (protanomaly); touch targets >= 2.4rem on coarse pointers.
+const DEVTOOLS_STYLE_TEXT = `
+.corebump-devtools { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; line-height: 1.45; }
+.corebump-devtools-heading { margin: 0.2rem 0; font-size: 1rem; letter-spacing: 0.02em; }
+.corebump-devtools-status { margin: 0.2rem 0 0.5rem; padding: 0.35rem 0.5rem; border: 1px solid currentColor; border-left-width: 4px; overflow-wrap: anywhere; }
+.corebump-devtools-tabs { position: sticky; top: 0; z-index: 2; background: rgba(16,20,24,0.97); padding: 0.35rem 0; border-bottom: 1px solid currentColor; }
+.corebump-devtools-tabs button, .corebump-devtools-anchors button, .corebump-chip { min-height: 2.2rem; padding: 0.3rem 0.55rem; border: 1px solid currentColor; background: transparent; color: inherit; font: inherit; }
+.corebump-devtools-tabs button[aria-selected="true"] { border-width: 2px; text-decoration: underline; text-underline-offset: 3px; }
+.corebump-devtools button:focus-visible, .corebump-devtools input:focus-visible, .corebump-devtools summary:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+.corebump-console-panel { border: 1px solid currentColor; margin: 0.5rem 0; padding: 0.35rem 0.5rem; }
+.corebump-console-panel > summary { cursor: pointer; font-weight: 700; padding: 0.25rem 0; }
+.corebump-devtools-rows { list-style: none; margin: 0.35rem 0; padding: 0; max-height: 16rem; overflow: auto; }
+.corebump-devtools-rows > li { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: baseline; padding: 0.3rem 0; border-top: 1px dashed rgba(232,240,232,0.35); overflow-wrap: anywhere; }
+.corebump-devtools-group { font-weight: 700; border-top: 2px solid currentColor !important; }
+.corebump-row-chip { flex: 1 1 14rem; text-align: left; min-height: 2.2rem; border: 1px solid currentColor; background: transparent; color: inherit; font: inherit; overflow-wrap: anywhere; }
+.corebump-row-run { min-height: 2.2rem; border: 2px solid currentColor; background: transparent; color: inherit; font: inherit; font-weight: 700; }
+.corebump-devtools-search { width: 100%; min-height: 2.4rem; font: inherit; padding: 0.35rem 0.5rem; margin: 0.35rem 0; }
+.corebump-repl-entries { max-height: 18rem; overflow: auto; background: #0b0e11; border: 1px solid currentColor; padding: 0.5rem; }
+.corebump-repl-entry { padding: 0.35rem 0; border-top: 1px dashed rgba(232,240,232,0.3); overflow-wrap: anywhere; white-space: pre-wrap; }
+.corebump-repl-entry:first-child { border-top: 0; }
+.corebump-repl-entry-input { font-weight: 700; }
+.corebump-repl-entry-error { border-left: 4px solid currentColor; padding-left: 0.5rem; }
+.corebump-inspect { margin: 0.3rem 0 0.3rem 0.8rem; }
+.corebump-inspect summary { cursor: pointer; }
+.corebump-inspect-rows { list-style: none; margin: 0.2rem 0; padding-left: 0.8rem; border-left: 1px dashed rgba(232,240,232,0.4); }
+.corebump-completion-bar { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0.35rem 0; }
+.corebump-completion-bar:empty { display: none; }
+.corebump-repl-input-row { position: sticky; bottom: 0; background: rgba(16,20,24,0.97); padding: 0.35rem 0; }
+.corebump-console-input { min-height: 2.6rem; font: inherit; padding: 0.35rem 0.5rem; }
+.corebump-repl-prompt { font-weight: 700; }
+@media (pointer: coarse) {
+  .corebump-devtools-tabs button, .corebump-devtools-anchors button, .corebump-chip,
+  .corebump-row-chip, .corebump-row-run { min-height: 2.75rem; }
+  .corebump-devtools { font-size: 0.92rem; }
+}
+`;
+
 function shellElement(tag, className, text) {
   const element = document.createElement(tag);
   if (className) element.className = className;
@@ -680,17 +720,26 @@ export function createShell(root, options = {}) {
   const touchGrid = touchOverlay; // overlay lives on the stage now
 
   const accuracyPanel = shellElement('section', 'corebump-panel');
-  const atlasPanel = shellElement('section', 'corebump-panel');
-  atlasPanel.append(shellElement('h2', null, 'inspection atlas (fixture data pack)'));
-  const atlasLive = shellElement('ul');
-  const atlasSaved = shellElement('p', null, 'snapshot values: none saved yet this visit.');
-  atlasPanel.append(atlasLive, atlasSaved);
+  const atlasPanel = shellElement('section', 'corebump-panel corebump-atlas-panel');
+  atlasPanel.append(shellElement('h2', null, '◎ inspection atlas'));
+  const atlasStatus = shellElement('p', 'corebump-devtools-status', '○ no atlas pack loaded yet.');
+  const atlasLive = shellElement('ul', 'corebump-devtools-rows');
+  const atlasSaved = shellElement('p', 'corebump-hint', 'snapshot values: none saved yet this visit. tap a row chip to load its poke into the repl, ▶ runs it; promote the poke in watch.');
+  atlasPanel.append(atlasStatus, atlasLive, atlasSaved);
 
   // static analyzer panel: structured report for the loaded rom
   // (identity/structure/code incl. xref + call graphs/strings/
   // unknowns), same json the runner bridge carries to an llm.
   const analyzerPanel = shellElement('section', 'corebump-panel corebump-analyzer');
-  analyzerPanel.append(shellElement('h2', null, 'static analyzer (rom report)'));
+  analyzerPanel.append(shellElement('h2', null, '⌕ static analyzer (rom report)'));
+  const analyzerStatus = shellElement('p', 'corebump-devtools-status', '○ no report yet — analyze the loaded rom, or drop one in play.');
+  const analyzerActions = shellElement('div', 'corebump-controls corebump-devtools-actions');
+  const analyzerRunButton = shellElement('button', null, '⌕ analyze loaded rom');
+  analyzerRunButton.type = 'button';
+  const analyzerDownloadButton = shellElement('button', null, '⇩ download report');
+  analyzerDownloadButton.type = 'button';
+  analyzerActions.append(analyzerRunButton, analyzerDownloadButton);
+  analyzerPanel.append(analyzerStatus, analyzerActions);
   const analyzerOutput = shellElement(
     'pre', 'corebump-console-output',
     `load a rom and press "analyze loaded rom". v1 covers ${ANALYZER_CORE_IDS.join(', ')}.`,
@@ -770,7 +819,9 @@ export function createShell(root, options = {}) {
   root.append(rightHost, leftHost, sheetHost);
 
   const consolePanel = shellElement('section', 'corebump-panel corebump-console corebump-devtools');
-  const consoleHeading = shellElement('h2', null, 'devtools');
+  const devtoolsStyle = shellElement('style', null, DEVTOOLS_STYLE_TEXT);
+  const consoleHeading = shellElement('h2', 'corebump-devtools-heading', 'devtools');
+  const devtoolsStatus = shellElement('p', 'corebump-devtools-status', '○ no rom loaded — load one in play, panels light up here.');
   const anchorBar = shellElement('div', 'corebump-controls corebump-devtools-anchors');
   anchorBar.setAttribute('role', 'group');
   anchorBar.setAttribute('aria-label', 'devtools anchor');
@@ -807,6 +858,7 @@ export function createShell(root, options = {}) {
   devtoolsTabBar.style.flexWrap = 'wrap';
   devtoolsTabBar.style.gap = '0.35rem';
   const devtoolsTabButtons = {};
+  const devtoolsTabCounts = {};
   const tabLabels = {
     console: '>_ console', registry: '⌘ registry', watch: '◉ watch',
     trace: '≡ trace', atlas: '◎ atlas', analyzer: '⌕ analyzer',
@@ -824,41 +876,94 @@ export function createShell(root, options = {}) {
     devtoolsTabBar.append(button);
   }
 
-  const consoleOutput = shellElement('pre', 'corebump-console-output', 'load a rom, then try: machine.quantum · machine.pokeRegister(0, 42) · breakpoint(pred.session(\'quantum\').gte(600))');
-  const consoleInputRow = shellElement('div', 'corebump-controls');
+  const consoleOutput = shellElement('div', 'corebump-console-output corebump-repl-entries');
+  consoleOutput.setAttribute('role', 'log');
+  consoleOutput.setAttribute('aria-label', 'console output');
+  const quickActions = shellElement('div', 'corebump-controls corebump-devtools-actions');
+  quickActions.setAttribute('aria-label', 'repl quick actions, no typing needed');
+  for (const [label, snippet] of [
+    ['▶ resume', 'machine.resume()'], ['⏭ step', 'machine.step({})'],
+    ['◉ state', 'machine.state'], ['# hash', 'machine.hash'],
+    ['≡ trace', 'machine.trace()'], ['■ break q+600', "breakpoint(pred.session('quantum').gte(machine.quantum + 600))"],
+  ]) {
+    const button = shellElement('button', 'corebump-chip', label);
+    button.type = 'button';
+    button.title = `run: ${snippet}`;
+    button.addEventListener('click', () => runConsoleSnippet(snippet));
+    quickActions.append(button);
+  }
+  const consoleInputRow = shellElement('div', 'corebump-controls corebump-repl-input-row');
+  const promptMark = shellElement('span', 'corebump-repl-prompt', '>_');
+  promptMark.setAttribute('aria-hidden', 'true');
   const consoleInput = shellElement('input', 'corebump-console-input');
   consoleInput.type = 'text';
-  consoleInput.placeholder = 'machine.state · define(\'x-big\', \'x big\', pred.machine(\'registers[0]\').gt(30)) · exportModule()';
+  consoleInput.placeholder = "machine.state · tab completes · ↑ history · define('x-big', 'x big', pred.machine('registers[0]').gt(30))";
   consoleInput.setAttribute('aria-label', 'console repl input');
-  const consoleRun = shellElement('button', null, 'run');
-  const consoleExport = shellElement('button', null, 'export predicate module');
-  const consoleLogs = shellElement('button', null, 'download log.file entries');
-  consoleInputRow.append(consoleInput, consoleRun, consoleExport, consoleLogs);
+  // autocorrect is the enemy of code (oz 2027-01-01): off, all of it
+  consoleInput.setAttribute('autocorrect', 'off');
+  consoleInput.setAttribute('autocapitalize', 'none');
+  consoleInput.setAttribute('autocomplete', 'off');
+  consoleInput.setAttribute('spellcheck', 'false');
+  consoleInput.setAttribute('enterkeyhint', 'go');
+  const consoleRun = shellElement('button', null, '▶ run');
+  const consoleExport = shellElement('button', null, '⇩ export predicate module');
+  const consoleLogs = shellElement('button', null, '⇩ log.file entries');
+  const consoleClear = shellElement('button', null, '⌫ clear output');
+  consoleClear.type = 'button';
+  consoleClear.addEventListener('click', () => { consoleOutput.textContent = ''; appendConsoleEntry('hint', 'output cleared. registry chips and quick actions need no typing.'); });
+  consoleInputRow.append(promptMark, consoleInput, consoleRun, consoleExport, consoleLogs, consoleClear);
+  const completionBar = shellElement('div', 'corebump-completion-bar');
+  completionBar.setAttribute('aria-label', 'repl completions');
   const consolePane = shellElement('div', 'corebump-devtools-pane-console');
-  consolePane.append(consoleOutput, consoleInputRow);
+  consolePane.append(quickActions, consoleOutput, completionBar, consoleInputRow);
 
   const consolePanelsHost = shellElement('div', 'corebump-console-panels');
   const panelSections = {};
   for (const [key, label] of [
-    ['watch', '◉ watch'], ['breakpoints', '■ breakpoints'], ['pokes', '✎ poke → promote'],
+    ['summary', '▦ session'], ['watch', '◉ watch'], ['breakpoints', '■ breakpoints'], ['pokes', '✎ poke → promote'],
     ['actions', '⚡ actions'], ['trace', '≡ trace'], ['registry', '⌘ registry'],
   ]) {
-    const details = shellElement('details', `corebump-console-panel-${key}`);
+    const details = shellElement('details', `corebump-console-panel corebump-console-panel-${key}`);
     details.open = true;
     const summary = shellElement('summary', null, `${label} (0)`);
-    const list = shellElement('ul', `corebump-console-${key}`);
+    const list = shellElement('ul', `corebump-devtools-rows corebump-console-${key}`);
     details.append(summary, list);
     panelSections[key] = { details, summary, list, label };
   }
   const registryPane = shellElement('div', 'corebump-devtools-pane-registry');
+  const registrySearch = shellElement('input', 'corebump-devtools-search');
+  registrySearch.type = 'search';
+  registrySearch.placeholder = 'filter registry — hook, condition, action, binding…';
+  registrySearch.setAttribute('aria-label', 'filter registry');
+  for (const [attr, value] of [['autocorrect', 'off'], ['autocapitalize', 'none'], ['autocomplete', 'off'], ['spellcheck', 'false']]) registrySearch.setAttribute(attr, value);
+  registrySearch.addEventListener('input', () => renderConsolePanels());
   registryPane.append(
-    shellElement('p', 'corebump-hint', 'tap a chip to load it into the repl, tap ▶ to run it — no typing needed.'),
+    shellElement('p', 'corebump-hint', 'registry-first on phone: tap a chip to load it into the repl, tap ▶ to run it — no typing needed. grouped by kind, filter above.'),
+    registrySearch,
     panelSections.registry.details, panelSections.actions.details,
   );
   const watchPane = shellElement('div', 'corebump-devtools-pane-watch');
-  watchPane.append(panelSections.watch.details, panelSections.breakpoints.details, panelSections.pokes.details);
+  watchPane.append(panelSections.summary.details, panelSections.watch.details, panelSections.breakpoints.details, panelSections.pokes.details);
   const tracePane = shellElement('div', 'corebump-devtools-pane-trace');
-  tracePane.append(panelSections.trace.details);
+  const traceFilterBar = shellElement('div', 'corebump-controls corebump-devtools-actions');
+  traceFilterBar.setAttribute('aria-label', 'trace source filter');
+  let traceSourceFilter = 'all';
+  const traceFilterButtons = {};
+  for (const [source, label] of [['all', '≡ all'], ['runtime', '▦ runtime'], ['tool', '⌘ tool'], ['binding-fired', '⛓ binding-fired'], ['poke', '✎ poke']]) {
+    const button = shellElement('button', 'corebump-chip', label);
+    button.type = 'button';
+    button.dataset.traceSource = source;
+    button.addEventListener('click', () => { traceSourceFilter = source; renderConsolePanels(); });
+    traceFilterButtons[source] = button;
+    traceFilterBar.append(button);
+  }
+  const traceSearch = shellElement('input', 'corebump-devtools-search');
+  traceSearch.type = 'search';
+  traceSearch.placeholder = 'filter trace text…';
+  traceSearch.setAttribute('aria-label', 'filter trace');
+  for (const [attr, value] of [['autocorrect', 'off'], ['autocapitalize', 'none'], ['autocomplete', 'off'], ['spellcheck', 'false']]) traceSearch.setAttribute(attr, value);
+  traceSearch.addEventListener('input', () => renderConsolePanels());
+  tracePane.append(traceFilterBar, traceSearch, panelSections.trace.details);
   const atlasPane = shellElement('div', 'corebump-devtools-pane-atlas');
   atlasPane.append(atlasPanel);
   const analyzerPane = shellElement('div', 'corebump-devtools-pane-analyzer');
@@ -867,7 +972,8 @@ export function createShell(root, options = {}) {
     console: consolePane, registry: registryPane, watch: watchPane,
     trace: tracePane, atlas: atlasPane, analyzer: analyzerPane,
   };
-  consolePanel.append(consoleHeading, anchorBar, devtoolsTabBar, ...DEVTOOLS_TABS.map((tab) => devtoolsPanes[tab]));
+  consolePanel.append(devtoolsStyle, consoleHeading, devtoolsStatus, anchorBar, devtoolsTabBar, ...DEVTOOLS_TABS.map((tab) => devtoolsPanes[tab]));
+  appendConsoleEntry('hint', 'load a rom, then tap registry chips or quick actions — typing optional. try machine.quantum · machine.state (expandable) · breakpoint(pred.session(\'quantum\').gte(600))');
   const consoleTabNote = shellElement(
     'p', 'corebump-hint',
     'full devtools tab: same session as every anchor. the game keeps running here; a hidden browser tab pauses it.',
@@ -937,7 +1043,7 @@ export function createShell(root, options = {}) {
     }
     for (const tab of DEVTOOLS_TABS) {
       devtoolsPanes[tab].style.display = snap.tab === tab ? '' : 'none';
-      devtoolsTabButtons[tab].textContent = `${snap.tab === tab ? '●' : '○'} ${tabLabels[tab]}`;
+      devtoolsTabButtons[tab].textContent = `${snap.tab === tab ? '●' : '○'} ${tabLabels[tab]}${devtoolsTabCounts[tab] !== undefined ? ` (${devtoolsTabCounts[tab]})` : ''}`;
       devtoolsTabButtons[tab].setAttribute('aria-selected', String(snap.tab === tab));
     }
     consoleHeading.textContent = `devtools — ${placement}${snap.phone && placement === 'sheet' ? ` (${snap.sheet}, registry-first)` : ''} · ${snap.tab}`;
@@ -1426,10 +1532,12 @@ export function createShell(root, options = {}) {
     atlasPanelKey = key;
     atlasLive.textContent = '';
     if (!runtime) {
+      atlasStatus.textContent = '○ no rom loaded.';
       atlasLive.append(shellElement('li', null, 'no rom loaded.'));
       return;
     }
     if (descriptor.id !== FIXTURE_ATLAS_PACK.coreId) {
+      atlasStatus.textContent = `○ no atlas data pack for ${descriptor.system} in this bundle; bundled pack covers the chip-8 fixture. runner/analyzer build new packs.`;
       atlasLive.append(shellElement(
         'li',
         null,
@@ -1437,13 +1545,27 @@ export function createShell(root, options = {}) {
       ));
       return;
     }
+    atlasStatus.textContent = `● ${FIXTURE_ATLAS_PACK.id} v${FIXTURE_ATLAS_PACK.version} · ${FIXTURE_ATLAS_PACK.entries.length} entries · observe+poke via state-schema path`;
     for (const entry of FIXTURE_ATLAS_PACK.entries) {
       const live = readAtlasEntryLive(runtime, entry);
-      atlasLive.append(shellElement(
-        'li',
-        null,
-        `${entry.label}: machine 0x${entry.machineAddress.toString(16)} = ${live.machineValue}, ${entry.stateSchemaPath} = ${live.stateSchemaValue}`,
-      ));
+      const item = shellElement('li');
+      const snippet = `machine.pokeAtlas('${entry.id}', ${live.stateSchemaValue})`;
+      const chip = shellElement('button', 'corebump-row-chip',
+        `◎ ${entry.label}: machine 0x${entry.machineAddress.toString(16)} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue}${live.machineValue === live.stateSchemaValue ? ' · pointers agree ✓' : ' · pointers disagree ✕'}`);
+      chip.type = 'button';
+      chip.title = `insert into repl: ${snippet}`;
+      chip.addEventListener('click', () => {
+        consoleInput.value = snippet;
+        consoleSurfaceState.setTab('console');
+        renderConsolePlacement(true);
+        renderCompletions();
+      });
+      const runButton = shellElement('button', 'corebump-row-run', '▶ poke');
+      runButton.type = 'button';
+      runButton.setAttribute('aria-label', `poke ${entry.label}`);
+      runButton.addEventListener('click', () => runConsoleSnippet(snippet));
+      item.append(chip, runButton);
+      atlasLive.append(item);
     }
   }
 
@@ -1540,33 +1662,91 @@ export function createShell(root, options = {}) {
       return;
     }
     for (const row of rows) {
-      const item = shellElement('li');
+      const item = shellElement('li', row.group ? 'corebump-devtools-group' : null);
       if (row.snippet) {
-        const button = shellElement('button', null, `${row.label} — ${row.detail}`);
+        const button = shellElement('button', 'corebump-row-chip', `${row.label} — ${row.detail}`);
         button.type = 'button';
         button.title = `insert into repl: ${row.snippet}`;
         button.addEventListener('click', () => {
           consoleInput.value = row.snippet;
           consoleSurfaceState.setTab('console');
           renderConsolePlacement(true);
+          renderCompletions();
         });
-        const runButton = shellElement('button', null, '▶ run');
+        const runButton = shellElement('button', 'corebump-row-run', '▶ run');
         runButton.type = 'button';
         runButton.title = `run now: ${row.snippet}`;
         runButton.setAttribute('aria-label', `run ${row.label}`);
-        runButton.addEventListener('click', () => {
-          if (!devConsole) return;
-          const result = devConsole.evalLine(row.snippet);
-          consoleOutput.textContent += `\n> ${row.snippet}\n${result.text}`;
-          renderConsolePanels();
-          updateAtlasPanel();
-        });
+        runButton.addEventListener('click', () => runConsoleSnippet(row.snippet));
         item.append(button, runButton);
       } else {
         item.textContent = row.detail ? `${row.label} — ${row.detail}` : row.label;
       }
       section.list.append(item);
     }
+  }
+
+  const replHistory = createReplHistory();
+  function appendConsoleEntry(kind, text, value) {
+    const entry = shellElement('div', `corebump-repl-entry corebump-repl-entry-${kind}`);
+    entry.textContent = text;
+    if (value !== null && typeof value === 'object') {
+      const details = shellElement('details', 'corebump-inspect');
+      details.open = true;
+      details.append(shellElement('summary', null, '▸ inspect result (expandable tree)'));
+      const list = shellElement('ul', 'corebump-inspect-rows');
+      for (const row of inspectValue(value)) {
+        const item = shellElement('li', null,
+          `${'  '.repeat(row.depth)}${row.truncated ? '… ' : row.expandable ? '▸ ' : '· '}${row.label}: ${row.detail} (${row.type})`);
+        list.append(item);
+      }
+      details.append(list);
+      entry.append(details);
+    }
+    consoleOutput.append(entry);
+    while (consoleOutput.children && consoleOutput.children.length > 200) {
+      consoleOutput.children[0].remove?.();
+      if (!consoleOutput.children.length) break;
+    }
+    if (typeof consoleOutput.scrollTop === 'number') consoleOutput.scrollTop = consoleOutput.scrollHeight ?? 0;
+    return entry;
+  }
+  function runConsoleSnippet(code) {
+    if (!devConsole) {
+      appendConsoleEntry('error', '✕ no tool session: load a rom first.');
+      return null;
+    }
+    const snippet = String(code ?? '').trim();
+    if (!snippet) return null;
+    replHistory.push(snippet);
+    appendConsoleEntry('input', `>_ ${snippet}`);
+    const result = devConsole.evalLine(snippet);
+    appendConsoleEntry(result.ok ? 'result' : 'error',
+      result.ok ? `= ${result.text}` : `✕ ${result.text}`, result.ok ? result.value : undefined);
+    renderConsolePanels();
+    updateAtlasPanel();
+    if (toolSession?.paused) {
+      running = false;
+      pauseButton.textContent = 'resume';
+    }
+    return result;
+  }
+  function renderCompletions() {
+    completionBar.textContent = '';
+    const candidates = replCompletionCandidates(devConsole?.registryPane() ?? []);
+    const { prefix, matches } = completeReplInput(consoleInput.value, candidates);
+    for (const match of matches.slice(0, 8)) {
+      const chip = shellElement('button', 'corebump-chip', match);
+      chip.type = 'button';
+      chip.title = `complete to ${match}`;
+      chip.addEventListener('click', () => {
+        consoleInput.value = prefix + match;
+        consoleInput.focus?.();
+        renderCompletions();
+      });
+      completionBar.append(chip);
+    }
+    return matches;
   }
 
   // panels refresh on placement change, console eval, session
@@ -1579,20 +1759,42 @@ export function createShell(root, options = {}) {
       for (const key of Object.keys(panelSections)) {
         renderPanelRows(key, [], 'load a rom to open the tool session.');
       }
+      devtoolsStatus.textContent = '○ no rom loaded — load one in play, panels light up here.';
       return;
     }
     const panels = consolePanels(toolSession);
+    renderPanelRows('summary', panels.summary, 'no session.');
     renderPanelRows('watch', panels.watch, 'nothing watched yet.');
     renderPanelRows('breakpoints', panels.breakpoints, 'no breakpoints. try: breakpoint(pred.session(\'quantum\').gte(600))');
     renderPanelRows('actions', panels.actions, 'no actions bound. registry chips below insert bind dsl.');
     renderPanelRows('pokes', panels.pokes, 'no pokes yet — poke from watch/atlas, then promote it here.');
-    renderPanelRows('trace', panels.trace, 'no trace events yet.');
+    const traceRows = filterPanelRows(
+      panels.trace.filter((row) => traceSourceFilter === 'all'
+        || row.source === traceSourceFilter || row.kind === traceSourceFilter),
+      traceSearch.value,
+    );
+    for (const [source, button] of Object.entries(traceFilterButtons)) {
+      button.textContent = `${traceSourceFilter === source ? '●' : '○'} ${{ all: '≡ all', runtime: '▦ runtime', tool: '⌘ tool', 'binding-fired': '⛓ binding-fired', poke: '✎ poke' }[source]}`;
+      button.setAttribute('aria-pressed', String(traceSourceFilter === source));
+    }
+    renderPanelRows('trace', traceRows, 'no trace events match this filter.');
     const registryRows = devConsole.registryPane().map((row) => ({
+      kind: row.kind, name: row.name,
       label: `${row.kind}: ${row.name}`,
       detail: `${row.label}${row.overlay ? ' (local overlay)' : ''}${row.translatable === false ? ' (js, untranslatable)' : ''}`,
       snippet: row.snippet,
     }));
-    renderPanelRows('registry', registryRows, 'registry empty.');
+    const grouped = [];
+    for (const group of groupRegistryRows(filterPanelRows(registryRows, registrySearch.value))) {
+      grouped.push({ label: group.label, detail: `${group.count} entries`, group: true });
+      grouped.push(...group.rows);
+    }
+    renderPanelRows('registry', grouped, 'registry empty for this filter.');
+    devtoolsTabCounts.registry = registryRows.length;
+    devtoolsTabCounts.watch = panels.watch.length + panels.breakpoints.length + panels.pokes.length;
+    devtoolsTabCounts.trace = panels.trace.length;
+    devtoolsTabCounts.atlas = panels.atlas.length;
+    devtoolsStatus.textContent = `${toolSession.paused ? '■ paused' : '▶ running'} · q${toolSession.quantum()} · ${descriptor.system} · ${toolSession.bindings.size} bindings · hash ${toolSession.runtime.stateHash().slice(0, 12)}`;
     lastPanelQuantum = toolSession.quantum();
   }
   const renderRegistryPane = renderConsolePanels;
@@ -1605,7 +1807,7 @@ export function createShell(root, options = {}) {
       sinks: {
         'log.file': fileLogEntries,
         'log.stream': (entry) => {
-          consoleOutput.textContent += `\n[log.stream q${entry.quantum}] ${entry.message}`;
+          appendConsoleEntry('log', `[log.stream q${entry.quantum}] ${entry.message}`);
         },
       },
     });
@@ -1624,21 +1826,11 @@ export function createShell(root, options = {}) {
   }
 
   function runConsoleLine() {
-    if (!devConsole) {
-      consoleOutput.textContent += '\nno tool session: load a rom first.';
-      return;
-    }
     const code = consoleInput.value.trim();
     if (!code) return;
-    const result = devConsole.evalLine(code);
-    consoleOutput.textContent += `\n> ${code}\n${result.text}`;
     consoleInput.value = '';
-    renderRegistryPane();
-    updateAtlasPanel();
-    if (toolSession.paused) {
-      running = false;
-      pauseButton.textContent = 'resume';
-    }
+    completionBar.textContent = '';
+    runConsoleSnippet(code);
   }
 
   function stepOnce({ renderFrame = true } = {}) {
@@ -2184,17 +2376,25 @@ export function createShell(root, options = {}) {
     if (storage) clearSavedSession(storage);
     setStatus('saved session cleared.');
   });
-  analyzeButton.addEventListener('click', () => {
+  function runAnalyzer() {
     if (!romBytes) {
+      analyzerStatus.textContent = '✕ no rom loaded: load one first, then analyze.';
       analyzerOutput.textContent = 'no rom loaded: load one first, then analyze.';
       return;
     }
     try {
       const report = analyzeRom(descriptor.id, romBytes);
       analyzerOutput.textContent = renderAnalyzerReportText(report);
+      analyzerStatus.textContent = `● report for ${romName ?? descriptor.system} · identity/structure/code/strings/unknowns below · download for json-shaped text`;
     } catch (error) {
+      analyzerStatus.textContent = `✕ analyzer refused: ${error.message}`;
       analyzerOutput.textContent = `analyzer: ${error.message}`;
     }
+  }
+  analyzeButton.addEventListener('click', runAnalyzer);
+  analyzerRunButton.addEventListener('click', runAnalyzer);
+  analyzerDownloadButton.addEventListener('click', () => {
+    downloadText('corebump-analyzer-report.txt', analyzerOutput.textContent);
   });
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
@@ -2209,8 +2409,25 @@ export function createShell(root, options = {}) {
     loadFileBytes(new Uint8Array(await file.arrayBuffer()), file.name);
   });
   consoleRun.addEventListener('click', runConsoleLine);
+  consoleInput.addEventListener('input', () => renderCompletions());
   consoleInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') runConsoleLine();
+    if (event.key === 'Enter') { event.preventDefault(); runConsoleLine(); }
+    else if (event.key === 'Tab') {
+      event.preventDefault();
+      const candidates = replCompletionCandidates(devConsole?.registryPane() ?? []);
+      const { prefix, matches, extension } = completeReplInput(consoleInput.value, candidates);
+      if (extension) consoleInput.value += extension;
+      else if (matches.length === 1) consoleInput.value = prefix + matches[0];
+      renderCompletions();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      consoleInput.value = replHistory.prev(consoleInput.value);
+      renderCompletions();
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      consoleInput.value = replHistory.next();
+      renderCompletions();
+    }
     event.stopPropagation();
   });
   consoleExport.addEventListener('click', () => {

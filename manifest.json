@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "ed0147eb606701400881893867203541c309b4e571a1a39f813d96542eefd594",
+  "contentHash": "74da17e1c8749be05c6a705b2683d2e9042010017bb54cb8c76e66d0ff1681d9",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -335,6 +335,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "e9e64b37ce186007219fe187a13442935b8344520fd270609a62349a1c7f3aff"
+    "value": "7c99444c1771f857aa9d61c455bcaa5655a4af15578a68abb1475af23d20ab58"
   }
 }

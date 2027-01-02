@@ -97,9 +97,12 @@ test('console panels: watch, breakpoints, actions, trace from live session', () 
 });
 
 test('console panels: no session is empty panels, trace format is labeled', () => {
-  assert.deepEqual(consolePanels(null), {
-    watch: [], breakpoints: [], actions: [], trace: [], registry: [], atlas: [], pokes: [],
-  });
+  const empty = consolePanels(null);
+  assert.deepEqual(
+    [empty.watch, empty.breakpoints, empty.actions, empty.trace, empty.registry, empty.atlas, empty.pokes],
+    [[], [], [], [], [], [], []],
+  );
+  assert.match(empty.summary[0].detail, /no rom loaded/);
   assert.equal(
     formatTraceEvent({ quantum: 7, source: 'tool', type: 'binding-fired', bindingId: 2, hook: 'frame' }),
     'q7 · tool · binding-fired · binding 2 · frame',
@@ -164,4 +167,49 @@ test('poke promote inline: poke row snippet promotes to binding via repl', () =>
   assert.equal(result.ok, true, result.text);
   assert.ok([...session.bindings.values()].some((b) => b.label.includes('promoted poke')));
   assert.ok(panels.atlas.length > 0);
+});
+
+test('devtools scaffolding: history, completion, inspection, grouping, filter, summary', async () => {
+  const {
+    completeReplInput, createReplHistory, devtoolsSummary, filterPanelRows,
+    groupRegistryRows, inspectValue, replCompletionCandidates,
+  } = await import('../src/console-surface.js');
+  const history = createReplHistory(3);
+  history.push('machine.quantum'); history.push('machine.quantum'); history.push('machine.hash');
+  assert.deepEqual(history.entries, ['machine.quantum', 'machine.hash']);
+  assert.equal(history.prev('draft'), 'machine.hash');
+  assert.equal(history.prev(), 'machine.quantum');
+  assert.equal(history.next(), 'machine.hash');
+  assert.equal(history.next(), 'draft');
+
+  const candidates = replCompletionCandidates([
+    { kind: 'condition', name: 'x-big', snippet: "breakpoint('x-big')" },
+  ]);
+  const completion = completeReplInput('machine.po', candidates);
+  assert.ok(completion.matches.includes('machine.pokeRegister('));
+  assert.equal(completion.extension, 'ke');
+  assert.ok(completeReplInput('breakpoint(\'x', candidates).matches.length >= 1);
+
+  const circular = { a: 1, nested: { list: [1, 2, 3] } };
+  circular.self = circular;
+  const rows = inspectValue(circular, { maxDepth: 3 });
+  assert.ok(rows.some((row) => row.label === 'nested' && row.expandable));
+  assert.ok(rows.some((row) => /circular/.test(row.detail)));
+  const deep = inspectValue({ a: { b: { c: { d: 1 } } } }, { maxDepth: 1 });
+  assert.ok(deep.some((row) => row.truncated));
+
+  const groups = groupRegistryRows([
+    { kind: 'action', name: 'pause' }, { kind: 'hook', name: 'frame' },
+    { kind: 'condition', name: 'x-big' }, { kind: 'hook', name: 'watchpoint' },
+  ]);
+  assert.deepEqual(groups.map((g) => [g.kind, g.count]), [['hook', 2], ['condition', 1], ['action', 1]]);
+  assert.equal(filterPanelRows([{ label: 'frame hook', detail: 'x' }, { label: 'pause', detail: 'y' }], 'frame').length, 1);
+
+  const { session } = fixtureSession();
+  session.pokeRegister(0, 7);
+  const panels = consolePanels(session);
+  assert.ok(panels.summary.some((row) => row.label === 'core'));
+  assert.ok(panels.trace.every((row) => row.snippet && row.kind));
+  assert.ok(devtoolsSummary(session, panels).some((row) => /atlas/.test(row.label)));
+  assert.ok(panels.atlas.every((row) => row.kind === 'atlas' && row.id));
 });
