@@ -716,6 +716,7 @@ export function createDevConsole(session) {
     pokeRegister: (index, value) => session.pokeRegister(index, value),
     pokeMemory: (address, value) => session.pokeMemory(address, value),
     pokeAtlas: (entryId, value) => session.pokeAtlas(entryId, value),
+    promotePoke: (eventId, options) => session.promotePoke(eventId, options),
     step: (frame) => session.step(frame),
     resume: () => session.resume(),
     rewind: (quantum) => session.rewind(quantum),

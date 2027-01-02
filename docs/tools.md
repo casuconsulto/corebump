@@ -98,37 +98,34 @@ machine (unsandboxed `Function` evaluation). sandboxing shared
 plugins with enforced permissions is slice 5; nothing here claims
 otherwise.
 
-## console surface (oz steering 2027-01-01)
+## devtools surface (oz 2027-01-01, all anchors switchable)
 
-split direction, implemented in `src/console-surface.js` (model) +
-shell rendering, tested in `tests/console-surface.test.mjs`:
+implemented in `src/console-surface.js` (model) + shell rendering,
+tested in `tests/console-surface.test.mjs`:
 
-- **overlay drawer over play** (console drawer button or backquote;
-  escape closes): the repl is the primary control surface, overlaid
-  on the game frame. a surfaced breakpoint opens the drawer.
-- **own tab** (play / console tab bar): full control surface — the
-  same repl on top, collapsible registry panels below (watch /
-  breakpoints / actions / trace / registry, count badges, watch
-  defaults open). panel rows are chips that insert dsl into the
-  repl; there is no second syntax.
-- one surface node moves between drawer host and tab host, so repl
-  output, input, and the tool session survive switching.
-- **the game keeps running in the console tab.** running is gated
-  only by the shell run flag and document visibility
-  (`coreShouldRun`): a hidden browser tab/window pauses the core
-  (background throttle, no catch-up burst on return); the in-shell
-  console tab does not hide the document, so it never pauses.
-- panels refresh on placement change, console eval, session attach,
-  and at most every 30 quanta while visible — never per quantum.
-- game keys do not fire while typing in any input/textarea/select.
-
-owed: real-browser eyeball (drawer over frame, tab switch while
-running, breakpoint drawer) — headless evidence only here.
-
-## stretch status
-
-- instruction breakpoints: refused labeled (no core declares the
-  cooperative hook) — investigation result, not a silent gap.
-- immediate-at-hook lane: investigated; observational only, mutating
-  refused with the determinism reason above.
-- fuzzing/modding action namespaces: not attempted this slice.
+- **anchors**: bottom drawer (desktop default), right/left
+  inspector, undocked standalone window (same dom node moved into
+  the popup, same session; popup-blocked falls back to bottom
+  with a named status), and the full console tab. anchor,
+  height/width percent, tab, and sheet size are remembered in
+  local storage (`corebump.devtools.prefs.v1`). size slider in
+  the anchor bar; ctrl+shift+d cycles anchors, backquote toggles,
+  ctrl+backquote opens the console tab focused, escape closes,
+  f8 resume / f10 step while devtools is open.
+- **tabs**: console (repl primary) / registry / watch (watch +
+  breakpoints + poke→promote) / trace / atlas / analyzer. atlas
+  and analyzer panels live in their tabs now, same nodes.
+- **phone bottom sheet**: narrow/coarse viewports get a sheet
+  (peek 28dvh / half 55dvh / full 92dvh, tap ⇕ to cycle),
+  **registry-first** — tap a chip to load its dsl into the repl,
+  tap ▶ run to execute it, minimal typing; the repl is one tab
+  away. shape+label on every control, never color alone.
+- **breakpoint raises devtools** at the remembered anchor (sheet
+  on phone) on the console tab; resume is a tap chip in watch.
+- **poke → promote inline**: recent pokes list in watch with a
+  `machine.promotePoke(<id>)` chip/run button, turning the
+  ephemeral poke into a named binding without typing.
+- **the game keeps running in every anchor/tab.** running is
+  gated only by the shell run flag and document visibility
+  (`coreShouldRun`); a hidden browser tab pauses, devtools
+  placement never does.

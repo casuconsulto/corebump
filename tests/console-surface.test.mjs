@@ -28,17 +28,17 @@ function fixtureSession() {
 test('console surface: drawer over play, own tab, placement derived', () => {
   assert.deepEqual([...CONSOLE_VIEWS], ['play', 'console']);
   const state = createConsoleSurfaceState();
-  assert.deepEqual(state.snapshot(), { view: 'play', drawerOpen: false, placement: 'hidden' });
-  assert.deepEqual(state.openDrawer(), { view: 'play', drawerOpen: true, placement: 'drawer' });
+  assert.equal(state.snapshot().placement, 'hidden');
+  assert.equal(state.openDrawer().placement, 'drawer');
   // full tab wins over drawer; drawer state is remembered for play
-  assert.deepEqual(state.showConsole(), { view: 'console', drawerOpen: true, placement: 'tab' });
-  assert.deepEqual(state.showPlay(), { view: 'play', drawerOpen: true, placement: 'drawer' });
-  assert.deepEqual(state.closeDrawer(), { view: 'play', drawerOpen: false, placement: 'hidden' });
+  assert.equal(state.showConsole().placement, 'tab');
+  assert.equal(state.showPlay().placement, 'drawer');
+  assert.equal(state.closeDrawer().placement, 'hidden');
   assert.equal(state.toggleDrawer().placement, 'drawer');
   assert.equal(state.toggleDrawer().placement, 'hidden');
   // toggling from the tab returns to play with the drawer open
   state.showConsole();
-  assert.deepEqual(state.toggleDrawer(), { view: 'play', drawerOpen: true, placement: 'drawer' });
+  assert.equal(state.toggleDrawer().placement, 'drawer');
 });
 
 test('running rule: console tab keeps game running, hidden document pauses', () => {
@@ -98,10 +98,70 @@ test('console panels: watch, breakpoints, actions, trace from live session', () 
 
 test('console panels: no session is empty panels, trace format is labeled', () => {
   assert.deepEqual(consolePanels(null), {
-    watch: [], breakpoints: [], actions: [], trace: [], registry: [],
+    watch: [], breakpoints: [], actions: [], trace: [], registry: [], atlas: [], pokes: [],
   });
   assert.equal(
     formatTraceEvent({ quantum: 7, source: 'tool', type: 'binding-fired', bindingId: 2, hook: 'frame' }),
     'q7 · tool · binding-fired · binding 2 · frame',
   );
+});
+
+test('devtools anchors: bottom default, right/left/undocked switchable, remembered prefs', async () => {
+  const {
+    DEVTOOLS_ANCHORS, DEVTOOLS_TABS, createConsoleSurfaceState: create,
+    loadDevtoolsPrefs, saveDevtoolsPrefs, parseDevtoolsPrefs,
+  } = await import('../src/console-surface.js');
+  assert.deepEqual([...DEVTOOLS_ANCHORS], ['bottom', 'right', 'left', 'undocked']);
+  assert.deepEqual([...DEVTOOLS_TABS], ['console', 'registry', 'watch', 'trace', 'atlas', 'analyzer']);
+  const state = create();
+  assert.equal(state.snapshot().anchor, 'bottom');
+  assert.equal(state.openDrawer().placement, 'drawer');
+  assert.equal(state.setAnchor('right').placement, 'right');
+  assert.equal(state.setAnchor('left').placement, 'left');
+  assert.equal(state.setAnchor('undocked').placement, 'undocked');
+  assert.equal(state.cycleAnchor().anchor, 'bottom');
+  state.setTab('trace'); state.setHeightPct(60); state.setWidthPct(50);
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  saveDevtoolsPrefs(storage, state.prefs);
+  const restored = create(loadDevtoolsPrefs(storage));
+  assert.deepEqual(
+    [restored.snapshot().tab, restored.snapshot().heightPct, restored.snapshot().widthPct],
+    ['trace', 60, 50],
+  );
+  assert.equal(parseDevtoolsPrefs('garbage').anchor, 'bottom');
+  assert.equal(parseDevtoolsPrefs('{"anchor":"nope","heightPct":999}').heightPct, 90);
+});
+
+test('devtools phone sheet: registry-first, peek/half/full, breakpoint raises console', async () => {
+  const { createConsoleSurfaceState: create, isPhoneDevtools, defaultDevtoolsTab } =
+    await import('../src/console-surface.js');
+  assert.equal(isPhoneDevtools({ width: 390, coarsePointer: true }), true);
+  assert.equal(isPhoneDevtools({ width: 1440, coarsePointer: false }), false);
+  assert.equal(defaultDevtoolsTab({ phone: true }), 'registry');
+  const state = create({ anchor: 'right', tab: 'watch' });
+  state.setPhone(true);
+  const open = state.openDrawer();
+  assert.equal(open.placement, 'sheet');
+  assert.equal(state.cycleSheet().sheet, 'full');
+  assert.equal(state.cycleSheet().sheet, 'peek');
+  state.closeDrawer();
+  const raised = state.raiseForBreakpoint();
+  assert.equal(raised.placement, 'sheet');
+  assert.equal(raised.tab, 'console');
+  state.setPhone(false);
+  assert.equal(state.snapshot().placement, 'right');
+});
+
+test('poke promote inline: poke row snippet promotes to binding via repl', () => {
+  const { session } = fixtureSession();
+  const devConsole = createDevConsole(session);
+  session.pokeRegister(0, 42);
+  const panels = consolePanels(session);
+  assert.equal(panels.pokes.length, 1);
+  assert.match(panels.pokes[0].snippet, /^machine\.promotePoke\(\d+\)$/);
+  const result = devConsole.evalLine(panels.pokes[0].snippet);
+  assert.equal(result.ok, true, result.text);
+  assert.ok([...session.bindings.values()].some((b) => b.label.includes('promoted poke')));
+  assert.ok(panels.atlas.length > 0);
 });

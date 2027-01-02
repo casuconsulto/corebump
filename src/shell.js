@@ -30,7 +30,7 @@ import {
 import { base64ToBytes, bytesToBase64, sha256Hex } from './hash.js';
 import { Runtime } from './runtime.js';
 import { ToolSession, createDevConsole } from './tools.js';
-import { consolePanels, coreShouldRun, createConsoleSurfaceState } from './console-surface.js';
+import { DEVTOOLS_ANCHORS, DEVTOOLS_TABS, consolePanels, coreShouldRun, createConsoleSurfaceState, isPhoneDevtools, loadDevtoolsPrefs, saveDevtoolsPrefs } from './console-surface.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
 import { GAMEBOY_COLOR_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-color-fixture-rom.js';
@@ -713,17 +713,22 @@ export function createShell(root, options = {}) {
   }
   assemblyPanel.append(assemblyList);
 
-  // dev console surface (oz steering 2027-01-01, split direction):
-  // overlay drawer over play + own tab; the repl is the primary
-  // console control surface in both placements, and the full tab
-  // adds registry panels (watch / breakpoints / actions / trace)
-  // around the same repl. one substrate (src/tools.js); the same
-  // surface node moves between drawer host and tab host, so repl
-  // output/input/session survive switching, and the game keeps
-  // running in the console tab (only a hidden document pauses).
-  // log.file collects structured entries for download; log.stream
-  // writes into the console output.
-  const consoleSurfaceState = createConsoleSurfaceState();
+  // devtools (oz 2027-01-01): all anchors switchable, one
+  // session node moved not copied. bottom drawer default desktop,
+  // right/left inspector, undocked standalone window, full tab,
+  // phone bottom sheet registry-first (tap chips, minimal
+  // typing, repl a tab away). anchor/height/width/tab/sheet
+  // remembered in local storage. tabs console/registry/watch/
+  // trace/atlas/analyzer; breakpoint raises it; poke rows carry
+  // inline promote. game keeps running in every anchor (only a
+  // hidden document pauses).
+  const phoneNow = () => isPhoneDevtools({
+    width: window.innerWidth ?? 1024,
+    coarsePointer: Boolean(window.matchMedia?.('(pointer: coarse)')?.matches),
+  });
+  const consoleSurfaceState = createConsoleSurfaceState(loadDevtoolsPrefs(storage));
+  consoleSurfaceState.setPhone(phoneNow());
+  if (consoleSurfaceState.phone) consoleSurfaceState.setTab('registry');
   const tabBar = shellElement('nav', 'corebump-tabs');
   tabBar.setAttribute('role', 'tablist');
   tabBar.setAttribute('aria-label', 'corebump views');
@@ -740,24 +745,85 @@ export function createShell(root, options = {}) {
   const consoleView = shellElement('div', 'corebump-view corebump-console-view');
   consoleView.style.display = 'none';
 
-  // drawer host overlays the play stage (canvas + touch overlay +
-  // cockpit live there; drawer sits above them, below nothing).
-  const drawerHost = shellElement('div', 'corebump-console-drawer');
-  drawerHost.style.position = 'absolute';
-  drawerHost.style.left = '0';
-  drawerHost.style.right = '0';
-  drawerHost.style.bottom = '0';
-  drawerHost.style.maxHeight = '75%';
-  drawerHost.style.overflow = 'auto';
-  drawerHost.style.background = 'rgba(16, 20, 24, 0.94)';
-  drawerHost.style.borderTop = '2px solid #e8f0e8';
-  drawerHost.style.padding = '0.5rem';
-  drawerHost.style.zIndex = '5';
-  drawerHost.style.display = 'none';
+  function devtoolsHost(className, styles) {
+    const host = shellElement('div', className);
+    Object.assign(host.style, {
+      overflow: 'auto', background: 'rgba(16, 20, 24, 0.96)',
+      color: '#e8f0e8', padding: '0.5rem', zIndex: '6', display: 'none',
+    }, styles);
+    return host;
+  }
+  const drawerHost = devtoolsHost('corebump-console-drawer', {
+    position: 'absolute', left: '0', right: '0', bottom: '0', borderTop: '2px solid #e8f0e8',
+  });
   stage.append(drawerHost);
+  const rightHost = devtoolsHost('corebump-devtools-right', {
+    position: 'fixed', top: '0', right: '0', bottom: '0', borderLeft: '2px solid #e8f0e8',
+  });
+  const leftHost = devtoolsHost('corebump-devtools-left', {
+    position: 'fixed', top: '0', left: '0', bottom: '0', borderRight: '2px solid #e8f0e8',
+  });
+  const sheetHost = devtoolsHost('corebump-devtools-sheet', {
+    position: 'fixed', left: '0', right: '0', bottom: '0',
+    borderTop: '2px solid #e8f0e8', borderRadius: '14px 14px 0 0',
+  });
+  root.append(rightHost, leftHost, sheetHost);
 
-  const consolePanel = shellElement('section', 'corebump-panel corebump-console');
-  const consoleHeading = shellElement('h2', null, 'console — repl (primary)');
+  const consolePanel = shellElement('section', 'corebump-panel corebump-console corebump-devtools');
+  const consoleHeading = shellElement('h2', null, 'devtools');
+  const anchorBar = shellElement('div', 'corebump-controls corebump-devtools-anchors');
+  anchorBar.setAttribute('role', 'group');
+  anchorBar.setAttribute('aria-label', 'devtools anchor');
+  const anchorButtons = {};
+  for (const [anchor, label] of [['bottom', '⬇ bottom'], ['right', '➡ right'], ['left', '⬅ left'], ['undocked', '⧉ undock']]) {
+    const button = shellElement('button', null, label);
+    button.type = 'button';
+    button.dataset.anchor = anchor;
+    button.addEventListener('click', () => { consoleSurfaceState.setAnchor(anchor); renderConsolePlacement(); });
+    anchorButtons[anchor] = button;
+    anchorBar.append(button);
+  }
+  const sheetButton = shellElement('button', null, '⇕ sheet size');
+  sheetButton.type = 'button';
+  sheetButton.addEventListener('click', () => { consoleSurfaceState.cycleSheet(); renderConsolePlacement(); });
+  const sizeSlider = shellElement('input', 'corebump-devtools-size');
+  sizeSlider.type = 'range';
+  sizeSlider.min = '20'; sizeSlider.max = '90'; sizeSlider.step = '1';
+  sizeSlider.setAttribute('aria-label', 'devtools size percent');
+  sizeSlider.addEventListener('input', () => {
+    const value = Number(sizeSlider.value);
+    if (['right', 'left'].includes(consoleSurfaceState.anchor)) consoleSurfaceState.setWidthPct(value);
+    else consoleSurfaceState.setHeightPct(value);
+    renderConsolePlacement();
+  });
+  const consoleCloseDrawer = shellElement('button', null, '✕ close');
+  consoleCloseDrawer.type = 'button';
+  anchorBar.append(sheetButton, sizeSlider, consoleCloseDrawer);
+
+  const devtoolsTabBar = shellElement('nav', 'corebump-devtools-tabs');
+  devtoolsTabBar.setAttribute('role', 'tablist');
+  devtoolsTabBar.setAttribute('aria-label', 'devtools tabs');
+  devtoolsTabBar.style.display = 'flex';
+  devtoolsTabBar.style.flexWrap = 'wrap';
+  devtoolsTabBar.style.gap = '0.35rem';
+  const devtoolsTabButtons = {};
+  const tabLabels = {
+    console: '>_ console', registry: '⌘ registry', watch: '◉ watch',
+    trace: '≡ trace', atlas: '◎ atlas', analyzer: '⌕ analyzer',
+  };
+  for (const tab of DEVTOOLS_TABS) {
+    const button = shellElement('button', null, tabLabels[tab]);
+    button.type = 'button';
+    button.setAttribute('role', 'tab');
+    button.dataset.tab = tab;
+    button.addEventListener('click', () => {
+      consoleSurfaceState.setTab(tab);
+      renderConsolePlacement(tab === 'console');
+    });
+    devtoolsTabButtons[tab] = button;
+    devtoolsTabBar.append(button);
+  }
+
   const consoleOutput = shellElement('pre', 'corebump-console-output', 'load a rom, then try: machine.quantum · machine.pokeRegister(0, 42) · breakpoint(pred.session(\'quantum\').gte(600))');
   const consoleInputRow = shellElement('div', 'corebump-controls');
   const consoleInput = shellElement('input', 'corebump-console-input');
@@ -767,69 +833,143 @@ export function createShell(root, options = {}) {
   const consoleRun = shellElement('button', null, 'run');
   const consoleExport = shellElement('button', null, 'export predicate module');
   const consoleLogs = shellElement('button', null, 'download log.file entries');
-  const consoleCloseDrawer = shellElement('button', null, 'close drawer');
-  consoleInputRow.append(consoleInput, consoleRun, consoleExport, consoleLogs, consoleCloseDrawer);
-  consolePanel.append(consoleHeading, consoleOutput, consoleInputRow);
+  consoleInputRow.append(consoleInput, consoleRun, consoleExport, consoleLogs);
+  const consolePane = shellElement('div', 'corebump-devtools-pane-console');
+  consolePane.append(consoleOutput, consoleInputRow);
 
-  // full-tab registry panels around the repl. collapsible sections
-  // with count badges; only watch defaults open. rows are chips:
-  // clicking inserts dsl into the repl, never a second syntax.
   const consolePanelsHost = shellElement('div', 'corebump-console-panels');
   const panelSections = {};
   for (const [key, label] of [
-    ['watch', '◉ watch'],
-    ['breakpoints', '■ breakpoints'],
-    ['actions', '⚡ actions'],
-    ['trace', '≡ trace'],
-    ['registry', '⌘ registry'],
+    ['watch', '◉ watch'], ['breakpoints', '■ breakpoints'], ['pokes', '✎ poke → promote'],
+    ['actions', '⚡ actions'], ['trace', '≡ trace'], ['registry', '⌘ registry'],
   ]) {
     const details = shellElement('details', `corebump-console-panel-${key}`);
-    if (key === 'watch') details.open = true;
+    details.open = true;
     const summary = shellElement('summary', null, `${label} (0)`);
     const list = shellElement('ul', `corebump-console-${key}`);
     details.append(summary, list);
-    consolePanelsHost.append(details);
     panelSections[key] = { details, summary, list, label };
   }
+  const registryPane = shellElement('div', 'corebump-devtools-pane-registry');
+  registryPane.append(
+    shellElement('p', 'corebump-hint', 'tap a chip to load it into the repl, tap ▶ to run it — no typing needed.'),
+    panelSections.registry.details, panelSections.actions.details,
+  );
+  const watchPane = shellElement('div', 'corebump-devtools-pane-watch');
+  watchPane.append(panelSections.watch.details, panelSections.breakpoints.details, panelSections.pokes.details);
+  const tracePane = shellElement('div', 'corebump-devtools-pane-trace');
+  tracePane.append(panelSections.trace.details);
+  const atlasPane = shellElement('div', 'corebump-devtools-pane-atlas');
+  atlasPane.append(atlasPanel);
+  const analyzerPane = shellElement('div', 'corebump-devtools-pane-analyzer');
+  analyzerPane.append(analyzerPanel);
+  const devtoolsPanes = {
+    console: consolePane, registry: registryPane, watch: watchPane,
+    trace: tracePane, atlas: atlasPane, analyzer: analyzerPane,
+  };
+  consolePanel.append(consoleHeading, anchorBar, devtoolsTabBar, ...DEVTOOLS_TABS.map((tab) => devtoolsPanes[tab]));
   const consoleTabNote = shellElement(
     'p', 'corebump-hint',
-    'full console: repl above, registry panels below. the game keeps running here; a hidden browser tab pauses it.',
+    'full devtools tab: same session as every anchor. the game keeps running here; a hidden browser tab pauses it.',
   );
-  consoleView.append(consoleTabNote, consolePanelsHost);
+  consoleView.append(consoleTabNote);
 
   const hiddenConsoleHost = shellElement('div');
   hiddenConsoleHost.style.display = 'none';
   hiddenConsoleHost.append(consolePanel);
 
-  playView.append(playBar, focusBadge, stage, status, controls, libraryPanel, keyboardHint, accuracyPanel, atlasPanel, analyzerPanel, assemblyPanel);
-  // netplayPanel joins playView below, after its construction.
+  playView.append(playBar, focusBadge, stage, status, controls, libraryPanel, keyboardHint, accuracyPanel, assemblyPanel);
   root.append(title, subtitle, tabBar, playView, consoleView, hiddenConsoleHost);
 
+  let undockedWindow = null;
+  function placeUndocked() {
+    if (undockedWindow && !undockedWindow.closed) {
+      undockedWindow.document.body.append(consolePanel);
+      undockedWindow.focus?.();
+      return true;
+    }
+    try {
+      undockedWindow = window.open('', 'corebump-devtools', 'width=720,height=640');
+    } catch { undockedWindow = null; }
+    if (!undockedWindow) return false;
+    const doc = undockedWindow.document;
+    doc.title = 'corebump devtools';
+    doc.body.style.background = '#101418';
+    doc.body.style.color = '#e8f0e8';
+    doc.body.style.fontFamily = 'monospace';
+    doc.body.append(consolePanel);
+    undockedWindow.addEventListener?.('beforeunload', () => {
+      if (consoleSurfaceState.placement === 'undocked') {
+        consoleSurfaceState.setAnchor('bottom');
+        renderConsolePlacement();
+      }
+    });
+    return true;
+  }
+
   function renderConsolePlacement(focusInput = false) {
-    const { view, drawerOpen, placement } = consoleSurfaceState.snapshot();
+    consoleSurfaceState.setPhone(phoneNow());
+    const snap = consoleSurfaceState.snapshot();
+    const { view, drawerOpen, placement } = snap;
+    saveDevtoolsPrefs(storage, consoleSurfaceState.prefs);
     playView.style.display = view === 'play' ? '' : 'none';
     consoleView.style.display = view === 'console' ? '' : 'none';
     drawerHost.style.display = placement === 'drawer' ? '' : 'none';
+    drawerHost.style.height = `${snap.heightPct}%`;
+    rightHost.style.display = placement === 'right' ? '' : 'none';
+    rightHost.style.width = `${snap.widthPct}vw`;
+    leftHost.style.display = placement === 'left' ? '' : 'none';
+    leftHost.style.width = `${snap.widthPct}vw`;
+    sheetHost.style.display = placement === 'sheet' ? '' : 'none';
+    sheetHost.style.height = { peek: '28dvh', half: '55dvh', full: '92dvh' }[snap.sheet];
+    sheetButton.style.display = snap.phone ? '' : 'none';
+    sheetButton.textContent = `⇕ sheet: ${snap.sheet}`;
+    sizeSlider.value = String(['right', 'left'].includes(snap.anchor) ? snap.widthPct : snap.heightPct);
     playTabButton.textContent = view === 'play' ? '[▶ play]' : '▶ play';
     consoleTabButton.textContent = view === 'console' ? '[⌘ console]' : '⌘ console';
     playTabButton.setAttribute('aria-selected', String(view === 'play'));
     consoleTabButton.setAttribute('aria-selected', String(view === 'console'));
+    consoleDrawerButton.textContent = snap.phone ? '⌘ devtools' : 'console drawer';
     consoleDrawerButton.setAttribute('aria-expanded', String(drawerOpen && view === 'play'));
-    consoleCloseDrawer.style.display = placement === 'drawer' ? '' : 'none';
-    consoleHeading.textContent = placement === 'tab'
-      ? 'console — repl (primary), full control surface'
-      : 'console drawer — repl (primary)';
+    for (const anchor of DEVTOOLS_ANCHORS) {
+      anchorButtons[anchor].textContent = `${snap.anchor === anchor ? '●' : '○'} ${{ bottom: '⬇ bottom', right: '➡ right', left: '⬅ left', undocked: '⧉ undock' }[anchor]}`;
+      anchorButtons[anchor].setAttribute('aria-pressed', String(snap.anchor === anchor));
+    }
+    for (const tab of DEVTOOLS_TABS) {
+      devtoolsPanes[tab].style.display = snap.tab === tab ? '' : 'none';
+      devtoolsTabButtons[tab].textContent = `${snap.tab === tab ? '●' : '○'} ${tabLabels[tab]}`;
+      devtoolsTabButtons[tab].setAttribute('aria-selected', String(snap.tab === tab));
+    }
+    consoleHeading.textContent = `devtools — ${placement}${snap.phone && placement === 'sheet' ? ` (${snap.sheet}, registry-first)` : ''} · ${snap.tab}`;
     if (placement === 'drawer') drawerHost.append(consolePanel);
-    else if (placement === 'tab') consoleView.prepend(consolePanel);
-    else hiddenConsoleHost.append(consolePanel);
+    else if (placement === 'right') rightHost.append(consolePanel);
+    else if (placement === 'left') leftHost.append(consolePanel);
+    else if (placement === 'sheet') sheetHost.append(consolePanel);
+    else if (placement === 'tab') consoleView.append(consolePanel);
+    else if (placement === 'undocked') {
+      if (!placeUndocked()) {
+        // popup blocked: labeled fallback, never a dead anchor
+        consoleSurfaceState.setAnchor('bottom');
+        drawerHost.style.display = '';
+        drawerHost.append(consolePanel);
+        setStatus('undock blocked by the browser popup blocker — devtools docked bottom instead. allow popups and tap ⧉ undock again.');
+        return consoleSurfaceState.snapshot();
+      }
+    } else hiddenConsoleHost.append(consolePanel);
     if (placement !== 'hidden') renderConsolePanels();
-    if (focusInput && placement !== 'hidden') consoleInput.focus();
+    if (focusInput && placement !== 'hidden' && snap.tab === 'console') consoleInput.focus();
     return consoleSurfaceState.snapshot();
   }
   playTabButton.addEventListener('click', () => { consoleSurfaceState.showPlay(); renderConsolePlacement(); });
   consoleTabButton.addEventListener('click', () => { consoleSurfaceState.showConsole(); renderConsolePlacement(true); });
-  consoleDrawerButton.addEventListener('click', () => { consoleSurfaceState.toggleDrawer(); renderConsolePlacement(true); });
+  consoleDrawerButton.addEventListener('click', () => {
+    if (consoleSurfaceState.phone && consoleSurfaceState.placement === 'hidden') consoleSurfaceState.setTab('registry');
+    consoleSurfaceState.toggleDrawer(); renderConsolePlacement(true);
+  });
   consoleCloseDrawer.addEventListener('click', () => { consoleSurfaceState.closeDrawer(); renderConsolePlacement(); });
+  window.addEventListener?.('resize', () => {
+    if (consoleSurfaceState.placement !== 'hidden') renderConsolePlacement();
+  });
 
   // netplay room lobby (oz steering 2027-01-01): room lobby is the
   // netplay home; open rooms listed, inside a room the stage above
@@ -1407,9 +1547,21 @@ export function createShell(root, options = {}) {
         button.title = `insert into repl: ${row.snippet}`;
         button.addEventListener('click', () => {
           consoleInput.value = row.snippet;
-          consoleInput.focus();
+          consoleSurfaceState.setTab('console');
+          renderConsolePlacement(true);
         });
-        item.append(button);
+        const runButton = shellElement('button', null, '▶ run');
+        runButton.type = 'button';
+        runButton.title = `run now: ${row.snippet}`;
+        runButton.setAttribute('aria-label', `run ${row.label}`);
+        runButton.addEventListener('click', () => {
+          if (!devConsole) return;
+          const result = devConsole.evalLine(row.snippet);
+          consoleOutput.textContent += `\n> ${row.snippet}\n${result.text}`;
+          renderConsolePanels();
+          updateAtlasPanel();
+        });
+        item.append(button, runButton);
       } else {
         item.textContent = row.detail ? `${row.label} — ${row.detail}` : row.label;
       }
@@ -1433,6 +1585,7 @@ export function createShell(root, options = {}) {
     renderPanelRows('watch', panels.watch, 'nothing watched yet.');
     renderPanelRows('breakpoints', panels.breakpoints, 'no breakpoints. try: breakpoint(pred.session(\'quantum\').gte(600))');
     renderPanelRows('actions', panels.actions, 'no actions bound. registry chips below insert bind dsl.');
+    renderPanelRows('pokes', panels.pokes, 'no pokes yet — poke from watch/atlas, then promote it here.');
     renderPanelRows('trace', panels.trace, 'no trace events yet.');
     const registryRows = devConsole.registryPane().map((row) => ({
       label: `${row.kind}: ${row.name}`,
@@ -1499,7 +1652,7 @@ export function createShell(root, options = {}) {
       pauseButton.textContent = 'resume';
       const surfaced = toolSession.surfaced[toolSession.surfaced.length - 1];
       if (surfaced) setStatus(`breakpoint surfaced: ${surfaced.label} at quantum ${surfaced.quantum}. resume from the console (machine.resume()) or the pause button.`);
-      if (consoleSurfaceState.view === 'play') consoleSurfaceState.openDrawer();
+      consoleSurfaceState.raiseForBreakpoint();
       renderConsolePlacement(true);
       return null;
     }
@@ -2076,13 +2229,35 @@ export function createShell(root, options = {}) {
   });
   window.addEventListener('keydown', (event) => {
     if (event.target === consoleInput || isTextEntryTarget(event.target)) return;
+    if (event.code === 'Backquote' && event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      consoleSurfaceState.openDrawer('console');
+      renderConsolePlacement(true);
+      return;
+    }
     if (event.code === 'Backquote' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       consoleSurfaceState.toggleDrawer();
       renderConsolePlacement(true);
       return;
     }
-    if (event.code === 'Escape' && consoleSurfaceState.placement === 'drawer') {
+    if (event.code === 'KeyD' && event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      consoleSurfaceState.cycleAnchor();
+      renderConsolePlacement();
+      return;
+    }
+    if (consoleSurfaceState.placement !== 'hidden' && event.code === 'F8') {
+      event.preventDefault();
+      toolSession?.resume(); running = true; pauseButton.textContent = 'pause';
+      return;
+    }
+    if (consoleSurfaceState.placement !== 'hidden' && event.code === 'F10') {
+      event.preventDefault();
+      stepOnce();
+      return;
+    }
+    if (event.code === 'Escape' && consoleSurfaceState.placement !== 'hidden' && consoleSurfaceState.placement !== 'tab') {
       consoleSurfaceState.closeDrawer();
       renderConsolePlacement();
       return;
