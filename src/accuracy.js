@@ -614,7 +614,7 @@ export const SNES_ACCURACY_AREAS = [
     id: 'dsp-voices',
     label: 'self-reported',
     evidence: 'tests/snes-core.test.mjs keys on a hand-authored brr sample and asserts nonzero stereo output at the expected rough pitch, adsr attack/decay/sustain progression through envx reads, gain-mode levels, key-off release to silence, endx on sample end, loop continuation, and pitch change audibly shifting zero-crossing rate.',
-    knownFailures: ['linear interpolation substitutes for gaussian interpolation', 'envelope rate table and attack indexing are declared approximations', 'brr shift values 13-15 are declared as 12; envx/outx scaling is the declared rule'],
+    knownFailures: ['gaussian interpolation coefficients are a declared approximation of the hardware table', 'envelope rate table and attack indexing are declared approximations', 'brr shift values 13-15 are declared as 12; envx/outx scaling is the declared rule'],
   },
   {
     id: 'dsp-echo-noise',

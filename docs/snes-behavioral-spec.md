@@ -937,15 +937,19 @@ hardware ordering in obscure combinations is a spec gap). within a
 layer, priority-1 tiles are in front of priority-0 tiles of the
 same layer. obj priority classes are 3, 2, 1, 0 front to back.
 
-- modes 0, 2, 3, 4, 5, 6 (two or fewer bg, or mode 0's four):
-  obj3, bg1p1, bg2p1, obj2, bg1p0, bg2p0, obj1, bg3p1, bg4p1,
-  obj0, bg3p0, bg4p0 — layers absent in the mode are skipped.
+- mode 0: obj3, bg1p1, bg2p1, obj2, bg3p1, bg4p1, obj1, bg1p0,
+  bg2p0, obj0, bg3p0, bg4p0.
+- modes 2, 3, 4, 5: obj3, bg1p1, obj2, bg2p1, obj1, bg1p0,
+  obj0, bg2p0. mode 6: obj3, bg1p1, obj2, obj1, bg1p0, obj0.
 - mode 1 without bg3 priority bit: obj3, bg1p1, bg2p1, obj2,
-  bg1p0, bg2p0, obj1, obj0, bg3p1, bg3p0.
+  bg1p0, bg2p0, obj1, bg3p1, obj0, bg3p0.
+  (amended 2027-01-01: the v1 tables put obj0 ahead of bg3p1 in
+  mode 1 and bg1p0/bg2p0 ahead of bg3p1/bg4p1 in mode 0 —
+  reader defect, sprites vanished behind bg layers in dkc.)
 - mode 1 with bg3 priority bit: bg3p1, obj3, bg1p1, bg2p1, obj2,
   bg1p0, bg2p0, obj1, obj0, bg3p0.
-- mode 7: obj3, bg1, obj2, obj1, obj0 (extbg bg2p1 in front of
-  bg1, bg2p0 behind bg1 — declared).
+- mode 7: obj3, bg1p1, obj2, bg1p0, obj1, obj0 (extbg priority
+  bit splits bg1; amended 2027-01-01 with the tables above).
 
 the main screen pixel is the frontmost opaque layer pixel enabled
 in tm and not window-masked, else the backdrop (cgram color 0).
@@ -1147,8 +1151,10 @@ toward zero, clamped to 16-bit. at block end with end flag: if
 loop flag, continue at loop address, else voice ends (endx bit
 set, envelope forced to 0). pitch: the voice advances through
 decoded samples at pitch/4096 samples per output sample (pitch
-`$1000` = native rate), with linear interpolation between adjacent
-decoded samples (declared substitute for gaussian interpolation).
+`$1000` = native rate), with 4-tap gaussian interpolation across decoded samples
+(amended 2027-01-01: linear interpolation left bitcrush images
+on high-pitch voices; coefficient table is a declared
+approximation of the hardware gaussian).
 pitch modulation: voice v (v > 0) with pmon bit set scales its
 pitch by voice v-1's output (declared formula: pitch * (1 +
 prev_out/32768), clamped to 14 bits... model rule).
@@ -1759,8 +1765,9 @@ picking something is the one forbidden move.
    interrupts.
 7. ppu memory writes during active display are accepted and apply
    next line. caps ppu-registers, bg areas.
-8. sprite per-line limits are 32 sprites / 34 tiles, excess dropped
-   in index order. caps sprites.
+8. sprite per-line limits are 32 sprites / 34 tiles in index
+   order; a sprite crossing the tile budget draws its fetched
+   columns partial (amended 2027-01-01). caps sprites.
 9. priority ordering tables are the declared model. caps bg areas,
    sprites, windows-color-math.
 10. mode 7 rounding, m7sel outside-mode merge, direct-color
@@ -1773,7 +1780,8 @@ picking something is the one forbidden move.
     hdma.
 13. ipl boot is a behavioral state machine, not rom bytes. caps
     audio-boot.
-14. dsp interpolation is linear, envelope rate table is declared,
+14. dsp gaussian coefficients are approximated, envelope rate
+    table is declared,
     echo/noise/pitch-modulation formulas are declared. caps
     dsp-voices, dsp-echo-noise, audio-output.
 15. spc700 cycle table and 21:1 interleave are declared models;

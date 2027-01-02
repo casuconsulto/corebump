@@ -138,6 +138,10 @@ const CHANNEL = OBJ({
 const VOICE = OBJ({
   brrAddr: WORD, sampleIndexFixed: I(65535),
   decoded: ARR(16, S16), prev: S16, prev2: S16,
+  // gaussian interpolation taps across block edges; additive
+  // fields, older snapshots decode as silence at the edges.
+  decodedPrev: { ...ARR(2, S16), defaultValue: [0, 0] },
+  decodedNext: { ...ARR(2, S16), defaultValue: [0, 0] },
   envLevel: I(2047), envPhase: I(4), envTick: I(1000000),
   keyOnPending: B, ended: B, lastOut: S16,
 });
@@ -293,6 +297,10 @@ function decodeNode(node, value, cartridge, path) {
       const out = {};
       for (const [field, child] of Object.entries(node.fields)) {
         if (!(field in value)) {
+          if (child.defaultValue !== undefined) {
+            out[field] = structuredClone(child.defaultValue);
+            continue;
+          }
           throw schemaError(`state field ${path ? `${path}.` : ''}${field} is missing`);
         }
         out[field] = decodeNode(child, value[field], cartridge, path ? `${path}.${field}` : field);

@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "97c970b7e92f2eeda90c6366532d2f4758ee180241380a17a012984786b1aba5",
+  "contentHash": "3ef6b19f833af804cdd656b060e2aa92c11f63c4aa7c67d9567e42ec3f92976c",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -525,7 +525,7 @@
         "label": "self-reported",
         "evidence": "tests/snes-core.test.mjs keys on a hand-authored brr sample and asserts nonzero stereo output at the expected rough pitch, adsr attack/decay/sustain progression through envx reads, gain-mode levels, key-off release to silence, endx on sample end, loop continuation, and pitch change audibly shifting zero-crossing rate.",
         "knownFailures": [
-          "linear interpolation substitutes for gaussian interpolation",
+          "gaussian interpolation coefficients are a declared approximation of the hardware table",
           "envelope rate table and attack indexing are declared approximations",
           "brr shift values 13-15 are declared as 12; envx/outx scaling is the declared rule"
         ],
@@ -680,6 +680,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "be93d289899a2a5e37b0ff4ab149d39bf5ad586aa226085149812ffa19109e4f"
+    "value": "5419b74af424038fc1e818d48c27bc3fc95110ef89a78b94734b6627ed203b62"
   }
 }

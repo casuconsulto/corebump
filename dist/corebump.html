@@ -1310,7 +1310,7 @@ const SNES_ACCURACY_AREAS = [
     id: 'dsp-voices',
     label: 'self-reported',
     evidence: 'tests/snes-core.test.mjs keys on a hand-authored brr sample and asserts nonzero stereo output at the expected rough pitch, adsr attack/decay/sustain progression through envx reads, gain-mode levels, key-off release to silence, endx on sample end, loop continuation, and pitch change audibly shifting zero-crossing rate.',
-    knownFailures: ['linear interpolation substitutes for gaussian interpolation', 'envelope rate table and attack indexing are declared approximations', 'brr shift values 13-15 are declared as 12; envx/outx scaling is the declared rule'],
+    knownFailures: ['gaussian interpolation coefficients are a declared approximation of the hardware table', 'envelope rate table and attack indexing are declared approximations', 'brr shift values 13-15 are declared as 12; envx/outx scaling is the declared rule'],
   },
   {
     id: 'dsp-echo-noise',
@@ -10450,6 +10450,10 @@ const CHANNEL = OBJ({
 const VOICE = OBJ({
   brrAddr: WORD, sampleIndexFixed: I(65535),
   decoded: ARR(16, S16), prev: S16, prev2: S16,
+  // gaussian interpolation taps across block edges; additive
+  // fields, older snapshots decode as silence at the edges.
+  decodedPrev: { ...ARR(2, S16), defaultValue: [0, 0] },
+  decodedNext: { ...ARR(2, S16), defaultValue: [0, 0] },
   envLevel: I(2047), envPhase: I(4), envTick: I(1000000),
   keyOnPending: B, ended: B, lastOut: S16,
 });
@@ -10605,6 +10609,10 @@ function decodeNode(node, value, cartridge, path) {
       const out = {};
       for (const [field, child] of Object.entries(node.fields)) {
         if (!(field in value)) {
+          if (child.defaultValue !== undefined) {
+            out[field] = structuredClone(child.defaultValue);
+            continue;
+          }
           throw schemaError(`state field ${path ? `${path}.` : ''}${field} is missing`);
         }
         out[field] = decodeNode(child, value[field], cartridge, path ? `${path}.${field}` : field);
@@ -11143,17 +11151,59 @@ function freshVoice() {
   return {
     brrAddr: 0, sampleIndexFixed: 0,
     decoded: new Array(16).fill(0), prev: 0, prev2: 0,
+    decodedPrev: [0, 0], decodedNext: [0, 0],
     envLevel: 0, envPhase: 4, envTick: 0,
     keyOnPending: false, ended: true, lastOut: 0,
   };
 }
 
 // scanline priority orders, packed: obj class c = c;
-// bg layer l priority p = 4 + l*2 + p. front to back.
-const SNES_ORDER_MODE7 = [3, 5, 4, 2, 1, 0];
+// bg layer l priority p = 4 + l*2 + p. front to back, per mode
+// (hardware tables; the reader spec's single default table put
+// obj0 ahead of bg3p1 in mode 1 and bg1p0/bg2p0 ahead of
+// bg3p1/bg4p1 in mode 0 — reader defect, corrected 2027-01-01
+// after dkc sprites vanished behind bg layers).
+const SNES_ORDER_MODE0 = [3, 5, 7, 2, 9, 11, 1, 4, 6, 0, 8, 10];
 const SNES_ORDER_MODE1_BG3 = [9, 3, 5, 7, 2, 4, 6, 1, 0, 8];
-const SNES_ORDER_MODE1 = [3, 5, 7, 2, 4, 6, 1, 0, 9, 8];
-const SNES_ORDER_DEFAULT = [3, 5, 7, 2, 4, 6, 1, 9, 11, 0, 8, 10];
+const SNES_ORDER_MODE1 = [3, 5, 7, 2, 4, 6, 1, 9, 0, 8];
+const SNES_ORDER_MODE2 = [3, 5, 2, 7, 1, 4, 0, 6];
+const SNES_ORDER_MODE6 = [3, 5, 2, 1, 4, 0];
+const SNES_ORDER_MODE7 = [3, 5, 2, 4, 1, 0];
+const SNES_ORDERS = [
+  SNES_ORDER_MODE0, SNES_ORDER_MODE1, SNES_ORDER_MODE2,
+  SNES_ORDER_MODE2, SNES_ORDER_MODE2, SNES_ORDER_MODE2,
+  SNES_ORDER_MODE6, SNES_ORDER_MODE7,
+];
+
+// dsp voice interpolation: 4-tap gaussian kernel (hardware shape;
+// exact coefficient table is a declared approximation). linear
+// interpolation left spectral images that read as bitcrush on
+// high-pitch voices (oz, dkc 2027-01-01). weights per 1/256
+// fraction step, taps at position-1..position+2, sum 4096.
+const SNES_GAUSS = (() => {
+  const table = new Int32Array(256 * 4);
+  const sigma = 0.6;
+  for (let step = 0; step < 256; step += 1) {
+    const frac = step / 256;
+    let sum = 0;
+    const raw = [];
+    for (let tap = 0; tap < 4; tap += 1) {
+      const distance = (tap - 1) - frac;
+      const weight = Math.exp(-(distance * distance) / (2 * sigma * sigma));
+      raw.push(weight);
+      sum += weight;
+    }
+    let assigned = 0;
+    for (let tap = 0; tap < 4; tap += 1) {
+      const value = tap === 3
+        ? 4096 - assigned
+        : Math.round((raw[tap] / sum) * 4096);
+      table[step * 4 + tap] = value;
+      assigned += value;
+    }
+  }
+  return table;
+})();
 
 class SnesCore {
   constructor(config = {}) {
@@ -11179,6 +11229,7 @@ class SnesCore {
       expandLut: new Uint8Array(32),
       expandBrightness: -1,
       tileRow: new Uint8Array(8),
+      bgColorLut: new Int32Array(16),
     };
     this.state = this.freshState(null, new Uint8Array(0));
   }
@@ -12223,7 +12274,9 @@ class SnesCore {
     return value;
   }
 
-  // render one bg layer line into renderScratch at layer*512.
+  // tile-segment iteration: entry/palette/tile-row decode once per
+  // tile segment, then blit. per-pixel division/modulo/opt lookup
+  // was the ppu hot spot on battery/phone (oz 2027-01-01).
   renderBgLine(layer, line, width) {
     const ppu = this.state.ppu;
     const scratch = this.renderScratch;
@@ -12234,6 +12287,7 @@ class SnesCore {
     if (depth === 0) return;
     if (mode === 7) { this.renderMode7Line(line, width); return; }
     const vram = this.state.ppuMem.vram;
+    const cgram = this.state.ppuMem.cgram;
     const hires = mode === 5 || mode === 6;
     const sc = ppu.bgSc[layer];
     const mapBase = (sc >> 2) << 10;
@@ -12248,20 +12302,19 @@ class SnesCore {
     const tilePixelHeight = !hires && bigTiles ? 16 : 8;
     const mosaicOn = ((ppu.mosaic >> layer) & 1) !== 0;
     const mosaicBlock = (ppu.mosaic >> 4) + 1;
-    const optMode = mode === 2 || mode === 4 || mode === 6;
+    const optMode = (mode === 2 || mode === 4 || mode === 6) && layer < 2;
     const mapPixelWidth = mapTilesWide * tilePixelWidth;
     const mapPixelHeight = mapTilesHigh * tilePixelHeight;
     const screenY0 = mosaicOn ? Math.floor(line / mosaicBlock) * mosaicBlock : line;
-    let cacheKey = -1;
-    let cacheEntry = 0;
-    let rowKey = -1;
     const tileRow = scratch.tileRow;
-    const cgram = this.state.ppuMem.cgram;
-    for (let x = 0; x < width; x += 1) {
+    const colorLut = scratch.bgColorLut;
+    let lutPalette = -1;
+    let x = 0;
+    while (x < width) {
       const screenX = mosaicOn ? Math.floor(x / mosaicBlock) * mosaicBlock : x;
       let hScroll = ppu.scroll[layer * 2];
       let vScroll = ppu.scroll[layer * 2 + 1];
-      if (optMode && layer < 2) {
+      if (optMode) {
         const column = Math.floor(screenX / 8);
         const optBase = (ppu.bgSc[2] >> 2) << 10;
         const entryAt = ((optBase + column) & 0x7fff) * 2;
@@ -12276,65 +12329,98 @@ class SnesCore {
       const sourceY = (screenY0 + vScroll) % mapPixelHeight;
       const tileX = Math.floor(sourceX / tilePixelWidth);
       const tileY = Math.floor(sourceY / tilePixelHeight);
-      const key = tileY * 64 + tileX;
-      if (key !== cacheKey) {
-        cacheKey = key;
-        // tilemaps are composed of 32x32 screens: 64-wide maps put
-        // the right screen at +$400 words, 64-high maps the lower
-        // screen after the upper row of screens. a linear
-        // tileY*width+tileX stride reads the wrong entries for any
-        // map larger than 32x32 (garbled tiles/palettes, dkc2 title).
-        const screenBlock = (tileY >= 32 ? mapTilesWide / 32 : 0)
-          + (tileX >= 32 ? 1 : 0);
-        const entryWord = mapBase + screenBlock * 0x400
-          + (tileY & 31) * 32 + (tileX & 31);
-        const entryAt = (entryWord & 0x7fff) * 2;
-        cacheEntry = vram[entryAt] | (vram[entryAt + 1] << 8);
-      }
-      let tile = cacheEntry & 0x3ff;
-      const palette = (cacheEntry >> 10) & 7;
+      // tilemaps are composed of 32x32 screens: 64-wide maps put
+      // the right screen at +$400 words, 64-high maps the lower
+      // screen after the upper row of screens.
+      const screenBlock = (tileY >= 32 ? mapTilesWide / 32 : 0)
+        + (tileX >= 32 ? 1 : 0);
+      const entryWord = mapBase + screenBlock * 0x400
+        + (tileY & 31) * 32 + (tileX & 31);
+      const entryAt = (entryWord & 0x7fff) * 2;
+      const entry = vram[entryAt] | (vram[entryAt + 1] << 8);
+      const palette = (entry >> 10) & 7;
+      const flipX = (entry & 0x4000) !== 0;
+      const flipY = (entry & 0x8000) !== 0;
       let withinX = sourceX % tilePixelWidth;
       let withinY = sourceY % tilePixelHeight;
-      if ((cacheEntry & 0x4000) !== 0) withinX = tilePixelWidth - 1 - withinX;
-      if ((cacheEntry & 0x8000) !== 0) withinY = tilePixelHeight - 1 - withinY;
+      if (flipX) withinX = tilePixelWidth - 1 - withinX;
+      if (flipY) withinY = tilePixelHeight - 1 - withinY;
+      // segment: until tile edge, sub-tile (quadrant) edge, opt
+      // column edge, mosaic block edge, or line end.
+      let segment = flipX ? withinX + 1 : tilePixelWidth - withinX;
+      const subEdge = flipX ? (withinX % 8) + 1 : 8 - (withinX % 8);
+      if (subEdge < segment) segment = subEdge;
+      if (optMode) {
+        const columnEdge = 8 - (screenX % 8);
+        if (columnEdge < segment) segment = columnEdge;
+      }
+      if (mosaicOn) {
+        const blockEdge = mosaicBlock - (x % mosaicBlock);
+        if (blockEdge < segment) segment = blockEdge;
+      }
+      if (x + segment > width) segment = width - x;
+      let tile = entry & 0x3ff;
+      let rowWithinY = withinY;
       if (hires) {
         if (withinX >= 8) tile = (tile + 1) & 0x3ff;
-        withinX &= 7;
       } else if (bigTiles) {
         const quadrantX = withinX >= 8 ? 1 : 0;
         const quadrantY = withinY >= 8 ? 16 : 0;
         tile = (tile + quadrantX + quadrantY) & 0x3ff;
-        withinX &= 7;
-        withinY &= 7;
+        rowWithinY = withinY & 7;
       }
-      const thisRowKey = (tile << 3) | withinY;
-      if (thisRowKey !== rowKey) {
-        rowKey = thisRowKey;
+      // decode tile row from plane bytes directly (tilePixel per
+      // column was function-call + modulo heavy).
+      {
+        const at = ((charBase + tile * depth * 4) & 0x7fff) * 2
+          + rowWithinY * 2;
         for (let column = 0; column < 8; column += 1) {
-          tileRow[column] = this.tilePixel(charBase, tile, withinY, column, depth);
+          const bit = 7 - column;
+          let value = 0;
+          for (let plane = 0; plane < depth; plane += 1) {
+            const planeAt = at + Math.floor(plane / 2) * 16 + (plane & 1);
+            value |= ((vram[planeAt & 0xffff] >> bit) & 1) << plane;
+          }
+          tileRow[column] = value;
         }
       }
-      const value = tileRow[withinX];
-      if (value === 0) continue;
-      let color;
-      if (depth === 8) {
-        if ((ppu.cgwsel & 1) !== 0) {
-          const red = ((value & 7) << 2) | ((palette & 1) << 1);
-          const green = (((value >> 3) & 7) << 2) | (((palette >> 1) & 1) << 1);
-          const blue = (((value >> 6) & 3) << 3) | (((palette >> 2) & 1) << 2);
-          color = red | (green << 5) | (blue << 10);
+      if (depth !== 8 && palette !== lutPalette) {
+        lutPalette = palette;
+        const maxValue = depth === 4 ? 16 : 4;
+        for (let value = 1; value < maxValue; value += 1) {
+          let at;
+          if (depth === 4) at = ((palette * 16 + value) & 0xff) * 2;
+          else if (mode === 0) at = ((layer * 32 + palette * 4 + value) & 0xff) * 2;
+          else at = ((palette * 4 + value) & 0xff) * 2;
+          colorLut[value] = cgram[at] | ((cgram[at + 1] & 0x7f) << 8);
+        }
+      }
+      const priority = (entry >> 13) & 1;
+      const startWithin = withinX % 8;
+      for (let index = 0; index < segment; index += 1) {
+        const column = mosaicOn
+          ? startWithin
+          : flipX ? startWithin - index : startWithin + index;
+        const value = tileRow[column];
+        if (value === 0) continue;
+        let color;
+        if (depth === 8) {
+          if ((ppu.cgwsel & 1) !== 0) {
+            const red = ((value & 7) << 2) | ((palette & 1) << 1);
+            const green = (((value >> 3) & 7) << 2) | (((palette >> 1) & 1) << 1);
+            const blue = (((value >> 6) & 3) << 3) | (((palette >> 2) & 1) << 2);
+            color = red | (green << 5) | (blue << 10);
+          } else {
+            const at = (value & 0xff) * 2;
+            color = cgram[at] | ((cgram[at + 1] & 0x7f) << 8);
+          }
         } else {
-          color = cgram[(value & 0xff) * 2] | ((cgram[(value & 0xff) * 2 + 1] & 0x7f) << 8);
+          color = colorLut[value];
         }
-      } else if (depth === 4) {
-        { const at = ((palette * 16 + value) & 0xff) * 2; color = cgram[at] | ((cgram[at + 1] & 0x7f) << 8); }
-      } else if (mode === 0) {
-        { const at = ((layer * 32 + palette * 4 + value) & 0xff) * 2; color = cgram[at] | ((cgram[at + 1] & 0x7f) << 8); }
-      } else {
-        { const at = ((palette * 4 + value) & 0xff) * 2; color = cgram[at] | ((cgram[at + 1] & 0x7f) << 8); }
+        scratch.bgColor[base + x + index] = color;
+        scratch.bgPriority[base + x + index] = priority;
       }
-      scratch.bgColor[base + x] = color;
-      scratch.bgPriority[base + x] = (cacheEntry >> 13) & 1;
+      x += segment;
     }
   }
 
@@ -12420,12 +12506,6 @@ class SnesCore {
         rangeOver = true;
         continue;
       }
-      const tilesWide = size / 8;
-      tilesOnLine += tilesWide;
-      if (tilesOnLine > 34) {
-        timeOver = true;
-        continue;
-      }
       const attributes = oam[at + 3];
       const priority = (attributes >> 4) & 3;
       const palette = (attributes >> 1) & 7;
@@ -12434,22 +12514,53 @@ class SnesCore {
       const flipY = (attributes & 0x80) !== 0;
       const withinY = flipY ? size - 1 - row : row;
       const classBase = priority * 512;
-      for (let column = 0; column < size; column += 1) {
-        const screenX = spriteX + column;
-        if (screenX < 0 || screenX >= 256) continue;
-        const withinX = flipX ? size - 1 - column : column;
-        const tileColumn = Math.floor(withinX / 8);
-        const tileRow = Math.floor(withinY / 8);
-        const baseTile = oam[at + 2];
-        const tile = ((((baseTile >> 4) + tileRow) & 0x0f) << 4)
+      const baseTile = oam[at + 2];
+      const tileRowIndex = Math.floor(withinY / 8);
+      // time-over budget is per 8-pixel tile column fetched, in
+      // evaluation order: a sprite that crosses the 34-tile budget
+      // draws its fetched columns and loses the rest (partial),
+      // it does not vanish whole. columns are fetched left to
+      // right in sprite space, flip or not.
+      const tilesWide = size / 8;
+      for (let tileColumn = 0; tileColumn < tilesWide; tileColumn += 1) {
+        if (tilesOnLine >= 34) {
+          timeOver = true;
+          break;
+        }
+        tilesOnLine += 1;
+        const tile = ((((baseTile >> 4) + tileRowIndex) & 0x0f) << 4)
           | (((baseTile & 0x0f) + tileColumn) & 0x0f);
-        const value = this.tilePixel(halfBase, tile, withinY % 8, withinX % 8, 4);
-        if (value === 0) continue;
-        const color = this.cgramColor(128 + palette * 16 + value);
-        for (let repeat = 0; repeat < scale; repeat += 1) {
-          const outX = screenX * scale + repeat;
-          if (scratch.objColor[classBase + outX] === -1) {
-            scratch.objColor[classBase + outX] = color;
+        const rowValues = scratch.tileRow;
+        {
+          const vram = this.state.ppuMem.vram;
+          const at = ((halfBase + tile * 16) & 0x7fff) * 2
+            + (withinY % 8) * 2;
+          const b0 = vram[at & 0xffff];
+          const b1 = vram[(at + 1) & 0xffff];
+          const b2 = vram[(at + 16) & 0xffff];
+          const b3 = vram[(at + 17) & 0xffff];
+          for (let column = 0; column < 8; column += 1) {
+            const bit = 7 - column;
+            rowValues[column] = ((b0 >> bit) & 1)
+              | (((b1 >> bit) & 1) << 1)
+              | (((b2 >> bit) & 1) << 2)
+              | (((b3 >> bit) & 1) << 3);
+          }
+        }
+        for (let column = 0; column < 8; column += 1) {
+          const value = rowValues[column];
+          if (value === 0) continue;
+          const spriteColumn = flipX
+            ? size - 1 - (tileColumn * 8 + column)
+            : tileColumn * 8 + column;
+          const screenX = spriteX + spriteColumn;
+          if (screenX < 0 || screenX >= 256) continue;
+          const color = this.cgramColor(128 + palette * 16 + value);
+          for (let repeat = 0; repeat < scale; repeat += 1) {
+            const outX = screenX * scale + repeat;
+            if (scratch.objColor[classBase + outX] === -1) {
+              scratch.objColor[classBase + outX] = color;
+            }
           }
         }
       }
@@ -12513,6 +12624,12 @@ class SnesCore {
     const brightness = ppu.inidisp & 0x0f;
     const blank = forcedBlank || brightness === 0;
     const layerWidth = pseudoHires ? 256 : width;
+    if (blank) {
+      ppu.stat77Flags = 0;
+      ppu.framePixels.fill(0, line * 512 * 3, line * 512 * 3 + 512 * 3);
+      ppu.frameLinesRendered = Math.max(ppu.frameLinesRendered, line + 1);
+      return;
+    }
     const enabled = ppu.tm | ppu.ts;
     for (let layer = 0; layer < 4; layer += 1) {
       if (!blank && (enabled & (1 << layer)) !== 0) {
@@ -12528,8 +12645,13 @@ class SnesCore {
       ppu.stat77Flags = 0;
     }
     const maskEnabled = ppu.tmw | ppu.tsw;
+    const needColorWindow = ((ppu.cgwsel >> 6) & 3) === 1
+      || ((ppu.cgwsel >> 6) & 3) === 2
+      || ((ppu.cgwsel >> 4) & 3) === 1
+      || ((ppu.cgwsel >> 4) & 3) === 2;
     for (let layer = 0; layer < 6; layer += 1) {
-      if (layer === 5 || (maskEnabled & (1 << layer)) !== 0) {
+      if ((layer === 5 && needColorWindow)
+        || (layer < 5 && (maskEnabled & (1 << layer)) !== 0)) {
         this.windowMask(layer, layerWidth);
       } else {
         scratch.masks.fill(0, layer * 512, layer * 512 + layerWidth);
@@ -12537,9 +12659,9 @@ class SnesCore {
     }
     // priority order, front to back, packed entries:
     // obj class c = c; bg layer l priority p = 4 + l*2 + p.
-    const order = mode === 7 ? SNES_ORDER_MODE7
-      : mode === 1 ? ((ppu.bgmode & 0x08) !== 0 ? SNES_ORDER_MODE1_BG3 : SNES_ORDER_MODE1)
-        : SNES_ORDER_DEFAULT;
+    const order = mode === 1 && (ppu.bgmode & 0x08) !== 0
+      ? SNES_ORDER_MODE1_BG3
+      : SNES_ORDERS[mode];
     // compose returns color | layer<<15 (layer 5 = backdrop).
     const compose = (enable, maskEnable, x) => {
       for (let i = 0; i < order.length; i += 1) {
@@ -12573,19 +12695,68 @@ class SnesCore {
     const rowAt = line * 512 * 3;
     const outWidth = pseudoHires ? 256 : width;
     const repeat = width === 512 ? 1 : 2;
+    // fast path: single screen, no color math, no clipping — the
+    // common game line. prefilter order by enable/mask once.
+    if (!pseudoHires && (ppu.cgadsub & 0x3f) === 0
+      && ((ppu.cgwsel >> 6) & 3) === 0) {
+      const entries = [];
+      for (const entry of order) {
+        if (entry < 4) {
+          if ((ppu.tm & 0x10) !== 0) entries.push(entry);
+        } else if ((ppu.tm & (1 << ((entry - 4) >> 1))) !== 0) {
+          entries.push(entry);
+        }
+      }
+      const bgColor = scratch.bgColor;
+      const bgPriority = scratch.bgPriority;
+      const objColor = scratch.objColor;
+      const masks = scratch.masks;
+      for (let x = 0; x < outWidth; x += 1) {
+        let color = backdropColor;
+        for (let i = 0; i < entries.length; i += 1) {
+          const entry = entries[i];
+          if (entry < 4) {
+            if ((ppu.tmw & 0x10) !== 0 && masks[4 * 512 + x] !== 0) continue;
+            const candidate = objColor[entry * 512 + x];
+            if (candidate !== -1) { color = candidate; break; }
+          } else {
+            const layer = (entry - 4) >> 1;
+            if ((ppu.tmw & (1 << layer)) !== 0
+              && masks[layer * 512 + x] !== 0) continue;
+            const candidate = bgColor[layer * 512 + x];
+            if (candidate !== -1
+              && bgPriority[layer * 512 + x] === ((entry - 4) & 1)) {
+              color = candidate;
+              break;
+            }
+          }
+        }
+        const red = lut[color & 31];
+        const green = lut[(color >> 5) & 31];
+        const blue = lut[(color >> 10) & 31];
+        let at = rowAt + x * repeat * 3;
+        for (let r = 0; r < repeat; r += 1) {
+          pixels[at] = red;
+          pixels[at + 1] = green;
+          pixels[at + 2] = blue;
+          at += 3;
+        }
+      }
+      ppu.frameLinesRendered = Math.max(ppu.frameLinesRendered, line + 1);
+      return;
+    }
     for (let x = 0; x < outWidth; x += 1) {
       let mainColor;
       let subColor = 0;
-      if (blank) {
-        mainColor = -1;
-      } else if (pseudoHires) {
+      if (pseudoHires) {
         mainColor = compose(ppu.tm, ppu.tmw, x) & 0x7fff;
         subColor = compose(ppu.ts, ppu.tsw, x) & 0x7fff;
       } else {
         const main = compose(ppu.tm, ppu.tmw, x);
         const mainLayer = main >> 15;
         let color = main & 0x7fff;
-        const colorWindow = scratch.masks[5 * 512 + x] !== 0;
+        const colorWindow = needColorWindow
+          && scratch.masks[5 * 512 + x] !== 0;
         const clipMode = (ppu.cgwsel >> 6) & 3;
         const clipped = clipMode === 3 || (clipMode === 1 && !colorWindow)
           || (clipMode === 2 && colorWindow);
@@ -14107,6 +14278,7 @@ class SnesCore {
 
   decodeBrrBlock(voice) {
     const audio = this.state.audio;
+    voice.decodedPrev = [voice.decoded[14], voice.decoded[15]];
     const header = audio.ram[voice.brrAddr];
     const shift = Math.min((header >> 4) & 0x0f, 12);
     const filter = (header >> 2) & 3;
@@ -14131,7 +14303,51 @@ class SnesCore {
       voice.prev = out;
     }
     voice.brrAddr = (voice.brrAddr + 9) & 0xffff;
+    voice.decodedNext = this.peekBrrSamples(voice, header);
     return header;
+  }
+
+  // first two samples of the block after the just-decoded one,
+  // for gaussian taps at the block edge. end+loop peeks the loop
+  // block; end without loop is silence.
+  peekBrrSamples(voice, decodedHeader) {
+    const audio = this.state.audio;
+    let nextAddr = voice.brrAddr;
+    if ((decodedHeader & 1) !== 0) {
+      if ((decodedHeader & 2) === 0) return [0, 0];
+      const index = audio.voices.indexOf(voice);
+      const directory = (audio.dspRegs[0x5d] << 8)
+        + audio.dspRegs[index * 16 + 4] * 4;
+      nextAddr = audio.ram[(directory + 2) & 0xffff]
+        | (audio.ram[(directory + 3) & 0xffff] << 8);
+    }
+    const header = audio.ram[nextAddr & 0xffff];
+    const shift = Math.min((header >> 4) & 0x0f, 12);
+    const filter = (header >> 2) & 3;
+    let prev = voice.decoded[15];
+    let prev2 = voice.decoded[14];
+    const out = [];
+    for (let index = 0; index < 2; index += 1) {
+      const byte = audio.ram[(nextAddr + 1 + (index >> 1)) & 0xffff];
+      let nibble = (index & 1) === 0 ? byte >> 4 : byte & 0x0f;
+      if (nibble >= 8) nibble -= 16;
+      const sample = nibble << shift;
+      let value;
+      if (filter === 0) value = sample;
+      else if (filter === 1) value = sample + Math.trunc((prev * 15) / 16);
+      else if (filter === 2) {
+        value = sample + Math.trunc((prev * 61) / 32)
+          - Math.trunc((prev2 * 15) / 16);
+      } else {
+        value = sample + Math.trunc((prev * 115) / 64)
+          - Math.trunc((prev2 * 13) / 16);
+      }
+      value = Math.max(-32768, Math.min(32767, value));
+      out.push(value);
+      prev2 = prev;
+      prev = value;
+    }
+    return out;
   }
 
   keyOnVoice(index) {
@@ -14144,6 +14360,7 @@ class SnesCore {
     voice.sampleIndexFixed = 0;
     voice.prev = 0;
     voice.prev2 = 0;
+    voice.decoded = new Array(16).fill(0);
     voice.envLevel = 0;
     voice.envPhase = (audio.dspRegs[base + 5] & 0x80) !== 0 ? 0 : 4;
     voice.envTick = 0;
@@ -14270,9 +14487,23 @@ class SnesCore {
         } else {
           const position = voice.sampleIndexFixed >> 12;
           const fraction = voice.sampleIndexFixed & 0x0fff;
-          const current = voice.decoded[position & 15];
-          const next = voice.decoded[(position + 1) & 15];
-          sample = current + Math.trunc(((next - current) * fraction) / 4096);
+          // 4-tap gaussian interpolation across block edges
+          // (declared coefficient approximation). linear left
+          // bitcrush images on high-pitch voices.
+          const decoded = voice.decoded;
+          const p = position & 15;
+          const weights = (fraction >> 4) * 4;
+          const tapPrev = p === 0 ? voice.decodedPrev[1] : decoded[p - 1];
+          const tapNext = p === 15 ? voice.decodedNext[0] : decoded[p + 1];
+          const tapNext2 = p >= 14
+            ? voice.decodedNext[p - 14]
+            : decoded[p + 2];
+          sample = Math.trunc((
+            tapPrev * SNES_GAUSS[weights]
+            + decoded[p] * SNES_GAUSS[weights + 1]
+            + tapNext * SNES_GAUSS[weights + 2]
+            + tapNext2 * SNES_GAUSS[weights + 3]
+          ) / 4096);
           let pitch = regs[base + 2] | ((regs[base + 3] & 0x3f) << 8);
           if (index > 0 && (regs[0x2d] & (1 << index)) !== 0) {
             const previous = audio.voices[index - 1].lastOut;
@@ -14315,20 +14546,20 @@ class SnesCore {
     const edl = regs[0x7d] & 0x0f;
     const echoSize = edl === 0 ? 4 : edl * 2048;
     const echoBase = regs[0x6d] << 8;
-    const readEcho = (offset) => {
-      const at = echoBase + (((audio.echoPos + offset) % echoSize) + echoSize) % echoSize;
-      const left = audio.ram[at & 0xffff] | (audio.ram[(at + 1) & 0xffff] << 8);
-      const right = audio.ram[(at + 2) & 0xffff] | (audio.ram[(at + 3) & 0xffff] << 8);
-      return [
-        left >= 0x8000 ? left - 0x10000 : left,
-        right >= 0x8000 ? right - 0x10000 : right,
-      ];
-    };
     let firLeft = 0;
     let firRight = 0;
     for (let tap = 0; tap < 8; tap += 1) {
       const coefficient = signedByte(regs[0x0f + tap * 0x10]);
-      const [left, right] = readEcho(-tap * 4);
+      if (coefficient === 0) continue;
+      const offset = -tap * 4;
+      const at = echoBase
+        + (((audio.echoPos + offset) % echoSize) + echoSize) % echoSize;
+      let left = audio.ram[at & 0xffff]
+        | (audio.ram[(at + 1) & 0xffff] << 8);
+      let right = audio.ram[(at + 2) & 0xffff]
+        | (audio.ram[(at + 3) & 0xffff] << 8);
+      if (left >= 0x8000) left -= 0x10000;
+      if (right >= 0x8000) right -= 0x10000;
       firLeft += Math.trunc((left * coefficient) / 128);
       firRight += Math.trunc((right * coefficient) / 128);
     }
