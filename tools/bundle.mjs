@@ -58,6 +58,7 @@ export const BUNDLE_FILES = [
   'src/zip-ingest.js',
   'src/dir-library.js',
   'src/server-library.js',
+  'src/rom-url.js',
   'src/analyzer.js',
   'src/play-surface.js',
   'src/frame-delta.js',

@@ -76,6 +76,7 @@ import {
 import { NetplaySession, createTransportPair } from './netplay.js';
 import { RoomLobby, pinRows, planSpectatorBranch, roomViewMode } from './netplay-surface.js';
 import { createViewHookRegistry } from './view-hooks.js';
+import { parseRomPlayPath, resolveRomUrlId, romPlayPath } from './rom-url.js';
 
 // legacy chip-8 control-surface exports, kept for existing callers.
 // the generic shell reads the same mappings from descriptor data.
@@ -518,6 +519,18 @@ export function createShell(root, options = {}) {
   let quantaSinceRender = 0;
   let lastRenderAt = 0;
   const backgroundGate = createBackgroundGate();
+  // rom urls (oz 2027-01-01): load navigates /play/<slug-hash12>,
+  // paste/refresh autoloads. injectable for tests.
+  const navLocation = options.location ?? globalThis.location ?? null;
+  const navHistory = options.history ?? globalThis.history ?? null;
+  let suppressRomUrlPush = false;
+  function pushRomUrl(name, hash) {
+    if (suppressRomUrlPush || !navLocation || !navHistory?.pushState) return;
+    if (!/^https?:$/.test(navLocation.protocol ?? '')) return;
+    const path = romPlayPath(name, hash);
+    if (navLocation.pathname === path) return;
+    navHistory.pushState({ romUrl: path }, '', path + (navLocation.search ?? ''));
+  }
 
   root.textContent = '';
   const title = shellElement('h1', null, 'corebump');
@@ -1569,6 +1582,7 @@ export function createShell(root, options = {}) {
     const persistentNote = result.persistentBytesLength
       ? ` cartridge ram ${result.persistentBytesLength} bytes${result.cartridge.battery ? ' with battery' : ''}; persistent bytes are shell-owned.`
       : '';
+    pushRomUrl(romName, result.romHash);
     setStatus(`loaded ${romName}${titleNote} on the ${nextDescriptor.system} core (${result.romSize} bytes, rom hash ${result.romHash.slice(0, 12)}…).${persistentNote} playing.`);
     return result;
   }
@@ -1861,6 +1875,28 @@ export function createShell(root, options = {}) {
   dirCancelButton.addEventListener('click', () => {
     if (scanSignal) scanSignal.aborted = true;
   });
+  // rom url autoload: /play/<id> resolves against bundled + local
+  // immediately, server layer once catalog answers; missing is a
+  // named refusal, never a silent empty shell.
+  let pendingRomUrl = parseRomPlayPath(navLocation?.pathname);
+  function tryRomUrlAutoload(catalogSettled) {
+    if (!pendingRomUrl) return;
+    const { entry, reason } = resolveRomUrlId(pendingRomUrl, libraryEntries());
+    if (!entry) {
+      if (catalogSettled) {
+        setStatus(`${reason}. pick a rom from the library below.`);
+        pendingRomUrl = null;
+      }
+      return;
+    }
+    pendingRomUrl = null;
+    suppressRomUrlPush = true;
+    try { loadLibraryEntry(entry); } finally { suppressRomUrlPush = false; }
+  }
+  globalThis.addEventListener?.('popstate', () => {
+    pendingRomUrl = parseRomPlayPath(navLocation?.pathname);
+    tryRomUrlAutoload(true);
+  });
   // server library layer: optional, absent labeled when no server
   // catalog answers (bare html file / offline). bundled base and
   // local directory layers work regardless.
@@ -1873,12 +1909,14 @@ export function createShell(root, options = {}) {
           libraryProgress.textContent = `server library layer: ${catalog.entries.length} roms deposited on this host (operator-provided; corebump ships none). bundled below, yours on top.`;
         }
         renderLibrary();
+        tryRomUrlAutoload(true);
       })
-      .catch(() => { serverAbsentReason = 'server catalog check failed'; });
+      .catch(() => { serverAbsentReason = 'server catalog check failed'; tryRomUrlAutoload(true); });
   } else {
     serverAbsentReason = 'no server (offline bundle): server library layer absent';
   }
   renderLibrary();
+  tryRomUrlAutoload(!/^https?:$/.test(navLocation?.protocol ?? ''));
 
   fullscreenButton.addEventListener('click', () => {
     // ios safari on iphone has no element fullscreen for divs:
