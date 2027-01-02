@@ -78,6 +78,7 @@ export const BUNDLE_FILES = [
   'src/hypothesis-promotion.js',
   'src/thinking-watching.js',
   'src/input-procedures.js',
+  'src/spectator-feedback.js',
   'src/shell.js',
 ];
 
