@@ -74,6 +74,7 @@ export const BUNDLE_FILES = [
   'src/speed-input.js',
   'src/reactive-machine.js',
   'src/reactive-callbacks.js',
+  'src/field-guide.js',
   'src/input-procedures.js',
   'src/shell.js',
 ];

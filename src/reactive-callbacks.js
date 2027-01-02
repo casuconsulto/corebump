@@ -99,7 +99,7 @@ export class CallbackSession {
         })), this.caps.hooks, 'tools.machineTest(definition)'),
         hypotheses: boundedTier('hypotheses', context.hypotheses ?? [], this.caps.hypotheses, 'tools.guideSearch(query)'),
         inputs: boundedTier('inputs', context.recentInputs ?? [], this.caps.inputs, 'run log inputs'),
-        guide: boundedTier('guide', [...this.guide.keys()], this.caps.guide, 'tools.guideRead(name)'),
+        guide: boundedTier('guide', this.guide.names ? this.guide.names() : [...this.guide.keys()], this.caps.guide, 'tools.guideRead(name)'),
       },
       // screen only verification or sparse analysis, never default
       screen: context.screenVerification
@@ -126,11 +126,22 @@ export class CallbackSession {
   #tools(context) {
     const session = this;
     return Object.freeze({
-      guideRead: (name) => session.guide.get(name) ?? null,
-      guideWrite: (name, text) => { session.guide.set(name, String(text)); return { written: name }; },
-      guideSearch: (query) => [...session.guide.entries()]
-        .filter(([n, t]) => n.includes(query) || t.includes(query))
-        .map(([n]) => n),
+      guideRead: (name) => {
+        const entry = session.guide.get(name);
+        if (!entry) return null;
+        return typeof entry === 'string' ? entry : (entry.text || entry.summary);
+      },
+      guideWrite: (name, text) => {
+        if (session.guide.add) {
+          session.guide.add({ id: name, kind: 'note', title: name, text: String(text), provenance: 'callback' });
+        } else session.guide.set(name, String(text));
+        return { written: name };
+      },
+      guideSearch: (query) => (session.guide.search
+        ? session.guide.search(query).results.map((r) => r.id)
+        : [...session.guide.entries()]
+          .filter(([n, t]) => n.includes(query) || t.includes(query))
+          .map(([n]) => n)),
       atlasPropose: (proposal) => {
         // propose only; nothing enters atlas during a run
         const entry = { ...proposal, state: 'unverified', attempts: [] };
