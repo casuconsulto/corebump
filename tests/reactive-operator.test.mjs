@@ -29,14 +29,15 @@ test('operator routes through 343 harness, nim pin, steer acted', async () => {
     payload: { kind: 'corebump.reactive-callback', tiers: {} },
     steer: ['try the door'],
   });
-  assert.match(seen.url, /127\.0\.0\.1:8085\/v1\/chat\/completions$/);
+  assert.match(seen.url, /api\.casuconsulto\.click\/harness\/v1\/chat\/completions$/);
   assert.equal(seen.body.model, 'nvidia/nemotron-3.5-lightning-30b-a3b');
   assert.equal(seen.init.headers['x-harness-client'], 'corebump-reactive-operator');
-  assert.equal(d.route, '343-harness');
+  assert.equal(d.route, '343-harness-api'); assert.equal(d.fallbackUsed, false);
   assert.equal(d.provider, 'nvidia');
   assert.equal(d.steerActedOn, true);
   assert.equal(d.actions.procedure.steps[0].inputs[0], 'right');
-  assert.equal(operatorConfig({}).harnessUrl, 'http://127.0.0.1:8085');
+  assert.equal(operatorConfig({}).harnessUrl, 'https://api.casuconsulto.click/harness');
+  assert.equal(operatorConfig({}).fallbackUrl, 'http://127.0.0.1:18085');
 });
 
 test('operator refuses no-scope, custody, budget', async () => {
@@ -71,4 +72,16 @@ test('session applies llm actions, procedure drives inputs, steer payload', () =
   assert.equal(v['dpad.left'], 0);
   assert.ok(s.state().hooks.some((h) => h.name === 'watch-door'));
   assert.ok(s.state().hypotheses.some((h) => h.id === 'door-east'));
+});
+
+test('operator api failure falls back loopback named, auth refusal does not', async () => {
+  const ok = { ok: true, status: 200, headers: { get: () => 'nvidia' },
+    json: async () => ({ model: 'm', choices: [{ message: { content: '{"thinking":"x","verdict":"y"}' } }] }) };
+  let n = 0;
+  const op = new ReactiveOperator({ fetchFn: async () => { n++; if (n === 1) throw new Error('down'); return ok; } });
+  const d = await op.decide(oz, { payload: {} });
+  assert.equal(d.route, '343-harness-loopback-fallback'); assert.equal(d.fallbackUsed, true);
+  const op2 = new ReactiveOperator({ fetchFn: async () => ({ ok: false, status: 401,
+    headers: { get: () => null }, json: async () => ({ error: { message: 'bad token' } }) }) });
+  await assert.rejects(op2.decide(oz, { payload: {} }), /bad token/);
 });

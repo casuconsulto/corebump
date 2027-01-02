@@ -26,8 +26,12 @@ operator: real llm via 343 harness only (no direct provider
 bypass). shell posts tiered callback payload + human steer to
 server `POST /api/reactive/operator` (auth session, spectate
 spawn/feedback scope, custody scan, 120 calls/hour budget);
-server routes to harness `COREBUMP_HARNESS_URL` (ec2 tunnel
-http://127.0.0.1:18085) model `COREBUMP_OPERATOR_MODEL`
+server routes to harness api surface
+`https://api.casuconsulto.click/harness` with minted
+`harness:inference:use` token (`COREBUMP_OPERATOR_TOKEN`,
+server-side env/vault only, never browser/chat/git); named
+loopback fallback `http://127.0.0.1:18085` on api
+network/5xx failure, auth refusal never masked. model `COREBUMP_OPERATOR_MODEL`
 (default nvidia/nemotron-3.5-lightning-30b-a3b, nim pool inside
 harness; probe 2027-01-02 structured json 2/2, 29-34s. qwen/
 qwen3-next-80b-a3b-instruct + nemotron-3-super-120b-a12b route

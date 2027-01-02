@@ -13,9 +13,14 @@ export const OPERATOR_BUDGET = Object.freeze({
 
 export function operatorConfig(env = process.env) {
   return {
+    // oz preferred route: api surface with minted
+    // harness:inference:use token (server-side env only).
     harnessUrl: (env.COREBUMP_HARNESS_URL || env.HARNESS_URL
-      || 'http://127.0.0.1:8085').replace(/\/+$/, ''),
-    harnessToken: env.HARNESS_TOKEN || null,
+      || 'https://api.casuconsulto.click/harness').replace(/\/+$/, ''),
+    harnessToken: env.COREBUMP_OPERATOR_TOKEN || env.HARNESS_TOKEN || null,
+    fallbackUrl: (env.COREBUMP_HARNESS_FALLBACK_URL
+      || 'http://127.0.0.1:18085').replace(/\/+$/, ''),
+    fallbackToken: env.HARNESS_TOKEN || null,
     // entry/model pin inside harness pool: nvidia nim lane,
     // qwen first per nim eval 2026-12-21. env overrides.
     model: env.COREBUMP_OPERATOR_MODEL || 'nvidia/nemotron-3.5-lightning-30b-a3b',
@@ -98,7 +103,8 @@ export class ReactiveOperator {
 
   status() {
     return {
-      configured: true, route: '343-harness', harnessUrl: this.config.harnessUrl,
+      configured: true, route: '343-harness-api', harnessUrl: this.config.harnessUrl,
+      fallbackUrl: this.config.fallbackUrl,
       model: this.config.model, budget: this.config.budget,
       note: 'nim via harness pool; no direct provider route',
     };
@@ -141,37 +147,46 @@ export class ReactiveOperator {
     const user = JSON.stringify({
       charter, humanSteer: steer.slice(0, 10), callbackPayload: payload,
     });
-    let res;
-    try {
-      res = await this.fetchFn(`${this.config.harnessUrl}/v1/chat/completions`, {
-        method: 'POST',
-        signal: AbortSignal.timeout(this.config.budget.timeoutMs),
-        headers: {
-          'content-type': 'application/json',
-          'x-harness-client': 'corebump-reactive-operator',
-          'x-harness-user': principal.display ?? 'oz',
-          'x-harness-routing': 'cloud-first',
-          ...(this.config.harnessToken
-            ? { authorization: `Bearer ${this.config.harnessToken}` } : {}),
-        },
-        body: JSON.stringify({
-          model: this.config.model,
-          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-          max_tokens: this.config.budget.maxTokensPerCall, temperature: 0.2,
-        }),
-      });
-    } catch (e) {
-      throw opError('harness-unavailable',
-        `343 harness unavailable at ${this.config.harnessUrl}: ${e.message}`, 503);
+    const attempts = [
+      { url: this.config.harnessUrl, token: this.config.harnessToken, route: '343-harness-api' },
+      ...(this.config.fallbackUrl && this.config.fallbackUrl !== this.config.harnessUrl
+        ? [{ url: this.config.fallbackUrl, token: this.config.fallbackToken, route: '343-harness-loopback-fallback' }]
+        : []),
+    ];
+    let res; let body; let usedRoute; let primaryError = null;
+    for (const attempt of attempts) {
+      try {
+        res = await this.fetchFn(`${attempt.url}/v1/chat/completions`, {
+          method: 'POST',
+          signal: AbortSignal.timeout(this.config.budget.timeoutMs),
+          headers: {
+            'content-type': 'application/json',
+            'x-harness-client': 'corebump-reactive-operator',
+            'x-harness-user': principal.display ?? 'oz',
+            'x-harness-routing': 'cloud-first',
+            ...(attempt.token ? { authorization: `Bearer ${attempt.token}` } : {}),
+          },
+          body: JSON.stringify({
+            model: this.config.model,
+            messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+            max_tokens: this.config.budget.maxTokensPerCall, temperature: 0.2,
+          }),
+        });
+      } catch (e) {
+        primaryError = `343 harness unavailable at ${attempt.url}: ${e.message}`;
+        continue;
+      }
+      body = await res.json().catch(() => ({}));
+      if (res.ok) { usedRoute = attempt.route; break; }
+      primaryError = `343 harness refused operator call: ${body?.error?.message ?? res.status}`;
+      // auth/scope refusal is config truth, never masked by fallback
+      if (res.status === 401 || res.status === 403) break;
     }
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      throw opError('harness-error',
-        `343 harness refused operator call: ${body?.error?.message ?? res.status}`, 502);
-    }
+    if (!usedRoute) throw opError('harness-unavailable', primaryError, 503);
     const text = body.choices?.[0]?.message?.content ?? '';
     return {
-      kind: 'corebump.reactive-operator-decision', route: '343-harness',
+      kind: 'corebump.reactive-operator-decision', route: usedRoute,
+      fallbackUsed: usedRoute !== '343-harness-api',
       model: body.model ?? this.config.model,
       provider: res.headers?.get?.('x-harness-provider') ?? null,
       usage: body.usage ?? null, budget,
