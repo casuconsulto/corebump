@@ -20,7 +20,8 @@ import { readAtlasEntryLive } from './atlas.js';
 
 export const CONSOLE_VIEWS = Object.freeze(['play', 'console']);
 export const DEVTOOLS_ANCHORS = Object.freeze(['bottom', 'right', 'left', 'undocked']);
-export const DEVTOOLS_TABS = Object.freeze(['console', 'registry', 'watch', 'trace', 'atlas', 'analyzer']);
+export const DEVTOOLS_TABS = Object.freeze(['atlas', 'console', 'watch', 'machine', 'registry', 'trace', 'analyzer']);
+export const DEVTOOLS_FLOORS_REM = Object.freeze({ side: 30, bottom: 15, phone: 14 });
 export const DEVTOOLS_SHEETS = Object.freeze(['peek', 'half', 'full']);
 export const DEVTOOLS_PREFS_KEY = 'corebump.devtools.prefs.v1';
 
@@ -32,10 +33,23 @@ const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fa
 
 export const DEVTOOLS_SHEET_HEIGHTS = Object.freeze({ peek: 28, half: 55, full: 92 });
 
+export function normalizeTabOrder(raw) {
+  const seen = new Set();
+  const order = [];
+  for (const tab of Array.isArray(raw) ? raw : []) {
+    if (DEVTOOLS_TABS.includes(tab) && !seen.has(tab)) { seen.add(tab); order.push(tab); }
+  }
+  for (const tab of DEVTOOLS_TABS) if (!seen.has(tab)) order.push(tab);
+  return order;
+}
+
 export function normalizeDevtoolsPrefs(raw = {}) {
   const source = raw && typeof raw === 'object' ? raw : {};
   const sheet = pick(source.sheet, DEVTOOLS_SHEETS, 'half');
   return {
+    tabOrder: normalizeTabOrder(source.tabOrder),
+    undockWidth: clamp(source.undockWidth, 360, 2400, 720),
+    undockHeight: clamp(source.undockHeight, 320, 1800, 640),
     anchor: pick(source.anchor, DEVTOOLS_ANCHORS, 'bottom'),
     tab: pick(source.tab, DEVTOOLS_TABS, 'console'),
     heightPct: clamp(source.heightPct, 20, 90, 45),
@@ -68,8 +82,44 @@ export function isPhoneDevtools({ width = 1024, coarsePointer = false } = {}) {
   return width <= 640 || (coarsePointer && width <= 820);
 }
 
-export function defaultDevtoolsTab({ phone = false, remembered = 'console' } = {}) {
-  return phone ? 'registry' : pick(remembered, DEVTOOLS_TABS, 'console');
+export function defaultDevtoolsTab({ phone = false, remembered = null, hasAtlasPack = false } = {}) {
+  if (phone) return 'registry';
+  if (remembered) return pick(remembered, DEVTOOLS_TABS, hasAtlasPack ? 'atlas' : 'machine');
+  return hasAtlasPack ? 'atlas' : 'machine';
+}
+
+// tab overflow (desktop): one row, never wrap. tabs that do not
+// fit go to an overflow menu; the active tab is always visible,
+// swapping with the last visible tab when needed. phone scrolls
+// horizontally instead: everything visible, no menu.
+export function devtoolsTabOverflow({ order = DEVTOOLS_TABS, active = 'atlas', availableWidth = 0, tabWidths = {}, phone = false, menuWidth = 72 } = {}) {
+  const tabs = normalizeTabOrder(order);
+  if (phone || !(availableWidth > 0)) return { visible: tabs, hidden: [], menu: false, scroll: Boolean(phone) };
+  const widthOf = (tab) => Number(tabWidths[tab]) > 0 ? Number(tabWidths[tab]) : 112;
+  const total = tabs.reduce((sum, tab) => sum + widthOf(tab), 0);
+  if (total <= availableWidth) return { visible: tabs, hidden: [], menu: false, scroll: false };
+  const visible = [];
+  let used = menuWidth;
+  for (const tab of tabs) {
+    if (used + widthOf(tab) <= availableWidth) { visible.push(tab); used += widthOf(tab); }
+  }
+  if (!visible.length) visible.push(tabs[0]);
+  if (!visible.includes(active) && tabs.includes(active)) visible[visible.length - 1] = active;
+  const hidden = tabs.filter((tab) => !visible.includes(tab));
+  return { visible, hidden, menu: hidden.length > 0, scroll: false };
+}
+
+export function devtoolsFloor(placement, { viewportWidth = 0, viewportHeight = 0, remPx = 16 } = {}) {
+  if (placement === 'right' || placement === 'left') {
+    const floorPx = DEVTOOLS_FLOORS_REM.side * remPx;
+    return { minRem: DEVTOOLS_FLOORS_REM.side, minPx: floorPx, overlay: viewportWidth > 0 && floorPx > viewportWidth * 0.92 };
+  }
+  if (placement === 'sheet') {
+    const floorPx = DEVTOOLS_FLOORS_REM.phone * remPx;
+    return { minRem: DEVTOOLS_FLOORS_REM.phone, minPx: floorPx, overlay: true };
+  }
+  const floorPx = DEVTOOLS_FLOORS_REM.bottom * remPx;
+  return { minRem: DEVTOOLS_FLOORS_REM.bottom, minPx: floorPx, overlay: viewportHeight > 0 && floorPx > viewportHeight * 0.6 };
 }
 
 export function createConsoleSurfaceState(initialPrefs = {}) {
@@ -82,6 +132,7 @@ export function createConsoleSurfaceState(initialPrefs = {}) {
     get drawerOpen() { return drawerOpen; },
     get anchor() { return prefs.anchor; },
     get tab() { return prefs.tab; },
+    get tabOrder() { return [...prefs.tabOrder]; },
     get phone() { return phone; },
     get prefs() { return { ...prefs }; },
     get placement() {
@@ -111,6 +162,18 @@ export function createConsoleSurfaceState(initialPrefs = {}) {
     cycleAnchor() {
       const next = DEVTOOLS_ANCHORS[(DEVTOOLS_ANCHORS.indexOf(prefs.anchor) + 1) % DEVTOOLS_ANCHORS.length];
       return state.setAnchor(next);
+    },
+    reorderTab(tab, beforeTab = null) {
+      if (!DEVTOOLS_TABS.includes(tab)) return state.snapshot();
+      const order = prefs.tabOrder.filter((entry) => entry !== tab);
+      const at = beforeTab ? order.indexOf(beforeTab) : -1;
+      if (at >= 0) order.splice(at, 0, tab); else order.push(tab);
+      prefs = { ...prefs, tabOrder: order };
+      return state.snapshot();
+    },
+    setUndockSize(width, height) {
+      prefs = { ...prefs, undockWidth: clamp(width, 360, 2400, prefs.undockWidth), undockHeight: clamp(height, 320, 1800, prefs.undockHeight) };
+      return state.snapshot();
     },
     setTab(tab) {
       prefs = { ...prefs, tab: pick(tab, DEVTOOLS_TABS, prefs.tab) };
@@ -158,7 +221,8 @@ export function createConsoleSurfaceState(initialPrefs = {}) {
         view, drawerOpen, placement: state.placement,
         anchor: prefs.anchor, tab: prefs.tab, phone,
         heightPct: prefs.heightPct, widthPct: prefs.widthPct, sheet: prefs.sheet,
-        sheetHeightPct: prefs.sheetHeightPct,
+        sheetHeightPct: prefs.sheetHeightPct, tabOrder: [...prefs.tabOrder],
+        undockWidth: prefs.undockWidth, undockHeight: prefs.undockHeight,
       };
     },
   };
@@ -229,7 +293,7 @@ export function formatTraceEvent(event) {
 // inline promote row.
 export function consolePanels(session, { traceLimit = 50, stateHash = null } = {}) {
   if (!session) {
-    return { watch: [], breakpoints: [], actions: [], trace: [], registry: [], atlas: [], pokes: [], summary: devtoolsSummary(null) };
+    return { watch: [], breakpoints: [], actions: [], trace: [], registry: [], atlas: [], machine: [], pokes: [], summary: devtoolsSummary(null) };
   }
   const watch = [
     { label: 'quantum', detail: String(session.quantum()), snippet: 'machine.quantum' },
@@ -255,7 +319,6 @@ export function consolePanels(session, { traceLimit = 50, stateHash = null } = {
         prefillOnly: true,
         selectValue: true,
       };
-      watch.push(row);
       atlas.push(row);
     }
   }
@@ -298,9 +361,55 @@ export function consolePanels(session, { traceLimit = 50, stateHash = null } = {
       kind: event.type, quantum: event.quantum, source: event.source,
       snippet: `machine.trace({ types: ['${event.type}'] })`,
     }));
-  const panels = { watch, breakpoints, actions, trace, registry: [], atlas, pokes };
+  const machine = machinePanelRows(session, atlas);
+  const panels = { watch, breakpoints, actions, trace, registry: [], atlas, machine, pokes };
   panels.summary = devtoolsSummary(session, panels);
   return panels;
+}
+
+// machine panel: state-tree sections registers / memory regions /
+// atlas pointers / input / session, generic over core state shape.
+export function machinePanelRows(session, atlasRows = []) {
+  if (!session) return [];
+  const rows = [];
+  const state = session.runtime.getState?.() ?? {};
+  const group = (label, detail) => rows.push({ label, detail, group: true, snippet: null });
+  group('▦ registers', 'live cpu/register state');
+  const registerSource = state.registers ?? state.cpu ?? state;
+  let registerCount = 0;
+  for (const [key, value] of Object.entries(registerSource ?? {})) {
+    if (typeof value === 'number' || typeof value === 'bigint') {
+      rows.push({ label: key, detail: String(value), snippet: `machine.state` });
+      registerCount += 1;
+      if (registerCount >= 24) break;
+    }
+  }
+  if (!registerCount) rows.push({ label: 'registers', detail: 'no scalar registers exposed; inspect machine.state', snippet: 'machine.state' });
+  group('▦ memory regions', 'named state regions, sizes only');
+  let regionCount = 0;
+  for (const [key, value] of Object.entries(state ?? {})) {
+    const size = ArrayBuffer.isView(value) ? value.length
+      : Array.isArray(value) ? value.length
+      : typeof value === 'string' && value.length > 64 ? value.length : null;
+    if (size !== null) {
+      rows.push({ label: key, detail: `${size} entries/bytes`, snippet: 'machine.state' });
+      regionCount += 1;
+      if (regionCount >= 24) break;
+    }
+  }
+  if (!regionCount) rows.push({ label: 'memory', detail: 'no named regions exposed', snippet: 'machine.state' });
+  group('◎ atlas pointers', session.atlasPack ? session.atlasPack.id : '○ no atlas pack for this rom');
+  if (atlasRows.length) rows.push(...atlasRows);
+  else rows.push({ label: 'atlas', detail: '○ no pack — machine state is the inspection surface', snippet: null });
+  group('🎮 input', 'declared input ports');
+  const ports = session.runtime.descriptor?.inputPorts ?? session.runtime.assembly?.inputPorts ?? [];
+  if (Array.isArray(ports) && ports.length) {
+    for (const port of ports.slice(0, 8)) rows.push({ label: String(port.id ?? port), detail: String(port.kind ?? 'input port'), snippet: "machine.press('up', 3)" });
+  } else rows.push({ label: 'input', detail: 'press via repl or stage keys', snippet: "machine.press('up', 3)" });
+  group('▦ session', 'tool session');
+  rows.push(...devtoolsSummary(session, { atlas: atlasRows, pokes: [], trace: [] }));
+  rows.push({ label: 'break at q+600', detail: 'pause-and-surface breakpoint', snippet: "breakpoint(pred.session('quantum').gte(machine.quantum + 600))" });
+  return rows;
 }
 
 // ---- devtools scaffolding (oz 2027-01-01 20:51) -------------------
@@ -485,9 +594,11 @@ export function devtoolsSessionSyncAction({ runtime = null, toolSession = null, 
   return 'ok';
 }
 
-export function devtoolsStatusText(session, { system = 'unknown system', stateHash = '' } = {}) {
+export function devtoolsStatusText(session, { system = 'unknown system', stateHash = '', mediaHash = '', atlasHeadline = '' } = {}) {
   if (!session) return '○ no rom loaded — load one in play, panels light up here.';
-  return `${session.paused ? '■ paused' : '▶ running'} · q${session.quantum()} · ${system} · ${session.bindings.size} bindings · hash ${String(stateHash).slice(0, 12)}`;
+  const media = mediaHash || session.runtime.romHash || '';
+  const headline = atlasHeadline ? ` · ◎ ${atlasHeadline}` : (session.atlasPack ? ` · ◎ ${session.atlasPack.id}` : ' · ○ no atlas pack');
+  return `${session.paused ? '■ paused' : '▶ running'} · q${session.quantum()} · ${system} · media ${String(media).slice(0, 12)} · ${session.bindings.size} bindings · hash ${String(stateHash).slice(0, 12)}${headline}`;
 }
 
 export function devtoolsSummary(session, panels = null) {

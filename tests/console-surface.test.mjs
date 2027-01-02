@@ -71,7 +71,13 @@ test('console panels: watch, breakpoints, actions, trace from live session', () 
   const watchLabels = panels.watch.map((row) => row.label);
   assert.ok(watchLabels.includes('quantum'));
   assert.ok(watchLabels.includes('state hash'));
-  assert.ok(watchLabels.some((label) => label.includes('sprite x')));
+  assert.ok(!watchLabels.some((label) => label.includes('sprite x')), 'watch curated, atlas rows not duplicated');
+  assert.ok(panels.atlas.some((row) => row.label.includes('sprite x')));
+  assert.ok(panels.machine.some((row) => row.group && /registers/.test(row.label)));
+  assert.ok(panels.machine.some((row) => row.group && /memory regions/.test(row.label)));
+  assert.ok(panels.machine.some((row) => row.group && /atlas pointers/.test(row.label)));
+  assert.ok(panels.machine.some((row) => row.group && /input/.test(row.label)));
+  assert.ok(panels.machine.some((row) => row.group && /session/.test(row.label)));
   assert.ok(panels.watch.every((row) => row.snippet));
 
   assert.ok(panels.breakpoints.some((row) => row.label === 'q3 break'));
@@ -101,8 +107,8 @@ test('console panels: watch, breakpoints, actions, trace from live session', () 
 test('console panels: no session is empty panels, trace format is labeled', () => {
   const empty = consolePanels(null);
   assert.deepEqual(
-    [empty.watch, empty.breakpoints, empty.actions, empty.trace, empty.registry, empty.atlas, empty.pokes],
-    [[], [], [], [], [], [], []],
+    [empty.watch, empty.breakpoints, empty.actions, empty.trace, empty.registry, empty.atlas, empty.machine, empty.pokes],
+    [[], [], [], [], [], [], [], []],
   );
   assert.match(empty.summary[0].detail, /no rom loaded/);
   assert.equal(
@@ -129,7 +135,7 @@ test('devtools session sync: loaded runtime never reads as no rom', () => {
   assert.match(devtoolsStatusText(null), /no rom loaded/);
   session.step({});
   const status = devtoolsStatusText(session, { system: 'chip-8', stateHash: runtime.stateHash() });
-  assert.match(status, /▶ running · q1 · chip-8 · 0 bindings · hash [0-9a-f]{12}/);
+  assert.match(status, /▶ running · q1 · chip-8 · media [0-9a-f]{12} · 0 bindings · hash [0-9a-f]{12} · ◎/);
   assert.doesNotMatch(status, /no rom/);
 });
 
@@ -139,7 +145,7 @@ test('devtools anchors: bottom default, right/left/undocked switchable, remember
     loadDevtoolsPrefs, saveDevtoolsPrefs, parseDevtoolsPrefs,
   } = await import('../src/console-surface.js');
   assert.deepEqual([...DEVTOOLS_ANCHORS], ['bottom', 'right', 'left', 'undocked']);
-  assert.deepEqual([...DEVTOOLS_TABS], ['console', 'registry', 'watch', 'trace', 'atlas', 'analyzer']);
+  assert.deepEqual([...DEVTOOLS_TABS], ['atlas', 'console', 'watch', 'machine', 'registry', 'trace', 'analyzer']);
   const state = create();
   assert.equal(state.snapshot().anchor, 'bottom');
   assert.equal(state.openDrawer().placement, 'drawer');
@@ -276,4 +282,46 @@ test('devtools scaffolding: history, completion, inspection, grouping, filter, s
   assert.ok(panels.atlas.every((row) => row.kind === 'atlas' && row.id));
   assert.ok(panels.atlas.every((row) => row.prefillOnly === true && row.selectValue === true));
   assert.ok(panels.atlas.every((row) => /edit poke value/.test(row.detail)));
+});
+
+
+test('devtools workspace: overflow menu, reorder persists, floors, default tab', async () => {
+  const {
+    DEVTOOLS_FLOORS_REM, createConsoleSurfaceState: create, defaultDevtoolsTab,
+    devtoolsFloor, devtoolsTabOverflow, loadDevtoolsPrefs, saveDevtoolsPrefs,
+  } = await import('../src/console-surface.js');
+  // side minimum width: tabs overflow to menu, never wrap, active visible
+  const widths = Object.fromEntries(['atlas','console','watch','machine','registry','trace','analyzer'].map((t) => [t, 112]));
+  const overflow = devtoolsTabOverflow({ active: 'analyzer', availableWidth: 480, tabWidths: widths });
+  assert.equal(overflow.menu, true);
+  assert.ok(overflow.visible.includes('analyzer'), 'active tab remains visible');
+  assert.deepEqual([...overflow.visible, ...overflow.hidden].sort(), Object.keys(widths).sort());
+  const wide = devtoolsTabOverflow({ active: 'atlas', availableWidth: 2000, tabWidths: widths });
+  assert.equal(wide.menu, false);
+  assert.equal(wide.hidden.length, 0);
+  // mobile scrolls horizontally, no menu
+  const mobile = devtoolsTabOverflow({ active: 'atlas', availableWidth: 320, tabWidths: widths, phone: true });
+  assert.equal(mobile.scroll, true);
+  assert.equal(mobile.menu, false);
+  assert.equal(mobile.visible.length, 7);
+  // reorder persists across reload via prefs
+  const state = create();
+  state.reorderTab('analyzer', 'atlas');
+  state.setUndockSize(900, 700);
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  saveDevtoolsPrefs(storage, state.prefs);
+  const restored = create(loadDevtoolsPrefs(storage));
+  assert.equal(restored.snapshot().tabOrder[0], 'analyzer');
+  assert.deepEqual([restored.snapshot().undockWidth, restored.snapshot().undockHeight], [900, 700]);
+  // floors + overlay instead of crunch
+  assert.deepEqual({ ...DEVTOOLS_FLOORS_REM }, { side: 30, bottom: 15, phone: 14 });
+  assert.equal(devtoolsFloor('right', { viewportWidth: 1440 }).overlay, false);
+  assert.equal(devtoolsFloor('right', { viewportWidth: 480 }).overlay, true);
+  assert.equal(devtoolsFloor('drawer', { viewportHeight: 900 }).minRem, 15);
+  assert.equal(devtoolsFloor('sheet', {}).minRem, 14);
+  // default tab follows pack presence; phone registry-first
+  assert.equal(defaultDevtoolsTab({ hasAtlasPack: true }), 'atlas');
+  assert.equal(defaultDevtoolsTab({ hasAtlasPack: false }), 'machine');
+  assert.equal(defaultDevtoolsTab({ phone: true, hasAtlasPack: true }), 'registry');
 });

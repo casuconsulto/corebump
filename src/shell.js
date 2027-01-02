@@ -32,7 +32,7 @@ import { base64ToBytes, bytesToBase64, sha256Hex } from './hash.js';
 import { Runtime } from './runtime.js';
 import { ToolSession, createDevConsole } from './tools.js';
 import { createIndexedDbTraceArchive } from './trace-archive.js';
-import { DEVTOOLS_ANCHORS, DEVTOOLS_TABS, completeReplInput, consolePanels, coreShouldRun, createConsoleSurfaceState, createReplHistory, devtoolsResizePct, devtoolsSessionSyncAction, devtoolsStatusText, filterPanelRows, groupRegistryRows, inspectValue, isPhoneDevtools, loadDevtoolsPrefs, replCompletionCandidates, saveDevtoolsPrefs } from './console-surface.js';
+import { DEVTOOLS_ANCHORS, DEVTOOLS_TABS, completeReplInput, consolePanels, coreShouldRun, createConsoleSurfaceState, createReplHistory, devtoolsResizePct, defaultDevtoolsTab, devtoolsSessionSyncAction, devtoolsStatusText, devtoolsTabOverflow, filterPanelRows, groupRegistryRows, inspectValue, isPhoneDevtools, loadDevtoolsPrefs, replCompletionCandidates, saveDevtoolsPrefs } from './console-surface.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
 import { GAMEBOY_COLOR_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-color-fixture-rom.js';
@@ -489,8 +489,8 @@ const DEVTOOLS_STYLE_TEXT = `
 .corebump-devtools-anchors button, .corebump-devtools-actions button { flex: 0 1 auto; }
 .corebump-console-input { flex: 1 1 12rem; min-width: min(10rem, 100%); }
 .corebump-devtools-heading { margin: 0.2rem 0; font-size: 1rem; letter-spacing: 0.02em; }
-.corebump-devtools-status { margin: 0.2rem 0 0.5rem; padding: 0.35rem 0.5rem; border: 1px solid currentColor; border-left-width: 4px; overflow-wrap: anywhere; }
-.corebump-devtools-tabs { position: sticky; top: 0; z-index: 2; background: rgba(16,20,24,0.97); padding: 0.35rem 0; border-bottom: 1px solid currentColor; }
+.corebump-devtools-status { position: sticky; top: 0; z-index: 3; background: rgba(16,20,24,0.97); margin: 0.2rem 0 0.5rem; padding: 0.35rem 0.5rem; border: 1px solid currentColor; border-left-width: 4px; overflow-wrap: anywhere; }
+.corebump-devtools-tabs { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; position: sticky; top: 2.2rem; z-index: 2; background: rgba(16,20,24,0.97); padding: 0.35rem 0; border-bottom: 1px solid currentColor; }
 .corebump-devtools-tabs button, .corebump-devtools-anchors button, .corebump-chip { min-height: 2.2rem; padding: 0.3rem 0.55rem; border: 1px solid currentColor; background: transparent; color: inherit; font: inherit; }
 .corebump-devtools-tabs button[aria-selected="true"] { border-width: 2px; text-decoration: underline; text-underline-offset: 3px; }
 .corebump-devtools button:focus-visible, .corebump-devtools input:focus-visible, .corebump-devtools summary:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
@@ -864,12 +864,12 @@ export function createShell(root, options = {}) {
   stage.append(drawerHost);
   const rightParts = devtoolsHost('corebump-devtools-right', {
     position: 'fixed', top: '0', right: '0', bottom: '0', borderLeft: '2px solid #e8f0e8',
-    minWidth: 'min(21rem, 92vw)', maxWidth: '92vw',
+    minWidth: 'min(30rem, 92vw)', maxWidth: '92vw',
   }, 'right', 'vertical');
   const rightHost = rightParts.host;
   const leftParts = devtoolsHost('corebump-devtools-left', {
     position: 'fixed', top: '0', left: '0', bottom: '0', borderRight: '2px solid #e8f0e8',
-    minWidth: 'min(21rem, 92vw)', maxWidth: '92vw',
+    minWidth: 'min(30rem, 92vw)', maxWidth: '92vw',
   }, 'left', 'vertical');
   const leftHost = leftParts.host;
   const sheetParts = devtoolsHost('corebump-devtools-sheet', {
@@ -911,19 +911,35 @@ export function createShell(root, options = {}) {
   devtoolsTabBar.setAttribute('role', 'tablist');
   devtoolsTabBar.setAttribute('aria-label', 'devtools tabs');
   devtoolsTabBar.style.display = 'flex';
-  devtoolsTabBar.style.flexWrap = 'wrap';
+  devtoolsTabBar.style.flexWrap = 'nowrap';
+  devtoolsTabBar.style.overflowX = 'auto';
   devtoolsTabBar.style.gap = '0.35rem';
   const devtoolsTabButtons = {};
   const devtoolsTabCounts = {};
   const tabLabels = {
-    console: '>_ console', registry: '⌘ registry', watch: '◉ watch',
-    trace: '≡ trace', atlas: '◎ atlas', analyzer: '⌕ analyzer',
+    atlas: '◎ atlas', console: '>_ console', watch: '◉ watch', machine: '▦ machine',
+    registry: '⌘ registry', trace: '≡ trace', analyzer: '⌕ analyzer',
   };
   for (const tab of DEVTOOLS_TABS) {
     const button = shellElement('button', null, tabLabels[tab]);
     button.type = 'button';
     button.setAttribute('role', 'tab');
     button.dataset.tab = tab;
+    button.draggable = true;
+    button.title = 'drag to reorder tabs';
+    button.addEventListener('dragstart', (event) => {
+      event.dataTransfer?.setData('text/plain', tab);
+      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+    });
+    button.addEventListener('dragover', (event) => event.preventDefault());
+    button.addEventListener('drop', (event) => {
+      event.preventDefault();
+      const dragged = event.dataTransfer?.getData('text/plain');
+      if (dragged && dragged !== tab) {
+        consoleSurfaceState.reorderTab(dragged, tab);
+        renderConsolePlacement();
+      }
+    });
     button.addEventListener('click', () => {
       consoleSurfaceState.setTab(tab);
       renderConsolePlacement(tab === 'console');
@@ -932,6 +948,16 @@ export function createShell(root, options = {}) {
     devtoolsTabBar.append(button);
   }
 
+  const devtoolsOverflowButton = shellElement('button', 'corebump-devtools-overflow', '» more tabs');
+  devtoolsOverflowButton.type = 'button';
+  devtoolsOverflowButton.setAttribute('aria-label', 'overflow tabs menu');
+  devtoolsOverflowButton.style.display = 'none';
+  devtoolsTabBar.append(devtoolsOverflowButton);
+  const devtoolsOverflowMenu = shellElement('div', 'corebump-devtools-overflow-menu');
+  devtoolsOverflowMenu.style.display = 'none';
+  devtoolsOverflowButton.addEventListener('click', () => {
+    devtoolsOverflowMenu.style.display = devtoolsOverflowMenu.style.display === 'none' ? 'flex' : 'none';
+  });
   const consoleOutput = shellElement('div', 'corebump-console-output corebump-repl-entries');
   consoleOutput.setAttribute('role', 'log');
   consoleOutput.setAttribute('aria-label', 'console output');
@@ -1022,13 +1048,20 @@ export function createShell(root, options = {}) {
   tracePane.append(traceFilterBar, traceSearch, panelSections.trace.details);
   const atlasPane = shellElement('div', 'corebump-devtools-pane-atlas');
   atlasPane.append(atlasPanel);
+  const machinePane = shellElement('div', 'corebump-devtools-pane-machine');
+  const machineSection = shellElement('details', 'corebump-console-panel corebump-console-panel-machine');
+  machineSection.open = true;
+  const machineSummary = shellElement('summary', null, '▦ machine (0)');
+  const machineList = shellElement('ul', 'corebump-devtools-rows corebump-console-machine');
+  machineSection.append(machineSummary, machineList);
+  machinePane.append(machineSection);
   const analyzerPane = shellElement('div', 'corebump-devtools-pane-analyzer');
   analyzerPane.append(analyzerPanel);
   const devtoolsPanes = {
-    console: consolePane, registry: registryPane, watch: watchPane,
-    trace: tracePane, atlas: atlasPane, analyzer: analyzerPane,
+    atlas: atlasPane, console: consolePane, watch: watchPane, machine: machinePane,
+    registry: registryPane, trace: tracePane, analyzer: analyzerPane,
   };
-  consolePanel.append(devtoolsStyle, consoleHeading, devtoolsStatus, anchorBar, devtoolsTabBar, ...DEVTOOLS_TABS.map((tab) => devtoolsPanes[tab]));
+  consolePanel.append(devtoolsStyle, consoleHeading, devtoolsStatus, anchorBar, devtoolsTabBar, devtoolsOverflowMenu, ...DEVTOOLS_TABS.map((tab) => devtoolsPanes[tab]));
   appendConsoleEntry('hint', 'load a rom, then tap registry chips or quick actions — typing optional. try machine.quantum · machine.state (expandable) · breakpoint(pred.session(\'quantum\').gte(600))');
   const consoleTabNote = shellElement(
     'p', 'corebump-hint',
@@ -1053,7 +1086,8 @@ export function createShell(root, options = {}) {
       return true;
     }
     try {
-      undockedWindow = window.open('', 'corebump-devtools', 'width=720,height=640');
+      const prefs = consoleSurfaceState.prefs;
+      undockedWindow = window.open('', 'corebump-devtools', `width=${prefs.undockWidth},height=${prefs.undockHeight}`);
     } catch { undockedWindow = null; }
     if (!undockedWindow) return false;
     const doc = undockedWindow.document;
@@ -1062,6 +1096,10 @@ export function createShell(root, options = {}) {
     doc.body.style.color = '#e8f0e8';
     doc.body.style.fontFamily = 'monospace';
     doc.body.append(consolePanel);
+    undockedWindow.addEventListener?.('resize', () => {
+      consoleSurfaceState.setUndockSize(undockedWindow.innerWidth, undockedWindow.innerHeight);
+      saveDevtoolsPrefs(storage, consoleSurfaceState.prefs);
+    });
     undockedWindow.addEventListener?.('beforeunload', () => {
       if (consoleSurfaceState.placement === 'undocked') {
         consoleSurfaceState.setAnchor('bottom');
@@ -1108,11 +1146,34 @@ export function createShell(root, options = {}) {
       anchorButtons[anchor].textContent = `${snap.anchor === anchor ? '●' : '○'} ${{ bottom: '⬇ bottom', right: '➡ right', left: '⬅ left', undocked: '⧉ undock' }[anchor]}`;
       anchorButtons[anchor].setAttribute('aria-pressed', String(snap.anchor === anchor));
     }
+    const tabWidths = {};
+    for (const tab of DEVTOOLS_TABS) tabWidths[tab] = devtoolsTabButtons[tab].offsetWidth || 112;
+    const overflow = devtoolsTabOverflow({
+      order: snap.tabOrder, active: snap.tab, phone: snap.phone,
+      availableWidth: devtoolsTabBar.clientWidth || window.innerWidth || 0, tabWidths,
+    });
+    for (const tab of snap.tabOrder) devtoolsTabBar.append(devtoolsTabButtons[tab]);
+    devtoolsTabBar.append(devtoolsOverflowButton);
+    devtoolsOverflowButton.style.display = overflow.menu ? '' : 'none';
+    devtoolsOverflowMenu.textContent = '';
+    for (const tab of overflow.hidden) {
+      const item = shellElement('button', 'corebump-chip', tabLabels[tab]);
+      item.type = 'button';
+      item.addEventListener('click', () => {
+        consoleSurfaceState.setTab(tab);
+        devtoolsOverflowMenu.style.display = 'none';
+        renderConsolePlacement(tab === 'console');
+      });
+      devtoolsOverflowMenu.append(item);
+    }
+    if (!overflow.menu) devtoolsOverflowMenu.style.display = 'none';
     for (const tab of DEVTOOLS_TABS) {
       devtoolsPanes[tab].style.display = snap.tab === tab ? '' : 'none';
+      devtoolsTabButtons[tab].style.display = overflow.visible.includes(tab) ? '' : 'none';
       devtoolsTabButtons[tab].textContent = `${snap.tab === tab ? '●' : '○'} ${tabLabels[tab]}${devtoolsTabCounts[tab] !== undefined ? ` (${devtoolsTabCounts[tab]})` : ''}`;
       devtoolsTabButtons[tab].setAttribute('aria-selected', String(snap.tab === tab));
     }
+    devtoolsTabButtons[snap.tab]?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     consoleHeading.textContent = `devtools — ${placement}${snap.phone && placement === 'sheet' ? ` (${snap.sheet}, registry-first)` : ''} · ${snap.tab}`;
     // move the panel only when the host actually changes:
     // re-appending to the same parent removes + reinserts the
@@ -1973,7 +2034,8 @@ export function createShell(root, options = {}) {
     // can never leave a stale no-rom claim on screen.
     const stateHash = toolSession.runtime.stateHash();
     devtoolsStatus.textContent = devtoolsStatusText(toolSession, {
-      system: descriptor.system, stateHash,
+      system: descriptor.system, stateHash, mediaHash: runtime.romHash,
+      atlasHeadline: toolSession.atlasPack ? `${toolSession.atlasPack.id} ${toolSession.atlasPack.entries.length} entries` : '',
     });
     lastPanelQuantum = toolSession.quantum();
     let panels;
@@ -1985,6 +2047,13 @@ export function createShell(root, options = {}) {
     }
     renderPanelRows('summary', panels.summary, 'no session.');
     renderPanelRows('watch', panels.watch, 'nothing watched yet.');
+    machineList.textContent = '';
+    for (const row of panels.machine) {
+      const item = shellElement('li', row.group ? 'corebump-devtools-group' : null);
+      item.textContent = row.group ? row.label : `${row.label} — ${row.detail}`;
+      machineList.append(item);
+    }
+    machineSummary.textContent = `▦ machine (${panels.machine.length})`;
     renderPanelRows('breakpoints', panels.breakpoints, 'no breakpoints. try: breakpoint(pred.session(\'quantum\').gte(600))');
     renderPanelRows('actions', panels.actions, 'no actions bound. registry chips below insert bind dsl.');
     renderPanelRows('pokes', panels.pokes, 'no pokes yet — poke from watch/atlas, then promote it here.');
@@ -2014,6 +2083,7 @@ export function createShell(root, options = {}) {
     devtoolsTabCounts.watch = panels.watch.length + panels.breakpoints.length + panels.pokes.length;
     devtoolsTabCounts.trace = panels.trace.length;
     devtoolsTabCounts.atlas = panels.atlas.length;
+    devtoolsTabCounts.machine = panels.machine.length;
   }
   const renderRegistryPane = renderConsolePanels;
 
@@ -2031,6 +2101,9 @@ export function createShell(root, options = {}) {
       },
     });
     devConsole = createDevConsole(toolSession);
+    if (!consoleSurfaceState.phone) {
+      consoleSurfaceState.setTab(defaultDevtoolsTab({ hasAtlasPack: Boolean(activeAtlasPack) }));
+    }
     if (render) renderRegistryPane();
   }
 
