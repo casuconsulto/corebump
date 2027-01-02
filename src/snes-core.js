@@ -77,6 +77,13 @@ import {
   encodeSnesState,
 } from './snes-state-schema.js';
 
+// bg layer bit depths per mode: module constant, not rebuilt per
+// layer per scanline (allocation churn in the hottest loop).
+const SNES_BG_DEPTHS = [
+  [2, 2, 2, 2], [4, 4, 2, 0], [4, 4, 0, 0], [8, 4, 0, 0],
+  [8, 2, 0, 0], [4, 2, 0, 0], [4, 0, 0, 0], [8, 0, 0, 0],
+];
+
 export const SNES_CORE_ID = 'corebump.snes';
 export const SNES_CORE_VERSION = '0.1.0';
 export const SNES_QUANTUM_HZ = SNES_MASTER_CLOCK_HZ / SNES_FRAME_MASTER_CYCLES;
@@ -1478,10 +1485,7 @@ export class SnesCore {
   }
 
   bgDepths(mode) {
-    return [
-      [2, 2, 2, 2], [4, 4, 2, 0], [4, 4, 0, 0], [8, 4, 0, 0],
-      [8, 2, 0, 0], [4, 2, 0, 0], [4, 0, 0, 0], [8, 0, 0, 0],
-    ][mode];
+    return SNES_BG_DEPTHS[mode];
   }
 
   tilePixel(charBaseWord, tile, row, column, depth) {

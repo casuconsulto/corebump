@@ -241,6 +241,33 @@ export function planQuanta({
 // events (address-bar/rubber-band) could starve render forever
 // while sim+audio ran. scroll yield is now capped: a frame renders
 // at least every 250ms regardless of scrolling.
+// adaptive perf (oz 2027-01-01 snes phone choppy + fullscreen-exit
+// underruns): a quantum that costs more than its own duration
+// cannot sustain realtime; rendering every quantum then steals
+// from sim+audio. skip more renders as overrun grows, and widen
+// the audio cushion so jitter drains a deeper buffer before a
+// reprime gap. sim+audio production is never skipped.
+export function renderSkipFor({ frameMs = 0, quantumMs = 16.7, onBattery = false } = {}) {
+  if (frameMs > quantumMs * 1.5) return 3;
+  if (onBattery || frameMs > 12) return 2;
+  return 1;
+}
+
+export function audioCushionSeconds({ frameMs = 0, quantumMs = 16.7 } = {}) {
+  if (frameMs > quantumMs * 1.5) return 0.4;
+  if (frameMs > quantumMs) return 0.25;
+  return 0.15;
+}
+
+// checkpoint snapshots are a rewind cache, not session truth: a
+// snes snapshot encode measured ~16ms (step max 80ms with gc) on
+// the vm, every 60 quanta = a periodic stall inside the audio
+// deadline. large-state cores checkpoint every 600 quanta (10s,
+// rewind replays the gap); small cores keep 60.
+export function checkpointIntervalFor(coreId) {
+  return ['corebump.snes', 'corebump.gba'].includes(coreId) ? 600 : 60;
+}
+
 export function shouldRenderFrame({
   stageVisible = true, now = 0, scrollingUntil = 0, lastRenderAt = 0,
   quantaSinceRender = 1, renderSkip = 1, maxStarveMs = 250,
@@ -249,6 +276,21 @@ export function shouldRenderFrame({
   if (quantaSinceRender < renderSkip) return false;
   if (now < scrollingUntil && now - lastRenderAt < maxStarveMs) return false;
   return true;
+}
+
+let bgr555LutCache = null;
+function bgr555Lut() {
+  if (bgr555LutCache) return bgr555LutCache;
+  const lut = new Uint32Array(0x8000);
+  for (let value = 0; value < 0x8000; value += 1) {
+    const expand = (channel) => (channel << 3) | (channel >> 2);
+    lut[value] = 0xff000000
+      | (expand((value >> 10) & 0x1f) << 16)
+      | (expand((value >> 5) & 0x1f) << 8)
+      | expand(value & 0x1f);
+  }
+  bgr555LutCache = lut;
+  return lut;
 }
 
 export function createTouchKeypadState() {
@@ -445,6 +487,8 @@ export function createShell(root, options = {}) {
   let cockpitFps = null;
   let cockpitFrameMs = null;
   let cockpitUpdatedAt = 0;
+  let cockpitHashAt = 0;
+  let cockpitHash = null;
   // perf headroom (oz 2027-01-01 battery-throttled sluggishness):
   // rendering is skippable, simulation + audio never are. stage
   // offscreen (browsing library below) skips canvas work; on
@@ -1007,30 +1051,36 @@ export function createShell(root, options = {}) {
       renderCache.height = height;
     }
     const image = renderCache.image;
-    const rgb888 = frame.video.format === 'rgb888';
-    const bgr555 = frame.video.format === 'bgr555-15bit-per-pixel';
-    for (let index = 0; index < width * height; index += 1) {
-      let red;
-      let green;
-      let blue;
-      if (bgr555) {
-        const value = frame.video.pixels[index] ?? 0;
-        const expand = (channel) => (channel << 3) | (channel >> 2);
-        red = expand(value & 0x1f);
-        green = expand((value >> 5) & 0x1f);
-        blue = expand((value >> 10) & 0x1f);
-      } else if (rgb888) {
-        red = frame.video.pixels[index * 3] ?? 0;
-        green = frame.video.pixels[index * 3 + 1] ?? 0;
-        blue = frame.video.pixels[index * 3 + 2] ?? 0;
-      } else {
-        const shade = frame.video.pixels[index] ?? 0;
-        [red, green, blue] = paletteRgb?.[shade] ?? [shade * 85, shade * 85, shade * 85];
+    // uint32 pixel writes (little-endian rgba): one store per
+    // pixel instead of four, bgr555 through a precomputed lut.
+    // per-pixel closure/destructure cost was phone-visible.
+    if (!renderCache.data32 || renderCache.data32.buffer !== image.data.buffer) {
+      renderCache.data32 = new Uint32Array(image.data.buffer);
+    }
+    const data32 = renderCache.data32;
+    const pixels = frame.video.pixels;
+    const count = width * height;
+    if (frame.video.format === 'bgr555-15bit-per-pixel') {
+      const lut = bgr555Lut();
+      for (let index = 0; index < count; index += 1) {
+        data32[index] = lut[pixels[index] & 0x7fff];
       }
-      image.data[index * 4] = red;
-      image.data[index * 4 + 1] = green;
-      image.data[index * 4 + 2] = blue;
-      image.data[index * 4 + 3] = 255;
+    } else if (frame.video.format === 'rgb888') {
+      for (let index = 0; index < count; index += 1) {
+        const at = index * 3;
+        data32[index] = 0xff000000
+          | ((pixels[at + 2] ?? 0) << 16)
+          | ((pixels[at + 1] ?? 0) << 8)
+          | (pixels[at] ?? 0);
+      }
+    } else {
+      for (let index = 0; index < count; index += 1) {
+        const shade = pixels[index] ?? 0;
+        const rgb = paletteRgb?.[shade];
+        data32[index] = rgb
+          ? 0xff000000 | (rgb[2] << 16) | (rgb[1] << 8) | rgb[0]
+          : 0xff000000 | ((shade * 85) << 16) | ((shade * 85) << 8) | (shade * 85);
+      }
     }
     context2d.putImageData(image, 0, 0);
     lastRenderAt = performance.now();
@@ -1151,11 +1201,18 @@ export function createShell(root, options = {}) {
     const now = performance.now();
     if (!force && now - cockpitUpdatedAt < 250) return;
     cockpitUpdatedAt = now;
+    // stateHash is a full state encode + sha256 (~18ms snes on
+    // the vm): at cockpit's 250ms cadence that alone stalls the
+    // audio deadline periodically. hash refreshes every 2s.
+    if (runtime && now - cockpitHashAt >= 2000) {
+      cockpitHashAt = now;
+      cockpitHash = runtime.stateHash();
+    }
     const rows = cockpitRows({
       running: running && !backgroundGate.backgrounded,
       fps: backgroundGate.backgrounded ? 0 : cockpitFps,
       quantum: runtime?.quantumIndex?.() ?? null,
-      stateHash: runtime ? runtime.stateHash() : null,
+      stateHash: runtime ? cockpitHash : null,
       audioState: audioContext ? audioContext.state : 'off (starts on input)',
       saveDirty,
       frameMs: cockpitFrameMs,
@@ -1223,8 +1280,13 @@ export function createShell(root, options = {}) {
   // cushion instead of firing late buffers back-to-back (tearing);
   // drop audio that is stale beyond the cap rather than playing
   // catch-up; silent frames still advance the timeline.
-  const AUDIO_CUSHION_SECONDS = 0.15;
-  const AUDIO_MAX_AHEAD_SECONDS = 0.3;
+  // cushion widens under sustained overrun (phone snes): deeper
+  // buffer absorbs jitter, reprime gaps get rarer. max-ahead
+  // scales with it so the wider cushion is not read as stale.
+  const audioCushion = () => audioCushionSeconds({
+    frameMs: cockpitFrameMs ?? 0,
+    quantumMs: 1000 / (declaration().quantum.hz || 60),
+  });
   function ensureAudio() {
     if (audioContext || typeof AudioContext === 'undefined') return;
     audioContext = new AudioContext();
@@ -1251,10 +1313,10 @@ export function createShell(root, options = {}) {
     if (nextAudioTime < now + 0.01) {
       // underrun or first frame: re-prime cushion, brief gap over
       // prolonged tearing.
-      nextAudioTime = now + AUDIO_CUSHION_SECONDS;
-    } else if (nextAudioTime > now + AUDIO_MAX_AHEAD_SECONDS) {
+      nextAudioTime = now + audioCushion();
+    } else if (nextAudioTime > now + audioCushion() * 2) {
       // stale backlog (throttle recovery): drop, resync to cushion.
-      nextAudioTime = now + AUDIO_CUSHION_SECONDS;
+      nextAudioTime = now + audioCushion();
       return;
     }
     const buffer = audioContext.createBuffer(channels, frames, frame.audio.sampleRate);
@@ -1350,6 +1412,7 @@ export function createShell(root, options = {}) {
 
   function attachToolSession() {
     toolSession = new ToolSession(runtime, {
+      checkpointInterval: checkpointIntervalFor(descriptor.id),
       atlasPack: descriptor.id === FIXTURE_ATLAS_PACK.coreId ? FIXTURE_ATLAS_PACK : null,
       permissions: ['log.console', 'log.file', 'log.stream'],
       sinks: {
@@ -2023,7 +2086,7 @@ export function createShell(root, options = {}) {
       cockpitFrameMs = performance.now() - frameStart;
       // adaptive: sustained over-budget (battery throttling) skips
       // rendering, never simulation or audio.
-      renderSkip = (onBattery || cockpitFrameMs > 12) ? 2 : 1;
+      renderSkip = renderSkipFor({ frameMs: cockpitFrameMs, quantumMs, onBattery });
       updateCockpit();
     } else {
       accumulator = 0;
@@ -2074,6 +2137,24 @@ export function createShell(root, options = {}) {
     }
     updateCockpit(true);
   }
+  // fullscreen enter/exit (oz 2027-01-01: exit -> underrun every
+  // couple seconds): the transition churns resize/scroll/blur
+  // and the compositor; without a reset the scheduler carries
+  // stale debt + a scroll-yield window + an audio timeline
+  // primed for the old presentation rate. reset all three,
+  // reprime audio, force next frame render.
+  document.addEventListener?.('fullscreenchange', () => {
+    accumulator = 0;
+    lastTimestamp = null;
+    animationFrame.last = null;
+    scrollingUntil = 0;
+    lastRenderAt = 0;
+    quantaSinceRender = renderSkip;
+    nextAudioTime = 0;
+    if (audioContext?.state === 'suspended' && running && !backgroundGate.backgrounded) {
+      audioContext.resume?.();
+    }
+  });
   document.addEventListener?.('visibilitychange', () => {
     if (document.hidden) enterBackground('tab hidden');
     else if (document.hasFocus?.() !== false) exitBackground();
