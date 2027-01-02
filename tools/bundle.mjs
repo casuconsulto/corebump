@@ -72,6 +72,7 @@ export const BUNDLE_FILES = [
   'src/netplay-surface.js',
   'src/trace-archive.js',
   'src/speed-input.js',
+  'src/reactive-machine.js',
   'src/shell.js',
 ];
 
