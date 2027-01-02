@@ -89,11 +89,13 @@ export const GAMEBOY_STATE_SCHEMA = {
     { path: 'wram', type: 'bytes', length: 8192, encoding: 'base64', note: 'echo ram is a mirror, not state' },
     { path: 'oam', type: 'bytes', length: 160, encoding: 'base64' },
     { path: 'hram', type: 'bytes', length: 127, encoding: 'base64' },
-    { path: 'cartridgeRam', type: 'bytes', encoding: 'base64', note: 'length is the declared ram size: 0, 2048, 8192, or 32768' },
-    { path: 'mbc.ramEnabled', type: 'boolean', note: 'canonically false for rom-only' },
-    { path: 'mbc.lowBankBits', type: 'integer', min: 1, max: 31, note: 'never zero; canonically 1 for rom-only' },
+    { path: 'cartridgeRam', type: 'bytes', encoding: 'base64', note: 'length is the declared ram size: 0, 512 (mbc2 internal nibble cells, one nibble per byte, high nibble canonically zero), 2048, 8192, 32768, 65536, or 131072' },
+    { path: 'mbc.ramEnabled', type: 'boolean', note: 'mbc1 union member; canonically false unless controllerKind is MBC1' },
+    { path: 'mbc.lowBankBits', type: 'integer', min: 1, max: 31, note: 'never zero; canonically 1 unless controllerKind is MBC1' },
     { path: 'mbc.highBankBits', type: 'integer', min: 0, max: 3 },
     { path: 'mbc.mode', type: 'integer', min: 0, max: 1 },
+    { path: 'mbc2', type: 'object', note: 'mbc2 union member {ramEnabled, romBank 1-15 stored unmasked}; canonical (disabled, bank 1) unless controllerKind is MBC2; additive, absent in older snapshots decodes canonical. the 512 internal nibble cells are cartridgeRam' },
+    { path: 'mbc5', type: 'object', note: 'mbc5 union member {ramEnabled, romBank 0-511, ramBank, rumble}; canonical unless controllerKind is MBC5; additive, absent in older snapshots decodes canonical' },
     { path: 'mbc3', type: 'object', note: 'mbc3 union member {ramEnabled, romBank 1-127, select, latchArmed, rtc}; canonical unless controllerKind is MBC3; additive, absent in older snapshots decodes canonical. rtc {seconds, minutes, hours, dayLow, dayHigh, latched{seconds,minutes,hours,dayLow,dayHigh}, subSecondDots}; canonical zero on non-timer types' },
     { path: 'io', type: 'object', note: 'stored register fields only; read masks applied on read, unused stored bits canonically zero' },
     { path: 'divider', type: 'integer', min: 0, max: 65535, note: 'full counter, not just div' },
@@ -138,7 +140,8 @@ export const GAMEBOY_STATE_SCHEMA = {
     'f low nibble is zero; ie/if high bits are zero',
     'io stored values carry only their fields; unused bits are zero',
     'inactive serial, timer-overflow, dma, and fault fields are zero',
-    'rom-only mbc fields are ramEnabled false, lowBankBits 1, highBankBits 0, mode 0',
+    'exactly one controller union member is live; the others are canonical (mbc1 ramEnabled false/lowBankBits 1/highBankBits 0/mode 0, mbc2 disabled/bank 1, mbc5 disabled/romBank 1/ramBank 0/rumble false) and a non-canonical member rejects',
+    'mbc2 cartridgeRam cells carry only their low nibble; a nonzero high nibble rejects',
     'non-mbc3 mbc3 fields are canonical (ramEnabled false, romBank 1, select 0, latchArmed false, rtc zero); rtc zero on non-timer mbc3 types; dayHigh carries only bits 0, 6, 7',
     'mode agrees with ly, dot, mode3EndDot, and lcdOn; ly is 0 and mode is 0 while lcd off',
     'channel dacOn agrees with the stored envelope/nr30 registers; an active channel has its dac on and audio power on',
@@ -286,8 +289,75 @@ export function decodeGameboyMbc3(encoded, cartridge) {
   return mbc3;
 }
 
+// mbc2 / mbc5 union members, shared by schema v2 (dmg) and v3
+// (color). additive fields: snapshots written before a member
+// landed carry no such member and decode to the canonical form.
+// the mbc2 internal ram cells themselves are cartridgeRam (512
+// bytes, one nibble per byte, high nibble canonically zero).
+export const GAMEBOY_MBC2_CANONICAL = { ramEnabled: false, romBank: 1 };
+export const GAMEBOY_MBC5_CANONICAL = {
+  ramEnabled: false, romBank: 1, ramBank: 0, rumble: false,
+};
+
+export function encodeGameboyMbc2(mbc2) {
+  return { ramEnabled: mbc2.ramEnabled, romBank: mbc2.romBank };
+}
+
+export function decodeGameboyMbc2(encoded, cartridge) {
+  if (encoded === undefined) return { ...GAMEBOY_MBC2_CANONICAL };
+  const source = encoded ?? {};
+  const mbc2 = {
+    ramEnabled: gameboyRequireBoolean(source.ramEnabled, 'mbc2.ramEnabled'),
+    romBank: gameboyRequireInteger(source.romBank, 1, 15, 'mbc2.romBank'),
+  };
+  const kind = cartridge === null ? null : cartridge.controllerKind;
+  if (kind !== 'MBC2' && (mbc2.ramEnabled || mbc2.romBank !== 1)) {
+    throw new Error('snapshot is not canonical: non-live mbc2 union member is nonzero');
+  }
+  return mbc2;
+}
+
+export function encodeGameboyMbc5(mbc5) {
+  return {
+    ramEnabled: mbc5.ramEnabled,
+    romBank: mbc5.romBank,
+    ramBank: mbc5.ramBank,
+    rumble: mbc5.rumble,
+  };
+}
+
+export function decodeGameboyMbc5(encoded, cartridge) {
+  if (encoded === undefined) return { ...GAMEBOY_MBC5_CANONICAL };
+  const source = encoded ?? {};
+  const mbc5 = {
+    ramEnabled: gameboyRequireBoolean(source.ramEnabled, 'mbc5.ramEnabled'),
+    romBank: gameboyRequireInteger(source.romBank, 0, 511, 'mbc5.romBank'),
+    ramBank: gameboyRequireInteger(source.ramBank, 0, 15, 'mbc5.ramBank'),
+    rumble: gameboyRequireBoolean(source.rumble, 'mbc5.rumble'),
+  };
+  const kind = cartridge === null ? null : cartridge.controllerKind;
+  if (kind !== 'MBC5'
+    && (mbc5.ramEnabled || mbc5.romBank !== 1 || mbc5.ramBank !== 0 || mbc5.rumble)) {
+    throw new Error('snapshot is not canonical: non-live mbc5 union member is nonzero');
+  }
+  if (kind === 'MBC5') {
+    const width = cartridge.rumble ? 7 : 15;
+    if (mbc5.ramBank > width) {
+      throw new Error('snapshot is not canonical: mbc5 ram bank exceeds the type width');
+    }
+    if (!cartridge.rumble && mbc5.rumble) {
+      throw new Error('snapshot is not canonical: rumble state on a non-rumble type');
+    }
+  }
+  return mbc5;
+}
+
 // internal machine state (typed arrays) -> canonical encoded state.
-export function encodeGameboyState(state) {
+// cartridge (or null) selects the live controller union member; the
+// non-live members encode canonically whatever the internal state
+// carries, mirroring the color schema.
+export function encodeGameboyState(state, cartridge = null) {
+  const kind = cartridge === null ? null : cartridge.controllerKind;
   const faulted = state.fault !== null;
   const channel = (entry, index, extra) => ({
     active: entry.active,
@@ -316,13 +386,23 @@ export function encodeGameboyState(state) {
     oam: bytesToBase64(state.oam),
     hram: bytesToBase64(state.hram),
     cartridgeRam: bytesToBase64(state.cartridgeRam),
-    mbc: {
-      ramEnabled: state.mbc.ramEnabled,
-      lowBankBits: state.mbc.lowBankBits,
-      highBankBits: state.mbc.highBankBits,
-      mode: state.mbc.mode,
-    },
-    mbc3: encodeGameboyMbc3(state.mbc3),
+    mbc: kind === 'MBC1'
+      ? {
+        ramEnabled: state.mbc.ramEnabled,
+        lowBankBits: state.mbc.lowBankBits,
+        highBankBits: state.mbc.highBankBits,
+        mode: state.mbc.mode,
+      }
+      : { ramEnabled: false, lowBankBits: 1, highBankBits: 0, mode: 0 },
+    mbc2: encodeGameboyMbc2(
+      kind === 'MBC2' ? state.mbc2 : GAMEBOY_MBC2_CANONICAL,
+    ),
+    mbc5: encodeGameboyMbc5(
+      kind === 'MBC5' ? state.mbc5 : GAMEBOY_MBC5_CANONICAL,
+    ),
+    mbc3: encodeGameboyMbc3(
+      kind === 'MBC3' ? state.mbc3 : GAMEBOY_MBC3_CANONICAL,
+    ),
     io: { ...state.io },
     divider: state.divider,
     tima: state.tima,
@@ -467,11 +547,18 @@ export function decodeGameboyState(encoded, cartridge) {
     highBankBits: gameboyRequireInteger(mbcEncoded.highBankBits, 0, 3, 'mbc.highBankBits'),
     mode: gameboyRequireInteger(mbcEncoded.mode, 0, 1, 'mbc.mode'),
   };
-  if (cartridge !== null && cartridge.type === 0
+  if ((cartridge === null || cartridge.controllerKind !== 'MBC1')
     && (mbc.ramEnabled || mbc.lowBankBits !== 1 || mbc.highBankBits !== 0 || mbc.mode !== 0)) {
-    throw new Error('snapshot is not canonical: rom-only mbc fields are nonzero');
+    throw new Error('snapshot is not canonical: non-live mbc1 union member is nonzero');
   }
+  const mbc2 = decodeGameboyMbc2(encoded.mbc2, cartridge);
+  const mbc5 = decodeGameboyMbc5(encoded.mbc5, cartridge);
   const mbc3 = decodeGameboyMbc3(encoded.mbc3, cartridge);
+  const cartridgeRam = gameboyRequireBytes(encoded.cartridgeRam, ramSize, 'cartridgeRam');
+  if (cartridge !== null && cartridge.controllerKind === 'MBC2'
+    && cartridgeRam.some((byte) => (byte & 0xf0) !== 0)) {
+    throw new Error('snapshot is not canonical: mbc2 internal ram cell carries a nonzero high nibble');
+  }
 
   const timerOverflowPending = gameboyRequireBoolean(
     encoded.timerOverflowPending, 'timerOverflowPending',
@@ -611,8 +698,10 @@ export function decodeGameboyState(encoded, cartridge) {
     wram: gameboyRequireBytes(encoded.wram, 8192, 'wram'),
     oam: gameboyRequireBytes(encoded.oam, 160, 'oam'),
     hram: gameboyRequireBytes(encoded.hram, 127, 'hram'),
-    cartridgeRam: gameboyRequireBytes(encoded.cartridgeRam, ramSize, 'cartridgeRam'),
+    cartridgeRam,
     mbc,
+    mbc2,
+    mbc5,
     mbc3,
     io,
     divider: gameboyRequireInteger(encoded.divider, 0, 65535, 'divider'),

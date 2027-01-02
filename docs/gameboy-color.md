@@ -9,8 +9,10 @@ shell, and manifest machinery with the dmg core. the dmg system is
 the default; its observable behavior, state schema v2, and hashes
 are unchanged (the dmg and link suites pass unmodified apart from
 registry/fixture counts). presentation is descriptor/declaration
-data only: the shell routes `.gbc` to this core and `.gb` to the dmg
-core, renders the declared `bgr555-15bit-per-pixel` frame format
+data only: the shell routes by header first (color-only `0xc0` or
+mbc5 type headers to this core regardless of extension), then by
+extension (`.gbc` here, `.gb` to the dmg core), with sibling
+fallback when the preferred core refuses the image; it renders the declared `bgr555-15bit-per-pixel` frame format
 through its generic format path (5-bit channels expanded to rgb888,
 no color correction), and gained no per-system branches.
 
@@ -26,9 +28,9 @@ the owed coordinator similarity check ship in
 
 | path | what |
 | --- | --- |
-| `src/gameboy-core.js` | family core: dmg system plus color system (machine modes, palettes/attributes, vram/wram banks, double speed, gdma/hdma, mbc5, infrared surface, undocumented registers) |
+| `src/gameboy-core.js` | family core: dmg system plus color system (machine modes, palettes/attributes, vram/wram banks, double speed, gdma/hdma, mbc2, mbc5, infrared surface, undocumented registers) |
 | `src/gameboy-color-state-schema.js` | family state schema v3, machine-readable (`GAMEBOY_COLOR_STATE_SCHEMA`), canonical encode/decode/validate, state hash |
-| `src/cores.js` | sibling descriptor: `.gbc` routing, joypad subset, control surfaces |
+| `src/cores.js` | sibling descriptor, header-first media routing (`routeCoreForMedia`), joypad subset, control surfaces |
 | `src/accuracy.js` | 18-area color accuracy declaration beside dmg |
 | `tools/make-gameboy-color-fixture.mjs` | hand-authored fixture (mbc5+ram+battery, 128kb rom, 128kb ram, cgb-only) and input script |
 | `fixtures/fixture.gbc` | generated fixture; logo area zeroed, not hardware-runnable |
@@ -59,16 +61,19 @@ the owed coordinator similarity check ship in
   (one block per visible line at the declared mode-0 placement,
   cancel read-back, `vbk` redirection between blocks, lcd-off
   arming waits).
-- cartridge: rom-only, mbc1, and mbc3 (with rtc on timer types,
-  deterministic dot-derived clock, persistent ram-plus-clock
-  handshake) carried over in both modes; mbc5 in
-  full (9-bit rom banking including bank 0 in the switchable area,
-  ram banks to 128 kilobytes — the lsdj-shaped synthetic header
-  fixture loads, banks, and round-trips persistence; no lsdj rom),
-  rumble as a recorded boolean output. declared absent by name,
-  rejected at load: mbc2, mbc6, mbc7, huc1,
-  huc3, mmm01, pocket camera, rom-plus-ram, bandai tama5, and
-  unassigned types.
+- cartridge: rom-only, mbc1, mbc2, and mbc3 (with rtc on timer
+  types, deterministic dot-derived clock, persistent
+  ram-plus-clock handshake) carried over in both modes; mbc2
+  (spec amendment 2, both specs) keeps its address-bit-8 decode,
+  512 nibble cells, and 512-byte handshake in compat and cgb mode
+  at either speed, and gdma/hdma window sources read the cells
+  with no dirty side effect; mbc5 in full (9-bit rom banking
+  including bank 0 in the switchable area, ram banks to 128
+  kilobytes — the lsdj-shaped synthetic header fixture loads,
+  banks, and round-trips persistence; no lsdj rom), rumble as a
+  recorded boolean output. declared absent by name, rejected at
+  load: mbc6, mbc7, huc1, huc3, mmm01, pocket camera,
+  rom-plus-ram, bandai tama5, and unassigned types.
 - link cable carried over with the fast serial clock (`sc` bit 1 in
   cgb mode); coupled transfers at mismatched endpoint speeds and
   pair snapshots are tested. infrared is uncoupled: `rp` register

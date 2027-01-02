@@ -94,8 +94,8 @@ test('load matrix: mbc3 types load on dmg and gbc, inconsistent reject named', (
     () => core.loadMedia(ramOnly, { persistentBytes: new Uint8Array(32768) }),
     /exactly 32773 bytes/,
   );
-  const mbc2 = makeGameboyImage({ type: 0x06, code: PARK });
-  assert.throws(() => core.loadMedia(mbc2), /MBC2\+BATTERY.*MBC3/);
+  const mbc6 = makeGameboyImage({ type: 0x20, code: PARK });
+  assert.throws(() => core.loadMedia(mbc6), /MBC6.*MBC5/);
   assert.equal(core.stateHash(), before);
 });
 

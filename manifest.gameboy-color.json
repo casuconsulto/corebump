@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "eedc7f0b5a5fa8ba62f18249c848899185f1297075b0e62ad2072c82924060dd",
+  "contentHash": "26a11fc4ac3c92bdb6e734c33d1d73b0d6363a0a53434bb965998a92e3fd4195",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -25,7 +25,7 @@
         ".gbc",
         ".gb"
       ],
-      "routingNote": "the shell routes .gbc here and .gb to the dmg core by descriptor data; this core itself accepts dmg images and runs them in dmg-compat mode",
+      "routingNote": "the shell routes by header first (0x0143 = 0xc0 or an mbc5 type 0x19-0x1e routes here regardless of extension), then by extension (.gbc here, .gb to the dmg core), with sibling fallback when the preferred core refuses the image; this core itself accepts dmg images and runs them in dmg-compat mode",
       "minSize": 32768,
       "maxSize": 8388608,
       "machineModes": "header 0x0143 exact 0x80 or 0xc0 selects cgb mode, any other value selects dmg-compat mode, decided once at load; on the dmg core 0xc0 is refused by name (color-only) and 0x80 runs as dmg",
@@ -34,6 +34,8 @@
         "0x01 MBC1",
         "0x02 MBC1+RAM",
         "0x03 MBC1+RAM+BATTERY",
+        "0x05 MBC2",
+        "0x06 MBC2+BATTERY",
         "0x0f MBC3+TIMER+BATTERY",
         "0x10 MBC3+TIMER+RAM+BATTERY",
         "0x11 MBC3",
@@ -46,8 +48,8 @@
         "0x1d MBC5+RUMBLE+RAM",
         "0x1e MBC5+RUMBLE+RAM+BATTERY"
       ],
-      "absentCartridgeTypes": "MBC2, MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, rom-plus-ram (0x08/0x09), bandai tama5, and every unassigned type are absent and rejected at load naming the controller",
-      "capabilities": "color palettes (8 bg + 8 obj, palette ram via bcps/bcpd/ocps/ocpd), tile attributes from vram bank 1, double-speed mode (key1 + stop), vram bank 1 (vbk), wram banks 0-7 (svbk), gdma/hdma vram dma, mbc3 with rtc on timer types, mbc5 with 9-bit rom banking and up to 128-kilobyte ram, rumble recorded output on rumble types, link cable carried over with fast serial clock, infrared uncoupled (rp register surface, dark sensor, no peer)",
+      "absentCartridgeTypes": "MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, rom-plus-ram (0x08/0x09), bandai tama5, and every unassigned type are absent and rejected at load naming the controller",
+      "capabilities": "color palettes (8 bg + 8 obj, palette ram via bcps/bcpd/ocps/ocpd), tile attributes from vram bank 1, double-speed mode (key1 + stop), vram bank 1 (vbk), wram banks 0-7 (svbk), gdma/hdma vram dma, mbc2 with internal nibble ram in both machine modes, mbc3 with rtc on timer types, mbc5 with 9-bit rom banking and up to 128-kilobyte ram, rumble recorded output on rumble types, link cable carried over with fast serial clock, infrared uncoupled (rp register surface, dark sensor, no peer)",
       "superGameBoy": "absent; the sgb flag is not interpreted and an sgb-enhanced cartridge runs as its cgb flag dictates",
       "logoVerification": "the logo area is not checked and no logo or boot rom bytes are embedded; execution starts at the declared per-mode post-boot state"
     }
@@ -142,6 +144,11 @@
       },
       {
         "id": "vram-dma",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mbc2",
         "apiVersion": 1,
         "mandatory": false
       },
@@ -247,7 +254,7 @@
   },
   "persistentStorage": {
     "present": true,
-    "handshake": "for cartridges with ram the core exposes the full cartridge ram bytes (including 65536 and 131072 byte mbc5 ram) plus a dirty signal; timer cartridges (mbc3 0x0f/0x10) append a declared 5 clock bytes in select order after the ram bytes, trailer alone when the cartridge has no ram. the shell owns storage and supplies initial bytes of exactly the declared size at load",
+    "handshake": "for cartridges with ram the core exposes the full cartridge ram bytes (including 65536 and 131072 byte mbc5 ram, and the 512-byte one-nibble-per-byte mbc2 internal ram on both mbc2 types) plus a dirty signal; timer cartridges (mbc3 0x0f/0x10) append a declared 5 clock bytes in select order after the ram bytes, trailer alone when the cartridge has no ram. the shell owns storage and supplies initial bytes of exactly the declared size at load",
     "battery": "declared per cartridge in the load result and snapshot header; the byte handshake is identical with or without battery and the shell decides whether bytes survive",
     "snapshotRule": "snapshots carry cartridge ram contents, all banks; restoring does not by itself mark persistent bytes dirty"
   },
@@ -272,7 +279,8 @@
     "paletteHighByte": "bit 7 of odd palette bytes is not stored and reads 0",
     "infrared": "uncoupled: rp register surface real, sensor permanently dark, emitter state recorded; no peer",
     "rumble": "recorded boolean output in state and snapshots; host mapping is a shell choice and never feeds back into execution",
-    "optionalControllers": "MBC2 absent, MBC6 absent, MBC7 absent, HuC1 absent, HuC3 absent, MMM01 absent, pocket camera absent, rom-plus-ram absent, bandai tama5 absent; each rejected at load naming the controller",
+    "optionalControllers": "MBC2 present, MBC3 present, MBC5 present, MBC6 absent, MBC7 absent, HuC1 absent, HuC3 absent, MMM01 absent, pocket camera absent, rom-plus-ram absent, bandai tama5 absent; each absent controller rejected at load naming it",
+    "mbc2": "spec amendment 2 (both specs): machine mode and cpu speed do not change the controller; gdma/hdma sources in the window read 0xf0-or-ed cells or 0xff while disabled with no dirty side effect; compat-mode canonical pins do not pin mbc2 fields",
     "mbc3Rtc": "deterministic quantum-derived clock: rtc seconds tick from emulated dot time (4194304 dots per second at either cpu speed), never wall clock; snapshot carries live + latched registers and sub-second phase; persistent bytes carry live registers only; halt bit freezes ticking; day counter 9-bit with carry flag",
     "mutatorPoke": "poke-memory writes through the ordinary cpu write path at a quantum boundary; poke-register indices 0..7 are a f b c d e h l",
     "linkCable": "capability link-cable version 1 carried over with fast serial clock; coupling is a session property (src/link.js) and adds no input-frame fields",
@@ -399,7 +407,7 @@
       {
         "id": "cartridge",
         "label": "test-verified",
-        "evidence": "tests/gameboy-color-core.test.mjs verifies mbc5 rom banking including bank 0 in the switchable area and the ninth bit (banks 256/511 markers), 128-kilobyte ram across 16 banks with persistence round-trip and dirty signal, rumble bit vs ram bank 8 by type, mbc1, mbc3 (including rtc, tests/gameboy-mbc3.test.mjs), and rom-only carried over in both modes, and named load rejection for mbc2, mbc6, mbc7, huc1, huc3, mmm01, pocket camera, rom-plus-ram, tama5, and unassigned types. rumble is a recorded boolean output with no physical claim.",
+        "evidence": "tests/gameboy-color-core.test.mjs verifies mbc5 rom banking including bank 0 in the switchable area and the ninth bit (banks 256/511 markers), 128-kilobyte ram across 16 banks with persistence round-trip and dirty signal, rumble bit vs ram bank 8 by type, mbc1, mbc3 (including rtc, tests/gameboy-mbc3.test.mjs), and rom-only carried over in both modes, and named load rejection for mbc6, mbc7, huc1, huc3, mmm01, pocket camera, rom-plus-ram, tama5, and unassigned types. tests/gameboy-mbc2.test.mjs verifies mbc2 in compat and cgb modes (identical decode/banking/nibble behavior, gdma window source, snapshot round-trip in both modes, mode-independent load rejections). rumble is a recorded boolean output with no physical claim; mbc2 declared choices cap that claim per spec amendment 2.",
         "knownFailures": [],
         "effectiveLabel": "test-verified"
       },
@@ -508,6 +516,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "57a2dabeda38bb11672de66251277a90bfce7949bbac7fc03379530b75b0c85a"
+    "value": "ca16a244a129d67302f0de8ab9dd55f5e730ad427401e91bfde064612cd11e10"
   }
 }

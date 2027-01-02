@@ -148,43 +148,37 @@ export const GAMEBOY_AUDIO = {
   sampling: 'interval-averaged (box-filtered) channel amplitudes over each 48khz sample interval, interleaved stereo',
 };
 
+// both cores serve the same controller set: rom-only, mbc1, mbc2
+// (internal nibble ram, spec amendment 2), mbc3 (+rtc), and mbc5
+// in full. every other controller is declared absent by name on
+// both cores (mbc6, mbc7, huc1, huc3, mmm01, pocket camera,
+// rom-plus-ram, tama5).
 const GAMEBOY_CARTRIDGE_TYPES = {
   0x00: { name: 'rom-only', kind: 'rom-only', ram: false, battery: false, rumble: false, timer: false },
   0x01: { name: 'MBC1', kind: 'MBC1', ram: false, battery: false, rumble: false, timer: false },
   0x02: { name: 'MBC1+RAM', kind: 'MBC1', ram: true, battery: false, rumble: false, timer: false },
   0x03: { name: 'MBC1+RAM+BATTERY', kind: 'MBC1', ram: true, battery: true, rumble: false, timer: false },
+  0x05: { name: 'MBC2', kind: 'MBC2', ram: true, battery: false, rumble: false, timer: false },
+  0x06: { name: 'MBC2+BATTERY', kind: 'MBC2', ram: true, battery: true, rumble: false, timer: false },
   0x0f: { name: 'MBC3+TIMER+BATTERY', kind: 'MBC3', ram: false, battery: true, rumble: false, timer: true },
   0x10: { name: 'MBC3+TIMER+RAM+BATTERY', kind: 'MBC3', ram: true, battery: true, rumble: false, timer: true },
   0x11: { name: 'MBC3', kind: 'MBC3', ram: false, battery: false, rumble: false, timer: false },
   0x12: { name: 'MBC3+RAM', kind: 'MBC3', ram: true, battery: false, rumble: false, timer: false },
   0x13: { name: 'MBC3+RAM+BATTERY', kind: 'MBC3', ram: true, battery: true, rumble: false, timer: false },
-};
-
-// color core additionally: mbc5 in full. every other controller is
-// declared absent by name on both cores (mbc2, mbc6, mbc7,
-// huc1, huc3, mmm01, pocket camera, rom-plus-ram, tama5).
-const GAMEBOY_COLOR_CARTRIDGE_TYPES = {
-  ...GAMEBOY_CARTRIDGE_TYPES,
-  0x19: { name: 'MBC5', kind: 'MBC5', ram: false, battery: false, rumble: false },
-  0x1a: { name: 'MBC5+RAM', kind: 'MBC5', ram: true, battery: false, rumble: false },
-  0x1b: { name: 'MBC5+RAM+BATTERY', kind: 'MBC5', ram: true, battery: true, rumble: false },
-  0x1c: { name: 'MBC5+RUMBLE', kind: 'MBC5', ram: false, battery: false, rumble: true },
-  0x1d: { name: 'MBC5+RUMBLE+RAM', kind: 'MBC5', ram: true, battery: false, rumble: true },
-  0x1e: { name: 'MBC5+RUMBLE+RAM+BATTERY', kind: 'MBC5', ram: true, battery: true, rumble: true },
+  0x19: { name: 'MBC5', kind: 'MBC5', ram: false, battery: false, rumble: false, timer: false },
+  0x1a: { name: 'MBC5+RAM', kind: 'MBC5', ram: true, battery: false, rumble: false, timer: false },
+  0x1b: { name: 'MBC5+RAM+BATTERY', kind: 'MBC5', ram: true, battery: true, rumble: false, timer: false },
+  0x1c: { name: 'MBC5+RUMBLE', kind: 'MBC5', ram: false, battery: false, rumble: true, timer: false },
+  0x1d: { name: 'MBC5+RUMBLE+RAM', kind: 'MBC5', ram: true, battery: false, rumble: true, timer: false },
+  0x1e: { name: 'MBC5+RUMBLE+RAM+BATTERY', kind: 'MBC5', ram: true, battery: true, rumble: true, timer: false },
 };
 
 // named rejections for controllers outside this slice. naming the
 // controller is required behavior; the core never runs one of these
 // as if it were MBC1 or rom-only.
 const GAMEBOY_UNSUPPORTED_CONTROLLERS = {
-  0x05: 'MBC2', 0x06: 'MBC2+BATTERY',
   0x08: 'ROM+RAM', 0x09: 'ROM+RAM+BATTERY',
   0x0b: 'MMM01', 0x0c: 'MMM01+RAM', 0x0d: 'MMM01+RAM+BATTERY',
-  0x0f: 'MBC3+TIMER+BATTERY', 0x10: 'MBC3+TIMER+RAM+BATTERY',
-  0x11: 'MBC3', 0x12: 'MBC3+RAM', 0x13: 'MBC3+RAM+BATTERY',
-  0x19: 'MBC5', 0x1a: 'MBC5+RAM', 0x1b: 'MBC5+RAM+BATTERY',
-  0x1c: 'MBC5+RUMBLE', 0x1d: 'MBC5+RUMBLE+RAM',
-  0x1e: 'MBC5+RUMBLE+RAM+BATTERY',
   0x20: 'MBC6', 0x22: 'MBC7+SENSOR+RUMBLE+RAM+BATTERY',
   0xfc: 'POCKET CAMERA', 0xfd: 'BANDAI TAMA5',
   0xfe: 'HuC3', 0xff: 'HuC1+RAM+BATTERY',
@@ -220,7 +214,9 @@ function decodeMbc3RtcTrailer(trailer) {
 }
 
 const GAMEBOY_RAM_SIZES = { 0: 0, 1: 2048, 2: 8192, 3: 32768 };
-const GAMEBOY_COLOR_RAM_SIZES = { 0: 0, 1: 2048, 2: 8192, 3: 32768, 5: 65536, 4: 131072 };
+// mbc5 ram sizes reach 128 kilobytes on both cores; other
+// controllers keep the base table (codes 4/5 reject by name).
+const GAMEBOY_MBC5_RAM_SIZES = { 0: 0, 1: 2048, 2: 8192, 3: 32768, 5: 65536, 4: 131072 };
 // grayscale ramp: white, light gray (21,21,21), dark gray (10,10,10),
 // black, as bgr555 values; boot palettes in both color modes.
 const GAMEBOY_COLOR_GRAYSCALE_RAMP = [0x7fff, 0x56b5, 0x294a, 0x0000];
@@ -270,9 +266,11 @@ export function gameboyDeclaration() {
         id: 'gameboy-cartridge-image',
         extensions: ['.gb', '.gbc'],
         minSize: 32768,
-        maxSize: 2097152,
-        supportedCartridgeTypes: ['0x00 rom-only', '0x01 MBC1', '0x02 MBC1+RAM', '0x03 MBC1+RAM+BATTERY', '0x0f MBC3+TIMER+BATTERY', '0x10 MBC3+TIMER+RAM+BATTERY', '0x11 MBC3', '0x12 MBC3+RAM', '0x13 MBC3+RAM+BATTERY'],
-        absentCartridgeTypes: 'MBC2, MBC5, MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, and every other controller are absent and rejected at load with a named reason',
+        maxSize: 8388608,
+        supportedCartridgeTypes: ['0x00 rom-only', '0x01 MBC1', '0x02 MBC1+RAM', '0x03 MBC1+RAM+BATTERY', '0x05 MBC2', '0x06 MBC2+BATTERY', '0x0f MBC3+TIMER+BATTERY', '0x10 MBC3+TIMER+RAM+BATTERY', '0x11 MBC3', '0x12 MBC3+RAM', '0x13 MBC3+RAM+BATTERY', '0x19 MBC5', '0x1a MBC5+RAM', '0x1b MBC5+RAM+BATTERY', '0x1c MBC5+RUMBLE', '0x1d MBC5+RUMBLE+RAM', '0x1e MBC5+RUMBLE+RAM+BATTERY'],
+        absentCartridgeTypes: 'MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, rom-plus-ram (0x08/0x09), bandai tama5, and every other controller are absent and rejected at load with a named reason',
+        mbc2: 'real (spec amendment 2): address-bit-8 register decode across 0x0000-0x3fff, four-bit rom bank (zero selects bank 1, stored unmasked, masked modulo image banks), 512 four-bit internal ram cells mirrored across 0xa000-0xbfff, low-nibble writes and 0xf0-or-ed reads, 512-byte one-nibble-per-byte persistent handshake on both types (battery declared per type); rom codes 0-3 and ram code 0 only',
+        mbc5: 'real on the dmg core: 9-bit rom banking to 8 megabytes (rom codes to 8, bank 0 selectable in the switchable area), ram to 128 kilobytes, rumble recorded output on rumble types',
         colorAndSuperGameBoy: 'absent; a color-only header (0x0143 = 0xc0) is rejected at load, a color-compatible cartridge runs in DMG mode',
         linkCable: 'declared capability link-cable version 1 (docs/gameboy-link-spec.md, docs/link-cable.md); uncoupled, the serial registers behave exactly as the slice 1 unconnected port',
         logoVerification: 'the logo area is not checked and no logo or boot rom bytes are embedded; execution starts at the declared post-boot state',
@@ -304,8 +302,11 @@ export function gameboyDeclaration() {
         { id: 'mutator.poke', apiVersion: 1, mandatory: false },
         { id: 'link-cable', apiVersion: 1, mandatory: false },
         { id: 'core.cooperative-advance', apiVersion: 1, mandatory: false },
+        { id: 'mbc2', apiVersion: 1, mandatory: false },
         { id: 'mbc3', apiVersion: 1, mandatory: false },
         { id: 'mbc3-rtc', apiVersion: 1, mandatory: false },
+        { id: 'mbc5', apiVersion: 1, mandatory: false },
+        { id: 'rumble', apiVersion: 1, mandatory: false },
       ],
       required: [],
     },
@@ -324,7 +325,7 @@ export function gameboyDeclaration() {
     audio: { ...GAMEBOY_AUDIO },
     persistentStorage: {
       present: true,
-      handshake: 'for cartridges with ram the core exposes the full cartridge ram bytes plus a dirty signal; timer cartridges (mbc3 0x0f/0x10) append a declared 5 clock bytes in select order (seconds, minutes, hours, day low, day high) after the ram bytes, and a timer cartridge without ram exposes the trailer alone. the shell owns storage and supplies initial bytes of exactly the declared size at load. rom-only and ram-less non-timer cartridges declare no persistent bytes',
+      handshake: 'for cartridges with ram the core exposes the full cartridge ram bytes (including 65536 and 131072 byte mbc5 ram, and the 512-byte one-nibble-per-byte mbc2 internal ram on both mbc2 types) plus a dirty signal; timer cartridges (mbc3 0x0f/0x10) append a declared 5 clock bytes in select order (seconds, minutes, hours, day low, day high) after the ram bytes, and a timer cartridge without ram exposes the trailer alone. the shell owns storage and supplies initial bytes of exactly the declared size at load. rom-only and ram-less non-timer non-mbc2 cartridges declare no persistent bytes',
       battery: 'declared per cartridge in the load result and snapshot header; the byte handshake is identical with or without battery and the shell decides whether bytes survive',
       snapshotRule: 'snapshots carry cartridge ram contents; restoring does not by itself mark persistent bytes dirty, the first subsequent cpu write does',
     },
@@ -352,6 +353,9 @@ export function gameboyDeclaration() {
       cooperativeAdvance: 'beginQuantum plus advanceQuantum(maxMCycles) advance a quantum in bounded m-cycle slices, pausing with pulseDue at the exact m-cycle a link clock pulse falls due; runQuantum is begin plus unbounded advance and is unchanged for uncoupled play',
       serialClockPhase: 'start-relative declared model: pulses land 512, 1024, ..., 4096 t-cycles after the end of the arming (or clock-switching/takeover) instruction, not aligned to the divider; writing div does not shift an in-flight schedule',
       mbc3Rtc: 'deterministic quantum-derived clock: rtc seconds tick from emulated dot time (4194304 dots per second), never wall clock; snapshot carries live + latched registers and sub-second phase; persistent bytes carry live registers only; halt bit freezes ticking; day counter 9-bit with carry flag',
+      mbc2: 'spec amendment 2 declared choices: enable compares the low nibble only, bank stores the low four bits only, bit-8 decode spans the whole 0x0000-0x3fff range, cells mirror across the full window, nonzero header ram code rejects, power-on cells zero when none supplied; supplied persistent bytes are masked to their low nibble',
+      mbc5: '9-bit rom banking, ram banks to 128 kilobytes, rumble recorded boolean output in state and snapshots; host mapping is a shell choice and never feeds back into execution',
+      optionalControllers: 'MBC2 present, MBC3 present, MBC5 present, MBC6 absent, MBC7 absent, HuC1 absent, HuC3 absent, MMM01 absent, pocket camera absent, rom-plus-ram absent, bandai tama5 absent; each absent controller rejected at load naming it',
     },
     determinism: {
       guaranteed: true,
@@ -371,19 +375,20 @@ export function gameboyColorDeclaration() {
       {
         id: 'gameboy-color-cartridge-image',
         extensions: ['.gbc', '.gb'],
-        routingNote: 'the shell routes .gbc here and .gb to the dmg core by descriptor data; this core itself accepts dmg images and runs them in dmg-compat mode',
+        routingNote: 'the shell routes by header first (0x0143 = 0xc0 or an mbc5 type 0x19-0x1e routes here regardless of extension), then by extension (.gbc here, .gb to the dmg core), with sibling fallback when the preferred core refuses the image; this core itself accepts dmg images and runs them in dmg-compat mode',
         minSize: 32768,
         maxSize: 8388608,
         machineModes: 'header 0x0143 exact 0x80 or 0xc0 selects cgb mode, any other value selects dmg-compat mode, decided once at load; on the dmg core 0xc0 is refused by name (color-only) and 0x80 runs as dmg',
         supportedCartridgeTypes: [
           '0x00 rom-only', '0x01 MBC1', '0x02 MBC1+RAM', '0x03 MBC1+RAM+BATTERY',
+          '0x05 MBC2', '0x06 MBC2+BATTERY',
           '0x0f MBC3+TIMER+BATTERY', '0x10 MBC3+TIMER+RAM+BATTERY',
           '0x11 MBC3', '0x12 MBC3+RAM', '0x13 MBC3+RAM+BATTERY',
           '0x19 MBC5', '0x1a MBC5+RAM', '0x1b MBC5+RAM+BATTERY',
           '0x1c MBC5+RUMBLE', '0x1d MBC5+RUMBLE+RAM', '0x1e MBC5+RUMBLE+RAM+BATTERY',
         ],
-        absentCartridgeTypes: 'MBC2, MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, rom-plus-ram (0x08/0x09), bandai tama5, and every unassigned type are absent and rejected at load naming the controller',
-        capabilities: 'color palettes (8 bg + 8 obj, palette ram via bcps/bcpd/ocps/ocpd), tile attributes from vram bank 1, double-speed mode (key1 + stop), vram bank 1 (vbk), wram banks 0-7 (svbk), gdma/hdma vram dma, mbc3 with rtc on timer types, mbc5 with 9-bit rom banking and up to 128-kilobyte ram, rumble recorded output on rumble types, link cable carried over with fast serial clock, infrared uncoupled (rp register surface, dark sensor, no peer)',
+        absentCartridgeTypes: 'MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, rom-plus-ram (0x08/0x09), bandai tama5, and every unassigned type are absent and rejected at load naming the controller',
+        capabilities: 'color palettes (8 bg + 8 obj, palette ram via bcps/bcpd/ocps/ocpd), tile attributes from vram bank 1, double-speed mode (key1 + stop), vram bank 1 (vbk), wram banks 0-7 (svbk), gdma/hdma vram dma, mbc2 with internal nibble ram in both machine modes, mbc3 with rtc on timer types, mbc5 with 9-bit rom banking and up to 128-kilobyte ram, rumble recorded output on rumble types, link cable carried over with fast serial clock, infrared uncoupled (rp register surface, dark sensor, no peer)',
         superGameBoy: 'absent; the sgb flag is not interpreted and an sgb-enhanced cartridge runs as its cgb flag dictates',
         logoVerification: 'the logo area is not checked and no logo or boot rom bytes are embedded; execution starts at the declared per-mode post-boot state',
       },
@@ -419,6 +424,7 @@ export function gameboyColorDeclaration() {
         { id: 'vram-bank-1', apiVersion: 1, mandatory: false },
         { id: 'wram-banks', apiVersion: 1, mandatory: false },
         { id: 'vram-dma', apiVersion: 1, mandatory: false },
+        { id: 'mbc2', apiVersion: 1, mandatory: false },
         { id: 'mbc3', apiVersion: 1, mandatory: false },
         { id: 'mbc3-rtc', apiVersion: 1, mandatory: false },
         { id: 'mbc5', apiVersion: 1, mandatory: false },
@@ -442,7 +448,7 @@ export function gameboyColorDeclaration() {
     audio: { ...GAMEBOY_AUDIO },
     persistentStorage: {
       present: true,
-      handshake: 'for cartridges with ram the core exposes the full cartridge ram bytes (including 65536 and 131072 byte mbc5 ram) plus a dirty signal; timer cartridges (mbc3 0x0f/0x10) append a declared 5 clock bytes in select order after the ram bytes, trailer alone when the cartridge has no ram. the shell owns storage and supplies initial bytes of exactly the declared size at load',
+      handshake: 'for cartridges with ram the core exposes the full cartridge ram bytes (including 65536 and 131072 byte mbc5 ram, and the 512-byte one-nibble-per-byte mbc2 internal ram on both mbc2 types) plus a dirty signal; timer cartridges (mbc3 0x0f/0x10) append a declared 5 clock bytes in select order after the ram bytes, trailer alone when the cartridge has no ram. the shell owns storage and supplies initial bytes of exactly the declared size at load',
       battery: 'declared per cartridge in the load result and snapshot header; the byte handshake is identical with or without battery and the shell decides whether bytes survive',
       snapshotRule: 'snapshots carry cartridge ram contents, all banks; restoring does not by itself mark persistent bytes dirty',
     },
@@ -466,7 +472,8 @@ export function gameboyColorDeclaration() {
       paletteHighByte: 'bit 7 of odd palette bytes is not stored and reads 0',
       infrared: 'uncoupled: rp register surface real, sensor permanently dark, emitter state recorded; no peer',
       rumble: 'recorded boolean output in state and snapshots; host mapping is a shell choice and never feeds back into execution',
-      optionalControllers: 'MBC2 absent, MBC6 absent, MBC7 absent, HuC1 absent, HuC3 absent, MMM01 absent, pocket camera absent, rom-plus-ram absent, bandai tama5 absent; each rejected at load naming the controller',
+      optionalControllers: 'MBC2 present, MBC3 present, MBC5 present, MBC6 absent, MBC7 absent, HuC1 absent, HuC3 absent, MMM01 absent, pocket camera absent, rom-plus-ram absent, bandai tama5 absent; each absent controller rejected at load naming it',
+      mbc2: 'spec amendment 2 (both specs): machine mode and cpu speed do not change the controller; gdma/hdma sources in the window read 0xf0-or-ed cells or 0xff while disabled with no dirty side effect; compat-mode canonical pins do not pin mbc2 fields',
       mbc3Rtc: 'deterministic quantum-derived clock: rtc seconds tick from emulated dot time (4194304 dots per second at either cpu speed), never wall clock; snapshot carries live + latched registers and sub-second phase; persistent bytes carry live registers only; halt bit freezes ticking; day counter 9-bit with carry flag',
       mutatorPoke: 'poke-memory writes through the ordinary cpu write path at a quantum boundary; poke-register indices 0..7 are a f b c d e h l',
       linkCable: 'capability link-cable version 1 carried over with fast serial clock; coupling is a session property (src/link.js) and adds no input-frame fields',
@@ -497,7 +504,9 @@ export function inspectGameboyCartridge(bytes, system = 'dmg') {
     throw gameboyError('load-rejected', 'cartridge image must be a Uint8Array');
   }
   const color = system === 'cgb';
-  const maxSize = color ? 8388608 : 2097152;
+  // 8 megabytes is the mbc5 ceiling on both cores; other
+  // controllers are capped lower by their rom size code below.
+  const maxSize = 8388608;
   const size = bytes.length;
   if (size < 32768 || size > maxSize || (size & (size - 1)) !== 0) {
     throw gameboyError(
@@ -513,9 +522,8 @@ export function inspectGameboyCartridge(bytes, system = 'dmg') {
     );
   }
   const type = bytes[0x0147];
-  const types = color ? GAMEBOY_COLOR_CARTRIDGE_TYPES : GAMEBOY_CARTRIDGE_TYPES;
-  const typeInfo = types[type];
-  const supported = color ? 'rom-only, MBC1, MBC3, and MBC5 only' : 'rom-only, MBC1, and MBC3 only';
+  const typeInfo = GAMEBOY_CARTRIDGE_TYPES[type];
+  const supported = 'rom-only, MBC1, MBC2, MBC3, and MBC5 only';
   if (typeInfo === undefined) {
     const named = GAMEBOY_UNSUPPORTED_CONTROLLERS[type];
     throw gameboyError(
@@ -526,7 +534,7 @@ export function inspectGameboyCartridge(bytes, system = 'dmg') {
     );
   }
   const romSizeCode = bytes[0x0148];
-  const maxRomCode = !color || typeInfo.kind !== 'MBC5' ? 6 : 8;
+  const maxRomCode = typeInfo.kind === 'MBC2' ? 3 : typeInfo.kind === 'MBC5' ? 8 : 6;
   if (romSizeCode > maxRomCode) {
     throw gameboyError(
       'load-rejected',
@@ -544,21 +552,30 @@ export function inspectGameboyCartridge(bytes, system = 'dmg') {
     throw gameboyError('load-rejected', 'rom-only cartridges are 32768 bytes on the color core');
   }
   const ramSizeCode = bytes[0x0149];
-  const ramSizes = color && typeInfo.kind === 'MBC5' ? GAMEBOY_COLOR_RAM_SIZES : GAMEBOY_RAM_SIZES;
+  const ramSizes = typeInfo.kind === 'MBC5' ? GAMEBOY_MBC5_RAM_SIZES : GAMEBOY_RAM_SIZES;
   if (!(ramSizeCode in ramSizes)) {
     throw gameboyError(
       'load-rejected',
       `unsupported ram size code ${gameboyHexByte(ramSizeCode)} for ${typeInfo.name}`,
     );
   }
-  const ramSize = ramSizes[ramSizeCode];
+  // mbc2: the header ram code counts external ram and must be 0;
+  // the declared ram size the core reports is the 512-byte
+  // internal nibble storage shape (spec amendment 2).
+  if (typeInfo.kind === 'MBC2' && ramSizeCode !== 0) {
+    throw gameboyError(
+      'load-rejected',
+      `cartridge type ${typeInfo.name} has internal ram only but ram size code ${ramSizeCode} declares ${ramSizes[ramSizeCode]} bytes of external ram; MBC2 header ram size code must be 0`,
+    );
+  }
+  const ramSize = typeInfo.kind === 'MBC2' ? 512 : ramSizes[ramSizeCode];
   if (!typeInfo.ram && ramSizeCode !== 0) {
     throw gameboyError(
       'load-rejected',
       `cartridge type ${typeInfo.name} has no ram but ram size code ${ramSizeCode} declares ${ramSize} bytes`,
     );
   }
-  if (typeInfo.ram && ramSizeCode === 0) {
+  if (typeInfo.ram && typeInfo.kind !== 'MBC2' && ramSizeCode === 0) {
     throw gameboyError(
       'load-rejected',
       `cartridge type ${typeInfo.name} declares ram but ram size code 0 declares none`,
@@ -656,6 +673,7 @@ export class GameboyCore {
       hram: new Uint8Array(127),
       cartridgeRam: Uint8Array.from(cartridgeRam),
       mbc: { ramEnabled: false, lowBankBits: 1, highBankBits: 0, mode: 0 },
+      mbc2: { ramEnabled: false, romBank: 1 },
       mbc5: { ramEnabled: false, romBank: 1, ramBank: 0, rumble: false },
       mbc3: JSON.parse(JSON.stringify(GAMEBOY_MBC3_CANONICAL)),
       cgb: color ? {
@@ -804,12 +822,14 @@ export class GameboyCore {
       ? decodeMbc3RtcTrailer(supplied.subarray(cartridge.ramSize))
       : null;
     const romHash = sha256Hex(bytes);
-    const state = this.freshState(
-      supplied === null
-        ? new Uint8Array(cartridge.ramSize)
-        : supplied.subarray(0, cartridge.ramSize),
-      cartridge,
-    );
+    // mbc2 supplied bytes are masked to their low nibble (a save
+    // in read-back 0xf0-or-ed form loads with its meaning intact).
+    const initialRam = supplied === null
+      ? new Uint8Array(cartridge.ramSize)
+      : cartridge.controllerKind === 'MBC2'
+        ? Uint8Array.from(supplied, (byte) => byte & 0x0f)
+        : supplied.subarray(0, cartridge.ramSize);
+    const state = this.freshState(initialRam, cartridge);
     if (trailer !== null) {
       state.mbc3.rtc = trailer.rtc;
       state.mbc3.latchArmed = trailer.latchArmed;
@@ -875,7 +895,7 @@ export class GameboyCore {
   getState() {
     return this.isColor
       ? encodeGameboyColorState(this.state, this.cartridge)
-      : encodeGameboyState(this.state);
+      : encodeGameboyState(this.state, this.cartridge);
   }
 
   cartridgeConfigForHash() {
@@ -931,7 +951,8 @@ export class GameboyCore {
           controllerKind: this.cartridge === null ? null : this.cartridge.controllerKind,
           infrared: 'uncoupled',
           optionalControllers: {
-            MBC2: 'absent', MBC3: 'present', MBC6: 'absent', MBC7: 'absent',
+            MBC2: 'present', MBC3: 'present', MBC5: 'present',
+            MBC6: 'absent', MBC7: 'absent',
             HuC1: 'absent', HuC3: 'absent', MMM01: 'absent',
             pocketCamera: 'absent', romPlusRam: 'absent', tama5: 'absent',
           },
@@ -1070,6 +1091,9 @@ export class GameboyCore {
 
   romBankSwitchable() {
     if (this.cartridge.controllerKind === 'rom-only') return 1;
+    if (this.cartridge.controllerKind === 'MBC2') {
+      return this.state.mbc2.romBank & (this.cartridge.romBanks - 1);
+    }
     if (this.cartridge.controllerKind === 'MBC3') {
       return this.state.mbc3.romBank & (this.cartridge.romBanks - 1);
     }
@@ -1081,6 +1105,7 @@ export class GameboyCore {
   }
 
   cartridgeRamEnabled() {
+    if (this.cartridge.controllerKind === 'MBC2') return this.state.mbc2.ramEnabled;
     if (this.cartridge.controllerKind === 'MBC5') return this.state.mbc5.ramEnabled;
     if (this.cartridge.controllerKind === 'MBC3') return this.state.mbc3.ramEnabled;
     if (this.cartridge.controllerKind === 'MBC1') return this.state.mbc.ramEnabled;
@@ -1177,6 +1202,11 @@ export class GameboyCore {
     }
     if (address < 0xc000) {
       if (!this.cartridgeRamEnabled()) return 0xff;
+      if (this.cartridge.controllerKind === 'MBC2') {
+        // 512 nibble cells, low nine address bits decoded, mirrored
+        // across the window; reads carry the high nibble all set.
+        return 0xf0 | state.cartridgeRam[address & 0x01ff];
+      }
       if (this.cartridge.controllerKind === 'MBC3' && state.mbc3.select >= 0x08) {
         return this.readMbc3RtcRegister(state.mbc3.select);
       }
@@ -1213,6 +1243,11 @@ export class GameboyCore {
     }
     if (address < 0xc000) {
       if (!this.cartridgeRamEnabled()) return;
+      if (this.cartridge.controllerKind === 'MBC2') {
+        state.cartridgeRam[address & 0x01ff] = value & 0x0f;
+        state.persistentDirty = true;
+        return;
+      }
       if (this.cartridge.controllerKind === 'MBC3' && state.mbc3.select >= 0x08) {
         this.writeMbc3RtcRegister(state.mbc3.select, value);
         return;
@@ -1340,6 +1375,19 @@ export class GameboyCore {
 
   writeController(address, value) {
     if (this.cartridge.controllerKind === 'rom-only') return;
+    if (this.cartridge.controllerKind === 'MBC2') {
+      // one write range, decoded on address bit 8 alone: clear is
+      // ram enable, set is the four-bit rom bank. writes at
+      // 0x4000-0x7fff hit no register.
+      if (address >= 0x4000) return;
+      if ((address & 0x0100) !== 0) {
+        const bank = value & 0x0f;
+        this.state.mbc2.romBank = bank === 0 ? 1 : bank;
+      } else {
+        this.state.mbc2.ramEnabled = (value & 0x0f) === 0x0a;
+      }
+      return;
+    }
     if (this.cartridge.controllerKind === 'MBC3') {
       const mbc3 = this.state.mbc3;
       if (address < 0x2000) {

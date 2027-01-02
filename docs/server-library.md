@@ -27,8 +27,11 @@ node tools/server.mjs --library-dir /path/to/your/roms --port 8787
 ```
 
 deposit roms and/or zips in that directory (recursive). the
-server enumerates them by core descriptor extensions, hashes
-them, and serves:
+server enumerates them by core descriptor extensions, routes
+game boy images header-first (color-only/mbc5 headers to the
+color core regardless of extension, sibling fallback on inspect
+refusal, refused entries keep the preferred core's named reason),
+hashes them, and serves:
 
 - `GET /` — the offline bundle, if built
 - `GET /api/library/catalog` — hash-keyed catalog: name, paths,

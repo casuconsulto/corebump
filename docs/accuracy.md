@@ -69,7 +69,7 @@ reader behavioral spec's accuracy table.
 | dma | test-verified | contents, duration, two-cycle startup, source-bus conflict reads, oam ff reads, restart tested; mooneye oam_dma_timing passes |
 | audio-registers | test-verified | read masks, power/dac/nr52, length/envelope/sweep schedules tested |
 | audio-output | self-reported | tone frequency, duty fraction, panning, volume, silence tested; behavioral point sampling, not sample-exact analog, no dc/high-pass |
-| cartridge | test-verified | mbc1 modes, unreachable banks, masking, ram banks, persistent handshake, named rejections tested |
+| cartridge | test-verified | mbc1 modes, mbc2 bit-8 decode/nibbles/mirroring, mbc3+rtc, mbc5 9-bit/128kb/rumble, masking, ram banks, persistent handshake, named rejections tested (mbc2/mbc3 declared choices cap those claims) |
 | boot-state | self-reported | declared post-boot values tested; boot residue and chime not reproduced, logo not verified |
 | snapshot-state | test-verified | round-trip and restore-continue-by-hash tested |
 | determinism-replay | test-verified | two-run hash equality and bit-exact replay tested |
@@ -113,7 +113,7 @@ tier. details and declared simplifications: `docs/gameboy-color.md`.
 | double-speed | self-reported | key1 surface, clock table, audio invariance; stall duration declared |
 | audio-registers | test-verified | family registers plus pcm12/pcm34, sequencer invariance |
 | audio-output | self-reported | sample-block hash invariance across speeds; behavioral point sampling |
-| cartridge | test-verified | mbc5 ninth bit, 128kb ram persistence, rumble, mbc1 carried, absent controllers named |
+| cartridge | test-verified | mbc5 ninth bit, 128kb ram persistence, rumble, mbc2 both modes + gdma window, mbc1/mbc3 carried, absent controllers named |
 | boot-state | self-reported | per-mode boot table exact; residue/chime/checksum palettes absent |
 | compat-mode | test-verified | lockout, dmg priority/blanking, 0xc0 refused on dmg, 0x80 runs both |
 | snapshot-state | test-verified | v3 round-trip, restore-continue both modes/straddles, tamper and v2 refusal, determinism/replay |

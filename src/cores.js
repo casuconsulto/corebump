@@ -409,11 +409,91 @@ export function coreDescriptor(coreId) {
   return CORE_REGISTRY.find((descriptor) => descriptor.id === coreId) ?? null;
 }
 
-export function coreDescriptorForMediaName(name) {
+export function coreDescriptorForMediaName(name, descriptors = CORE_REGISTRY) {
   const lower = String(name ?? '').toLowerCase();
-  return CORE_REGISTRY.find(
+  return descriptors.find(
     (descriptor) => descriptor.mediaExtensions.some((extension) => lower.endsWith(extension)),
   ) ?? null;
+}
+
+// header routing for the game boy family: a .gb/.gbc image whose
+// header declares color-only operation (0x0143 = 0xc0) or an mbc5
+// cartridge type (0x0147 in 0x19-0x1e) routes to the color core
+// regardless of extension; anything else routes by extension. if
+// the preferred core refuses the image at inspect, the sibling
+// game boy core is tried; when both refuse, the result keeps the
+// preferred core and its named refusal reason, so a refused entry
+// names why its preferred core said no. non-game-boy media route
+// by extension exactly as before. returns null when no descriptor
+// claims the name, else { descriptor, preferredDescriptor,
+// routedBy: 'header' | 'extension' | 'sibling-fallback',
+// inspected, reason } where inspected/reason come from the
+// preferred (or fallback-accepting) core's inspectMedia.
+export function routeCoreForMedia(name, bytes, descriptors = CORE_REGISTRY) {
+  const extensionDescriptor = coreDescriptorForMediaName(name, descriptors);
+  if (extensionDescriptor === null) return null;
+  const dmgDescriptor = descriptors.find(
+    (descriptor) => descriptor.mediaExtensions.includes('.gb')
+      && !descriptor.mediaExtensions.includes('.gbc'),
+  ) ?? null;
+  const colorDescriptor = descriptors.find(
+    (descriptor) => descriptor.mediaExtensions.includes('.gbc'),
+  ) ?? null;
+  const isGameboyFamily = extensionDescriptor === dmgDescriptor
+    || extensionDescriptor === colorDescriptor;
+  let preferred = extensionDescriptor;
+  let routedBy = 'extension';
+  if (isGameboyFamily && colorDescriptor !== null
+    && bytes instanceof Uint8Array && bytes.length > 0x0147) {
+    const colorOnly = bytes[0x0143] === 0xc0;
+    const mbc5Type = bytes[0x0147] >= 0x19 && bytes[0x0147] <= 0x1e;
+    if (colorOnly || mbc5Type) {
+      preferred = colorDescriptor;
+      routedBy = preferred === extensionDescriptor ? 'extension' : 'header';
+    }
+  }
+  const inspect = (descriptor) => {
+    if (typeof descriptor.create !== 'function') return { inspected: null, reason: null };
+    const core = descriptor.create();
+    if (typeof core.inspectMedia !== 'function') return { inspected: null, reason: null };
+    try {
+      return { inspected: core.inspectMedia(bytes), reason: null };
+    } catch (error) {
+      return { inspected: null, reason: error.message };
+    }
+  };
+  const preferredResult = inspect(preferred);
+  if (preferredResult.reason === null) {
+    return {
+      descriptor: preferred,
+      preferredDescriptor: preferred,
+      routedBy,
+      inspected: preferredResult.inspected,
+      reason: null,
+    };
+  }
+  if (isGameboyFamily) {
+    const sibling = preferred === colorDescriptor ? dmgDescriptor : colorDescriptor;
+    if (sibling !== null && sibling !== preferred) {
+      const siblingResult = inspect(sibling);
+      if (siblingResult.reason === null) {
+        return {
+          descriptor: sibling,
+          preferredDescriptor: preferred,
+          routedBy: 'sibling-fallback',
+          inspected: siblingResult.inspected,
+          reason: null,
+        };
+      }
+    }
+  }
+  return {
+    descriptor: preferred,
+    preferredDescriptor: preferred,
+    routedBy,
+    inspected: null,
+    reason: preferredResult.reason,
+  };
 }
 
 export function coreDescriptorForFixture(fixtureId) {

@@ -127,7 +127,9 @@ test('game boy manifest generation carries every required field', () => {
   assert.equal(manifest.audio.sampleRate, 48000);
   assert.equal(manifest.audio.channels, 2);
   assert.equal(manifest.persistentStorage.present, true);
-  assert.ok(manifest.mediaFormats[0].absentCartridgeTypes.includes('MBC5'));
+  assert.ok(manifest.mediaFormats[0].absentCartridgeTypes.includes('MBC6'));
+  assert.ok(manifest.mediaFormats[0].supportedCartridgeTypes.some((t) => t.includes('MBC5')));
+  assert.ok(manifest.mediaFormats[0].supportedCartridgeTypes.some((t) => t.includes('MBC2')));
   assert.ok(manifest.declarations.audioMapping.includes('centered-unipolar-v1'));
   assert.deepEqual(manifest.permissions.declared, []);
   assert.deepEqual(manifest.permissions.observed, []);

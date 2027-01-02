@@ -4,7 +4,7 @@ the second core, proving the platform is system-agnostic: one
 generic runtime, assembly profile, shell, and offline bundle run
 chip-8 and game boy from core descriptor data (`src/cores.js`), with
 zero per-system shell code paths. presentation (dimensions, palette,
-quantum rate, audio channels), media routing by extension, control
+quantum rate, audio channels), media routing by header then extension, control
 surfaces (keyboard map, touch layout, hint), fixture picker,
 accuracy display, and persistent-storage handling are all descriptor
 or declaration data.
@@ -21,7 +21,7 @@ disclosure and the coordinator similarity check (run 2027-01-01,
 
 | path | what |
 | --- | --- |
-| `src/gameboy-core.js` | dmg core: sm83 cpu, memory map, mbc1, mbc3 (with rtc), and rom-only cartridges, timers, serial with declared link-cable endpoint, joypad, scanline picture processor, oam dma, four-channel audio, persistent-storage handshake, snapshot/restore, fault model |
+| `src/gameboy-core.js` | dmg core: sm83 cpu, memory map, rom-only, mbc1, mbc2 (internal nibble ram), mbc3 (with rtc), and mbc5 cartridges, timers, serial with declared link-cable endpoint, joypad, scanline picture processor, oam dma, four-channel audio, persistent-storage handshake, snapshot/restore, fault model |
 | `src/link.js` | link cable session: handshake pins, pulse-granular lockstep coupling of two endpoints, pair snapshots, transport paired simulation (docs/link-cable.md) |
 | `src/gameboy-state-schema.js` | universal game boy state schema v2, machine-readable (`GAMEBOY_STATE_SCHEMA`), canonical encode/decode/validate, state hash |
 | `docs/gameboy-state-schema.md` | the schema's human-readable twin |
@@ -129,15 +129,30 @@ snapshots; acceptance pass/partial/not-tested and limits in
 `docs/link-cable.md`. uncoupled, the serial port is exactly the
 slice 1 unconnected behavior.
 
+cartridge controllers: rom-only, mbc1, mbc2, mbc3, and mbc5 are
+real on the dmg core. mbc2 (spec amendment 2): address-bit-8
+register decode across `0x0000`-`0x3fff`, four-bit rom bank stored
+unmasked, 512 four-bit internal ram cells mirrored across
+`0xa000`-`0xbfff` (`0xf0`-or-ed reads, low-nibble writes), 512-byte
+one-nibble-per-byte persistent handshake on both types, rom codes
+0-3 and header ram code 0 only. mbc5: 9-bit rom banking to 8
+megabytes, ram to 128 kilobytes, rumble as a recorded boolean.
+header routing: a `.gb`/`.gbc` image declaring color-only
+(`0x0143 = 0xc0`) or an mbc5 type (`0x0147` in `0x19`-`0x1e`)
+routes to the color core regardless of extension; otherwise the
+extension decides, and a preferred-core inspect refusal falls back
+to the sibling game boy core (both refusing keeps the preferred
+core's named reason).
+
 declared absences, rejected or inert rather than approximated:
 game boy color and super game boy (color-only headers rejected by
-name), every controller other than rom-only, mbc1, and mbc3 (rejected by
-name), boot rom (declared post-boot state instead, logo not
-verified), printer/infrared/rumble/tilt peripherals, fetcher-exact
-within-line raster effects, mode 3 sprite-fetch extension, and analog audio
-behavior.
-stretch items (mbc5, atlas pack for the fixture) were not attempted;
-blockers came first and the slice stops at the blocker set.
+name on this core; the shell routes them to the color core), every
+controller other than rom-only, mbc1, mbc2, mbc3, and mbc5
+(rejected by name), boot rom (declared post-boot state instead,
+logo not verified), printer/infrared/tilt peripherals, fetcher-exact
+within-line raster effects, mode 3 sprite-fetch extension, and
+analog audio behavior. the atlas pack for the fixture was not
+attempted.
 
 ## accuracy, honestly
 

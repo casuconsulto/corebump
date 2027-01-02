@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.2.0",
-  "contentHash": "eedc7f0b5a5fa8ba62f18249c848899185f1297075b0e62ad2072c82924060dd",
+  "contentHash": "26a11fc4ac3c92bdb6e734c33d1d73b0d6363a0a53434bb965998a92e3fd4195",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -26,19 +26,29 @@
         ".gbc"
       ],
       "minSize": 32768,
-      "maxSize": 2097152,
+      "maxSize": 8388608,
       "supportedCartridgeTypes": [
         "0x00 rom-only",
         "0x01 MBC1",
         "0x02 MBC1+RAM",
         "0x03 MBC1+RAM+BATTERY",
+        "0x05 MBC2",
+        "0x06 MBC2+BATTERY",
         "0x0f MBC3+TIMER+BATTERY",
         "0x10 MBC3+TIMER+RAM+BATTERY",
         "0x11 MBC3",
         "0x12 MBC3+RAM",
-        "0x13 MBC3+RAM+BATTERY"
+        "0x13 MBC3+RAM+BATTERY",
+        "0x19 MBC5",
+        "0x1a MBC5+RAM",
+        "0x1b MBC5+RAM+BATTERY",
+        "0x1c MBC5+RUMBLE",
+        "0x1d MBC5+RUMBLE+RAM",
+        "0x1e MBC5+RUMBLE+RAM+BATTERY"
       ],
-      "absentCartridgeTypes": "MBC2, MBC5, MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, and every other controller are absent and rejected at load with a named reason",
+      "absentCartridgeTypes": "MBC6, MBC7, HuC1, HuC3, MMM01, pocket camera, rom-plus-ram (0x08/0x09), bandai tama5, and every other controller are absent and rejected at load with a named reason",
+      "mbc2": "real (spec amendment 2): address-bit-8 register decode across 0x0000-0x3fff, four-bit rom bank (zero selects bank 1, stored unmasked, masked modulo image banks), 512 four-bit internal ram cells mirrored across 0xa000-0xbfff, low-nibble writes and 0xf0-or-ed reads, 512-byte one-nibble-per-byte persistent handshake on both types (battery declared per type); rom codes 0-3 and ram code 0 only",
+      "mbc5": "real on the dmg core: 9-bit rom banking to 8 megabytes (rom codes to 8, bank 0 selectable in the switchable area), ram to 128 kilobytes, rumble recorded output on rumble types",
       "colorAndSuperGameBoy": "absent; a color-only header (0x0143 = 0xc0) is rejected at load, a color-compatible cartridge runs in DMG mode",
       "linkCable": "declared capability link-cable version 1 (docs/gameboy-link-spec.md, docs/link-cable.md); uncoupled, the serial registers behave exactly as the slice 1 unconnected port",
       "logoVerification": "the logo area is not checked and no logo or boot rom bytes are embedded; execution starts at the declared post-boot state"
@@ -113,12 +123,27 @@
         "mandatory": false
       },
       {
+        "id": "mbc2",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
         "id": "mbc3",
         "apiVersion": 1,
         "mandatory": false
       },
       {
         "id": "mbc3-rtc",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mbc5",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "rumble",
         "apiVersion": 1,
         "mandatory": false
       }
@@ -217,7 +242,7 @@
   },
   "persistentStorage": {
     "present": true,
-    "handshake": "for cartridges with ram the core exposes the full cartridge ram bytes plus a dirty signal; timer cartridges (mbc3 0x0f/0x10) append a declared 5 clock bytes in select order (seconds, minutes, hours, day low, day high) after the ram bytes, and a timer cartridge without ram exposes the trailer alone. the shell owns storage and supplies initial bytes of exactly the declared size at load. rom-only and ram-less non-timer cartridges declare no persistent bytes",
+    "handshake": "for cartridges with ram the core exposes the full cartridge ram bytes (including 65536 and 131072 byte mbc5 ram, and the 512-byte one-nibble-per-byte mbc2 internal ram on both mbc2 types) plus a dirty signal; timer cartridges (mbc3 0x0f/0x10) append a declared 5 clock bytes in select order (seconds, minutes, hours, day low, day high) after the ram bytes, and a timer cartridge without ram exposes the trailer alone. the shell owns storage and supplies initial bytes of exactly the declared size at load. rom-only and ram-less non-timer non-mbc2 cartridges declare no persistent bytes",
     "battery": "declared per cartridge in the load result and snapshot header; the byte handshake is identical with or without battery and the shell decides whether bytes survive",
     "snapshotRule": "snapshots carry cartridge ram contents; restoring does not by itself mark persistent bytes dirty, the first subsequent cpu write does"
   },
@@ -245,7 +270,10 @@
     "linkCable": "capability link-cable version 1 per docs/gameboy-link-spec.md v1; coupling is a session property (src/link.js), adds no input-frame fields, and a coupled core refuses runQuantum so no endpoint can run past an unresolved pulse",
     "cooperativeAdvance": "beginQuantum plus advanceQuantum(maxMCycles) advance a quantum in bounded m-cycle slices, pausing with pulseDue at the exact m-cycle a link clock pulse falls due; runQuantum is begin plus unbounded advance and is unchanged for uncoupled play",
     "serialClockPhase": "start-relative declared model: pulses land 512, 1024, ..., 4096 t-cycles after the end of the arming (or clock-switching/takeover) instruction, not aligned to the divider; writing div does not shift an in-flight schedule",
-    "mbc3Rtc": "deterministic quantum-derived clock: rtc seconds tick from emulated dot time (4194304 dots per second), never wall clock; snapshot carries live + latched registers and sub-second phase; persistent bytes carry live registers only; halt bit freezes ticking; day counter 9-bit with carry flag"
+    "mbc3Rtc": "deterministic quantum-derived clock: rtc seconds tick from emulated dot time (4194304 dots per second), never wall clock; snapshot carries live + latched registers and sub-second phase; persistent bytes carry live registers only; halt bit freezes ticking; day counter 9-bit with carry flag",
+    "mbc2": "spec amendment 2 declared choices: enable compares the low nibble only, bank stores the low four bits only, bit-8 decode spans the whole 0x0000-0x3fff range, cells mirror across the full window, nonzero header ram code rejects, power-on cells zero when none supplied; supplied persistent bytes are masked to their low nibble",
+    "mbc5": "9-bit rom banking, ram banks to 128 kilobytes, rumble recorded boolean output in state and snapshots; host mapping is a shell choice and never feeds back into execution",
+    "optionalControllers": "MBC2 present, MBC3 present, MBC5 present, MBC6 absent, MBC7 absent, HuC1 absent, HuC3 absent, MMM01 absent, pocket camera absent, rom-plus-ram absent, bandai tama5 absent; each absent controller rejected at load naming it"
   },
   "accuracy": {
     "derivationVersion": 1,
@@ -347,7 +375,7 @@
       {
         "id": "cartridge",
         "label": "test-verified",
-        "evidence": "tests/gameboy-core.test.mjs verifies rom-only and mbc1 banking modes, unreachable banks 0x20/0x40/0x60 in the switchable area, bank masking, ram enable and banks, persistent bytes plus dirty handshake, and named load rejections for other controllers, color-only, bad checksum, and size mismatches with no mutation. tests/gameboy-mbc3.test.mjs verifies mbc3 types 0x0f-0x13 on both descriptors: 7-bit rom banking, ram banks, enable gating, window select, rtc latch/halt/day-carry/write-masking, deterministic dot-derived ticking (59 vs 60 quanta), persistent ram-plus-clock handshake, and snapshot restore-continue. declared clock choices (select/latch decode, phase reset on seconds write, nominal crystal rate, no wall-clock off-time) cap the clock claim per spec amendment 1.",
+        "evidence": "tests/gameboy-core.test.mjs verifies rom-only and mbc1 banking modes, unreachable banks 0x20/0x40/0x60 in the switchable area, bank masking, ram enable and banks, persistent bytes plus dirty handshake, and named load rejections for other controllers, color-only, bad checksum, and size mismatches with no mutation. tests/gameboy-mbc3.test.mjs verifies mbc3 types 0x0f-0x13 on both descriptors: 7-bit rom banking, ram banks, enable gating, window select, rtc latch/halt/day-carry/write-masking, deterministic dot-derived ticking (59 vs 60 quanta), persistent ram-plus-clock handshake, and snapshot restore-continue. tests/gameboy-mbc2.test.mjs verifies mbc2 types 0x05/0x06 on both descriptors (address-bit-8 decode, nibble semantics, mirroring, enable, 512-byte handshake, snapshot canonicalization) and mbc5 on the dmg core (9-bit banking to 8 megabytes, 128-kilobyte ram, rumble, snapshot round-trip). declared clock choices (select/latch decode, phase reset on seconds write, nominal crystal rate, no wall-clock off-time) cap the clock claim per spec amendment 1, and the mbc2 declared choices (low-nibble enable, four-bit bank store, full-range bit-8 decode, full-window mirroring, header ram-code strictness) cap the mbc2 claim per spec amendment 2.",
         "knownFailures": [],
         "effectiveLabel": "test-verified"
       },
@@ -445,6 +473,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "6f5e74aa36b4efc9e6f52eff474f164b6e8f481faca17551fd655deb6f4f83f3"
+    "value": "4880e3381836d372dc817a5170272927fb6b6c1800848b6340186fe26eb22e3f"
   }
 }

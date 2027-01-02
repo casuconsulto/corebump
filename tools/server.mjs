@@ -32,7 +32,7 @@ import { existsSync, readFileSync, watch } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CORE_REGISTRY } from '../src/cores.js';
+import { CORE_REGISTRY, routeCoreForMedia } from '../src/cores.js';
 import { descriptorForLibraryName } from '../src/dir-library.js';
 import { ingestZip, looksLikeZip } from '../src/zip-ingest.js';
 
@@ -90,16 +90,18 @@ async function indexFile(file, descriptors, extensions) {
   const contributions = [];
   const refused = [];
   function addEntry({ name, path, bytes, zipEntryPath }) {
-    const descriptor = descriptorForLibraryName(descriptors, name);
-    if (!descriptor) return;
+    if (!descriptorForLibraryName(descriptors, name)) return;
+    // header-first routing (color-only / mbc5 headers to the color
+    // core regardless of extension) with sibling fallback; a
+    // refused entry keeps the preferred core and its named reason.
+    const routed = routeCoreForMedia(name, bytes, descriptors);
+    const descriptor = routed.descriptor;
     const hash = sha256(bytes);
     let status = 'ready';
     let reason = null;
-    try {
-      descriptor.create().inspectMedia(bytes);
-    } catch (error) {
+    if (routed.reason) {
       status = 'refused';
-      reason = error.message;
+      reason = routed.reason;
       refused.push({ name, path, coreId: descriptor.id, reason });
     }
     contributions.push({

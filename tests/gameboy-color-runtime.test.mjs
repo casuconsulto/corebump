@@ -367,7 +367,8 @@ test('generated manifest: permissions empty, provenance and absences declared', 
   assert.equal(manifest.accuracy.derivedTier, 'self-reported');
   assert.match(manifest.provenance.behavioralSpec.commit, /afeca4e/);
   assert.match(manifest.provenance.modelInvolvement, /Muse Spark/);
-  assert.match(manifest.mediaFormats[0].absentCartridgeTypes, /MBC2/);
+  assert.match(manifest.mediaFormats[0].absentCartridgeTypes, /MBC6/);
+  assert.ok(manifest.mediaFormats[0].supportedCartridgeTypes.some((t) => t.includes('MBC2')));
   assert.match(manifest.mediaFormats[0].absentCartridgeTypes, /pocket camera/);
   const committed = JSON.parse(
     readFileSync(join(rootDir, 'manifest.gameboy-color.json'), 'utf8'),

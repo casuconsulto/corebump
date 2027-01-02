@@ -113,11 +113,20 @@ in summary:
   each, high bits canonically zero), `loaded`.
 - memory: `vram` 8192 bytes, `wram` 8192 bytes (echo ram is a
   mirror, not state), `oam` 160 bytes, `hram` 127 bytes,
-  `cartridgeRam` at the declared ram size (0, 2048, 8192, or 32768
-  bytes, all banks).
-- cartridge controller: `mbc.ramEnabled`, `mbc.lowBankBits` (1 to
-  31, never zero), `mbc.highBankBits` (0 to 3), `mbc.mode` (0 or 1).
-  rom-only canonical form is disabled, 1, 0, 0.
+  `cartridgeRam` at the declared ram size (0, 512 for the mbc2
+  internal nibble cells — one nibble per byte, high nibble
+  canonically zero — 2048, 8192, 32768, 65536, or 131072 bytes,
+  all banks).
+- cartridge controller union: exactly one member is live and the
+  others are canonical, a non-canonical member rejects. `mbc`
+  (mbc1): `ramEnabled`, `lowBankBits` (1 to 31, never zero),
+  `highBankBits` (0 to 3), `mode` (0 or 1). `mbc2`: `ramEnabled`,
+  `romBank` (1 to 15, stored unmasked); the cells are
+  `cartridgeRam`. `mbc5`: `ramEnabled`, `romBank` (0 to 511),
+  `ramBank`, `rumble`. `mbc3`: as its amendment states. the
+  `mbc2`/`mbc5` members are additive: absent in older snapshots
+  they decode canonical. canonical forms are the disabled/bank-1
+  (mbc5 romBank 1, ramBank 0, rumble false) values.
 - io: stored register fields only (`joypadSelect`, `sb`, `scBits`,
   `tma`, `tac`, `lcdc`, `statEnable`, `scy`, `scx`, `lyc`, `bgp`,
   `obp0`, `obp1`, `wy`, `wx`, `dmaLast`, and the audio registers

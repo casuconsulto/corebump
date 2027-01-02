@@ -15,14 +15,18 @@ segregation per core.
   reopen).
 - **scan**: recursive, chunked, cancellable, progress shown; the
   scan yields between chunks so picker scroll and input never wait
-  on it. rom entries match core descriptor `mediaExtensions`; zip
-  files inside the directory are enumerated through zip ingest and
+  on it. rom entries match core descriptor `mediaExtensions` and
+  route header-first for the game boy family (color-only/mbc5
+  headers to the color core regardless of extension, sibling
+  fallback on inspect refusal; `options.route` from the shell);
+  zip files inside the directory are enumerated through zip ingest and
   each rom inside becomes an entry whose path names the archive
   (`pack.zip!/inner/game.gb`).
 - **duplicates**: collapse by sha-256 hash, every path listed.
-- **refused**: rom-extension files the owning core refuses at
+- **refused**: rom-extension files both sibling cores refuse at
   header inspection (mapper, format) stay in the library as refused
-  entries with the reason named, marked ✕ in every view (shape +
+  entries under the preferred core with its named reason, marked
+  ✕ in every view (shape +
   label, never color alone). non-rom files are counted as skipped.
 - **views**: poster grid default; catalog rows show size, paths,
   refusal reasons; shelf is spine labels. system tabs switch the

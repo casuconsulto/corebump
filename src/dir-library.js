@@ -42,9 +42,13 @@ export function descriptorForLibraryName(descriptors, name) {
 
 // scan file-likes ({ name, path?, size?, arrayBuffer() }) into
 // library entries. options: descriptors (required, core descriptor
-// data), inspect(bytes, descriptor) optional header check that
-// throws named refusals, onProgress({scanned,total,found,refused}),
-// signal ({aborted} or AbortSignal), chunkSize, yieldControl.
+// data), route(name, bytes, descriptors) optional header routing
+// returning a descriptor or { descriptor, reason } (a reason keeps
+// the entry refused under the preferred core with that named
+// reason; without route, routing is by extension), inspect(bytes,
+// descriptor) optional header check that throws named refusals,
+// onProgress({scanned,total,found,refused}), signal ({aborted} or
+// AbortSignal), chunkSize, yieldControl.
 export async function scanDirectoryFiles(files, options = {}) {
   const descriptors = options.descriptors ?? [];
   const extensions = descriptors.flatMap((descriptor) => descriptor.mediaExtensions);
@@ -58,15 +62,21 @@ export async function scanDirectoryFiles(files, options = {}) {
   let cancelled = false;
 
   function addEntry({ name, path, bytes }) {
-    const descriptor = descriptorForLibraryName(descriptors, name);
-    if (descriptor === null) {
+    const extensionDescriptor = descriptorForLibraryName(descriptors, name);
+    if (extensionDescriptor === null) {
       skipped += 1;
       return;
     }
+    const routed = options.route ? options.route(name, bytes, descriptors) : null;
+    const descriptor = routed?.descriptor ?? routed ?? extensionDescriptor;
     const hash = sha256Hex(bytes);
     let status = 'ready';
     let reason = null;
-    if (options.inspect) {
+    if (routed?.reason) {
+      status = 'refused';
+      reason = routed.reason;
+      refused.push({ name, path, coreId: descriptor.id, reason });
+    } else if (options.inspect && !routed?.inspected) {
       try {
         options.inspect(bytes, descriptor);
       } catch (error) {

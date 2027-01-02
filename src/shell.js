@@ -5,7 +5,7 @@
 // owns storage and pacing; cores and runtime know nothing about the
 // dom.
 //
-// the shell is generic over cores: media routing by extension,
+// the shell is generic over cores: media routing by header then extension,
 // fixture picker, presentation (dimensions, palette, quantum rate,
 // audio channels), control surfaces (keyboard map, touch layout,
 // hint), accuracy display, and persistent-storage handling all come
@@ -25,6 +25,7 @@ import {
   coreDescriptor,
   coreDescriptorForFixture,
   coreDescriptorForMediaName,
+  routeCoreForMedia,
 } from './cores.js';
 import { base64ToBytes, bytesToBase64, sha256Hex } from './hash.js';
 import { Runtime } from './runtime.js';
@@ -1434,11 +1435,22 @@ export function createShell(root, options = {}) {
   }
 
   function loadRomBytes(bytes, name, coreId) {
+    // an explicit coreId is the caller's call (fixtures, library
+    // entries, netplay pins); without one, routing is header-first
+    // for the game boy family (color-only / mbc5 headers route to
+    // the color core regardless of extension), then extension,
+    // with sibling fallback on inspect refusal.
+    const routed = coreId ? null : routeCoreForMedia(name, bytes);
     const nextDescriptor = coreId
       ? coreDescriptor(coreId)
-      : coreDescriptorForMediaName(name);
+      : routed?.descriptor ?? null;
     if (nextDescriptor === null) {
       setStatus(`cannot route ${name ?? 'that file'} to a core: known media extensions are ${CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions).join(', ')}.`);
+      return null;
+    }
+    if (routed?.reason) {
+      // both siblings refused; the reason is the preferred core's.
+      setStatus(`load rejected for ${name ?? 'rom'}: ${routed.reason}`);
       return null;
     }
     ensureAudio();
@@ -1447,7 +1459,7 @@ export function createShell(root, options = {}) {
     );
     let result;
     try {
-      const inspected = nextRuntime.inspectMedia(bytes);
+      const inspected = routed?.inspected ?? nextRuntime.inspectMedia(bytes);
       const persistentBytes = loadPersistentBytes(
         storage, inspected.romHash, inspected.persistentBytesLength,
       );
@@ -1711,6 +1723,7 @@ export function createShell(root, options = {}) {
     const result = await scanDirectoryFiles(files, {
       descriptors: CORE_REGISTRY,
       signal: scanSignal,
+      route: routeCoreForMedia,
       inspect: (bytes, entryDescriptor) => entryDescriptor.create().inspectMedia(bytes),
       onProgress: ({ scanned, total, found, refused: refusedCount }) => {
         libraryProgress.textContent = `scanning directory… ${scanned}/${total} files, ${found} roms, ${refusedCount} refused.`;
