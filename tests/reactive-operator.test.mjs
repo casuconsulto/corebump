@@ -85,3 +85,14 @@ test('operator api failure falls back loopback named, auth refusal does not', as
     headers: { get: () => null }, json: async () => ({ error: { message: 'bad token' } }) }) });
   await assert.rejects(op2.decide(oz, { payload: {} }), /bad token/);
 });
+
+test('custody: budget token counts accepted, secret fields refused', async () => {
+  const { custodyScanPayload } = await import('../tools/reactive-operator.mjs');
+  // oz defect: payload.budget.thinkingTokens refused by /token/i
+  custodyScanPayload({ budget: { thinkingTokens: 4000, maxThinkingTokens: 4000 },
+    thinking: [{ spentTokens: 200, allowance: 200 }], maxTokensPerCall: 1200 });
+  for (const bad of [{ token: 'x' }, { access_token: 'x' }, { apiKey: 'x' },
+    { nested: { secret: 'x' } }, { romBytes: [1] }, { Authorization: 'x' }]) {
+    assert.throws(() => custodyScanPayload(bad), /custody/);
+  }
+});

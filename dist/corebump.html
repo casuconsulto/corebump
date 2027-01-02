@@ -33249,15 +33249,25 @@ function spectatorViewState({ session = null, sync = null, error = null } = {}) 
     humanPresent,
     humanLabel: humanPresent ? '● human in loop' : '○ no human in loop — no elicitation',
     controls,
+    // plain-language run state first; raw json is drill-down
+    // (rawState, rendered collapsed as the debug menu's debug menu).
     stateRows: state ? [
-      `run ${state.runId} · game ${state.gameId}`,
-      `rom hash ${state.romHash ?? 'none (hash only, never bytes)'}`,
-      `clock ${state.clock ? JSON.stringify(state.clock) : 'no machine attached'}`,
-      `budget ${state.budget ? JSON.stringify(state.budget) : 'n/a'}`,
-      `hooks ${state.hooks.length} · hypotheses ${state.hypotheses.length} · thinking ${state.thinking.length}`,
-      `operator ${state.operator ?? 'none'} · steps ${state.steps ?? 'n/a'}`,
-      `horizon ${JSON.stringify(state.horizon)}`,
+      `▶ watching ${state.gameId} — ${state.operator ?? 'no operator yet'}`,
+      state.clock
+        ? `${state.steps ?? 0} steps in · game at frame ${state.clock.quantum}`
+        : 'no machine attached yet',
+      state.budget
+        ? `thinking allowance left: ${state.budget.thinkingTokens ?? 'n/a'} tokens · ${state.budget.hookFires ?? 'n/a'} hook firings · ${state.budget.callbacksThisInterval ?? 'n/a'} callbacks this interval`
+        : 'budget not reported',
+      `${state.hooks.length} hooks watching · ${state.hypotheses.length} hypotheses open · ${state.thinking.length} thinking entries`,
+      // visible thought process: latest thinking content itself
+      // (stored caveman-compressed working memory, labeled as such).
+      ...state.thinking.slice(-3).map((t) =>
+        `💭 ${t.degree}: ${t.compressed ?? t.text ?? ''}`),
+      state.horizon?.honest ?? 'run history horizon not reported',
+      `run ${state.runId} · rom ${state.romHash ?? 'unhashed'} (hash only, never bytes)`,
     ] : ['○ no spectator run joined yet'],
+    rawState: state ? JSON.stringify(state, null, 1).slice(0, 4000) : null,
     logTail,
     logBound: SPECTATOR_VIEW_LOG_BOUND,
     error: error ? String(error.message ?? error) : null,
@@ -33286,6 +33296,24 @@ function operatorLabelForStatus(status) {
   const route = status.route === '343-harness-api'
     ? '343 harness api' : (status.route ?? '343 harness');
   return `◆ llm operator via ${route} · ${status.model ?? 'model unnamed'}`;
+}
+
+// plain-language hook log: what happened and why, raw hook name
+// stays in event detail (drill-down), never primary label.
+function plainHookLabel(hook, effect = null, reason = null) {
+  const known = {
+    'explore-periodic': 'periodic explore check — machine looked around for anything new',
+    'reflect-on-stall': 'no progress lately — machine stopped to think it over',
+    'sentinel-wait': 'nothing matched — machine is watching and waiting',
+    'default-sentinel': 'nothing matched — machine is watching and waiting',
+  };
+  if (known[hook]) return known[hook];
+  const name = String(hook ?? 'hook').replace(/[-_]+/g, ' ');
+  const why = reason === 'no-progress' ? 'because nothing changed'
+    : reason === 'fallback' ? 'as fallback' : 'its condition matched';
+  return effect
+    ? `${name} ran (${why}) — effect: ${String(effect).replace(/[-_.]+/g, ' ')}`
+    : `${name} ran (${why})`;
 }
 
 function stubLlmOperator() {
@@ -33324,13 +33352,15 @@ function createObservableSession({
       });
       hub.recordEvent('thinking', {
         quantum: clock.quantum, humanMs: clock.humanMs,
-        label: `thinking ${degree} via ${hook} (${reason})`,
+        label: `machine paused to think (${degree}, ${reason === 'no-progress' ? 'nothing was changing' : 'scheduled check'})`,
+        detail: { hook, degree, reason },
       });
     },
-    onAction: ({ hook, effect, clock }) => {
+    onAction: ({ hook, effect, action, clock }) => {
       hub.recordEvent('hook', {
         quantum: clock.quantum, humanMs: clock.humanMs,
-        label: `${hook} effect ${effect}`,
+        label: plainHookLabel(hook, effect ?? action),
+        detail: { hook, effect: effect ?? action ?? null },
       });
     },
   });
@@ -33431,7 +33461,8 @@ function createObservableSession({
       if (result.fired) {
         hub.recordEvent('hook', {
           quantum: q, humanMs: ms,
-          label: `${result.fired} fired (${result.reason ?? result.kind ?? 'matched'})`,
+          label: plainHookLabel(result.fired, null, result.reason),
+          detail: { hook: result.fired, kind: result.kind, reason: result.reason },
         });
       }
       if (result.paused) {
@@ -33482,7 +33513,7 @@ function createObservableSession({
           hook: 'llm-operator', reason: 'callback', trigger: 'callback',
           quantum, humanMs: humanMs ?? stepCount * 1000,
         });
-        hub.recordEvent('thinking', { quantum, label: `llm thinking: ${actions.thinking.slice(0, 120)}` });
+        hub.recordEvent('thinking', { quantum, label: `llm thinking: ${actions.thinking.slice(0, 300)}` });
         applied.push('thinking');
       }
       for (const h of actions.hypotheses ?? []) {
@@ -34693,7 +34724,12 @@ function createShell(root, options = {}) {
     spectateButtons[action]=b; spectateRow.append(b);
   }
   const spectateStatus = shellElement('p','corebump-hint','');
-  spectatePane.append(spectateIdentity, spectateState, spectateInput, spectateRow, spectateStatus);
+  const spectateRaw = shellElement('details', 'corebump-hint');
+  const spectateRawSummary = shellElement('summary', '', '▸ raw state (debug)');
+  const spectateRawBody = shellElement('pre', 'corebump-spectator-state');
+  spectateRawBody.style.whiteSpace = 'pre-wrap'; spectateRawBody.style.wordBreak = 'break-word';
+  spectateRaw.append(spectateRawSummary, spectateRawBody);
+  spectatePane.append(spectateIdentity, spectateState, spectateRaw, spectateInput, spectateRow, spectateStatus);
   let spectatorSession = null, spectatorSync = null, spectatorError = null;
   const libbetEntry = HOMEBREW_PACK.find((e) => e.id === 'corebump.pack.libbet') ?? HOMEBREW_PACK[0];
   const observableSession = createObservableSession({
@@ -34781,10 +34817,16 @@ function createShell(root, options = {}) {
   function renderSpectate() {
     const view = spectatorViewState({ session: spectatorSession, sync: spectatorSync, error: spectatorError });
     spectateIdentity.textContent = `${view.identityLabel} · ${view.humanLabel}`;
+    // autoscroll log tail into view unless reader scrolled up;
+    // returning to bottom resumes following.
+    const followLog = spectateState.scrollHeight - spectateState.scrollTop
+      - spectateState.clientHeight < 48;
     spectateState.textContent = [...view.stateRows,
       ...view.controls.map((c)=>`${c.mark} ${c.label}: ${c.reason} (${c.scope})`),
       `log tail (bounded ${view.logBound}):`,
       ...view.logTail.map((e)=>`${e.kind ?? 'event'}: ${e.label ?? ''}${e.repeat > 1 ? ` ×${e.repeat}` : ''}`)].join('\n');
+    if (followLog) spectateState.scrollTop = spectateState.scrollHeight;
+    spectateRawBody.textContent = view.rawState ?? 'no run state';
     for (const c of view.controls) {
       const b = spectateButtons[c.action]; if (!b) continue;
       b.disabled = !c.enabled; b.title = c.reason;

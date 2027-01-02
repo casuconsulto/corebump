@@ -32,6 +32,16 @@ function opError(code, message, status = 400) {
   const e = new Error(message); e.code = code; e.status = status; return e;
 }
 
+// exact secret-bearing field names, normalized (case/separator
+// insensitive). substring matching refused budget counters like
+// thinkingTokens/spentTokens — a count of tokens is not a token.
+const CUSTODY_REFUSED_FIELDS = new Set([
+  'rombytes', 'savebytes', 'snapshotbytes', 'apikey', 'token',
+  'accesstoken', 'refreshtoken', 'idtoken', 'secret',
+  'clientsecret', 'password', 'authorization', 'bearer',
+  'privatekey', 'credential', 'credentials',
+]);
+
 export function custodyScanPayload(value, path = 'payload') {
   if (typeof value === 'string') {
     if (/^[A-Za-z0-9+/=]{200,}$/.test(value)) {
@@ -42,7 +52,7 @@ export function custodyScanPayload(value, path = 'payload') {
   if (Array.isArray(value)) value.forEach((v, i) => custodyScanPayload(v, `${path}[${i}]`));
   else if (value && typeof value === 'object') {
     for (const [k, v] of Object.entries(value)) {
-      if (/romBytes|saveBytes|snapshotBytes|apiKey|token|secret/i.test(k)) {
+      if (CUSTODY_REFUSED_FIELDS.has(k.toLowerCase().replace(/[^a-z0-9]/g, ''))) {
         throw opError('custody', `custody: ${path}.${k} refused`, 422);
       }
       custodyScanPayload(v, `${path}.${k}`);

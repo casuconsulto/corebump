@@ -49,7 +49,7 @@ test('sync state rows + bounded log tail', () => {
   };
   const v = spectatorViewState({ session: session(['*:*']), sync });
   assert.equal(v.logTail.length, SPECTATOR_VIEW_LOG_BOUND);
-  assert.match(v.stateRows.join('\n'), /rom hash abc/);
+  assert.match(v.stateRows.join('\n'), /rom abc/);
 });
 
 test('identical consecutive log entries coalesce with repeat count', () => {
@@ -65,4 +65,32 @@ test('identical consecutive log entries coalesce with repeat count', () => {
   const v = spectatorViewState({ session: session(['*:*']), sync });
   assert.equal(v.logTail.length, 3);
   assert.equal(v.logTail[1].repeat, 12);
+});
+
+test('state rows plain language, raw json drill-down only', () => {
+  const sync = { humanPresent: true, logTail: [], state: {
+    runId: 'r1', gameId: 'libbet', romHash: 'abc123',
+    clock: { quantum: 600, humanMs: 10000 },
+    budget: { quanta: 9, callbacksThisInterval: 2, hookFires: 7, thinkingTokens: 3800 },
+    hooks: [1, 2], hypotheses: [1], thinking: [1],
+    horizon: { honest: 'full run retained', dropped: 0 },
+    operator: 'llm operator via 343 harness api', steps: 12 } };
+  const v = spectatorViewState({ session: session(['*:*']), sync });
+  const rows = v.stateRows.join('\n');
+  assert.match(rows, /watching libbet/);
+  assert.match(rows, /12 steps in · game at frame 600/);
+  assert.match(rows, /thinking allowance left: 3800 tokens/);
+  assert.match(rows, /full run retained/);
+  assert.doesNotMatch(rows, /\{/);
+  assert.match(v.rawState, /"thinkingTokens": 3800/);
+});
+
+test('thinking content visible in state rows', () => {
+  const sync = { humanPresent: true, logTail: [], state: {
+    runId: 'r1', gameId: 'g', romHash: 'abc', clock: { quantum: 1 },
+    budget: { thinkingTokens: 10 }, hooks: [], hypotheses: [],
+    thinking: [{ degree: 'reflect', compressed: 'door east, test right+a' }],
+    horizon: { honest: 'full run retained' }, operator: 'llm', steps: 1 } };
+  const v = spectatorViewState({ session: session(['*:*']), sync });
+  assert.match(v.stateRows.join('\n'), /💭 reflect: door east, test right\+a/);
 });

@@ -1106,7 +1106,12 @@ export function createShell(root, options = {}) {
     spectateButtons[action]=b; spectateRow.append(b);
   }
   const spectateStatus = shellElement('p','corebump-hint','');
-  spectatePane.append(spectateIdentity, spectateState, spectateInput, spectateRow, spectateStatus);
+  const spectateRaw = shellElement('details', 'corebump-hint');
+  const spectateRawSummary = shellElement('summary', '', '▸ raw state (debug)');
+  const spectateRawBody = shellElement('pre', 'corebump-spectator-state');
+  spectateRawBody.style.whiteSpace = 'pre-wrap'; spectateRawBody.style.wordBreak = 'break-word';
+  spectateRaw.append(spectateRawSummary, spectateRawBody);
+  spectatePane.append(spectateIdentity, spectateState, spectateRaw, spectateInput, spectateRow, spectateStatus);
   let spectatorSession = null, spectatorSync = null, spectatorError = null;
   const libbetEntry = HOMEBREW_PACK.find((e) => e.id === 'corebump.pack.libbet') ?? HOMEBREW_PACK[0];
   const observableSession = createObservableSession({
@@ -1194,10 +1199,16 @@ export function createShell(root, options = {}) {
   function renderSpectate() {
     const view = spectatorViewState({ session: spectatorSession, sync: spectatorSync, error: spectatorError });
     spectateIdentity.textContent = `${view.identityLabel} · ${view.humanLabel}`;
+    // autoscroll log tail into view unless reader scrolled up;
+    // returning to bottom resumes following.
+    const followLog = spectateState.scrollHeight - spectateState.scrollTop
+      - spectateState.clientHeight < 48;
     spectateState.textContent = [...view.stateRows,
       ...view.controls.map((c)=>`${c.mark} ${c.label}: ${c.reason} (${c.scope})`),
       `log tail (bounded ${view.logBound}):`,
       ...view.logTail.map((e)=>`${e.kind ?? 'event'}: ${e.label ?? ''}${e.repeat > 1 ? ` ×${e.repeat}` : ''}`)].join('\n');
+    if (followLog) spectateState.scrollTop = spectateState.scrollHeight;
+    spectateRawBody.textContent = view.rawState ?? 'no run state';
     for (const c of view.controls) {
       const b = spectateButtons[c.action]; if (!b) continue;
       b.disabled = !c.enabled; b.title = c.reason;

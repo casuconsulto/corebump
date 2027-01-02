@@ -53,3 +53,14 @@ test('server operator status relabels session from stub to 343 llm', () => {
   assert.equal(operatorLabelForStatus(null), STUB_OPERATOR_LABEL);
   assert.equal(operatorLabelForStatus({ configured: false }), STUB_OPERATOR_LABEL);
 });
+
+test('hook log plain language, no undefined effect', async () => {
+  const { plainHookLabel } = await import('../src/reactive-session.js');
+  assert.match(plainHookLabel('explore-periodic', 'explore'), /periodic explore check/);
+  assert.match(plainHookLabel('default-sentinel', null, 'fallback'), /watching and waiting/);
+  assert.doesNotMatch(plainHookLabel('watch-door', undefined, 'matched'), /undefined/);
+  const s = createObservableSession({});
+  for (let i = 0; i < 5; i++) s.step({ quantum: i * 60, humanMs: i * 1000 });
+  const labels = s.hub.run.ordered().map((e) => e.label).join('\n');
+  assert.doesNotMatch(labels, /undefined|effect undefined/);
+});

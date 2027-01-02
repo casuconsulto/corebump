@@ -52,15 +52,25 @@ export function spectatorViewState({ session = null, sync = null, error = null }
     humanPresent,
     humanLabel: humanPresent ? '● human in loop' : '○ no human in loop — no elicitation',
     controls,
+    // plain-language run state first; raw json is drill-down
+    // (rawState, rendered collapsed as the debug menu's debug menu).
     stateRows: state ? [
-      `run ${state.runId} · game ${state.gameId}`,
-      `rom hash ${state.romHash ?? 'none (hash only, never bytes)'}`,
-      `clock ${state.clock ? JSON.stringify(state.clock) : 'no machine attached'}`,
-      `budget ${state.budget ? JSON.stringify(state.budget) : 'n/a'}`,
-      `hooks ${state.hooks.length} · hypotheses ${state.hypotheses.length} · thinking ${state.thinking.length}`,
-      `operator ${state.operator ?? 'none'} · steps ${state.steps ?? 'n/a'}`,
-      `horizon ${JSON.stringify(state.horizon)}`,
+      `▶ watching ${state.gameId} — ${state.operator ?? 'no operator yet'}`,
+      state.clock
+        ? `${state.steps ?? 0} steps in · game at frame ${state.clock.quantum}`
+        : 'no machine attached yet',
+      state.budget
+        ? `thinking allowance left: ${state.budget.thinkingTokens ?? 'n/a'} tokens · ${state.budget.hookFires ?? 'n/a'} hook firings · ${state.budget.callbacksThisInterval ?? 'n/a'} callbacks this interval`
+        : 'budget not reported',
+      `${state.hooks.length} hooks watching · ${state.hypotheses.length} hypotheses open · ${state.thinking.length} thinking entries`,
+      // visible thought process: latest thinking content itself
+      // (stored caveman-compressed working memory, labeled as such).
+      ...state.thinking.slice(-3).map((t) =>
+        `💭 ${t.degree}: ${t.compressed ?? t.text ?? ''}`),
+      state.horizon?.honest ?? 'run history horizon not reported',
+      `run ${state.runId} · rom ${state.romHash ?? 'unhashed'} (hash only, never bytes)`,
     ] : ['○ no spectator run joined yet'],
+    rawState: state ? JSON.stringify(state, null, 1).slice(0, 4000) : null,
     logTail,
     logBound: SPECTATOR_VIEW_LOG_BOUND,
     error: error ? String(error.message ?? error) : null,

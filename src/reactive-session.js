@@ -27,6 +27,24 @@ export function operatorLabelForStatus(status) {
   return `◆ llm operator via ${route} · ${status.model ?? 'model unnamed'}`;
 }
 
+// plain-language hook log: what happened and why, raw hook name
+// stays in event detail (drill-down), never primary label.
+export function plainHookLabel(hook, effect = null, reason = null) {
+  const known = {
+    'explore-periodic': 'periodic explore check — machine looked around for anything new',
+    'reflect-on-stall': 'no progress lately — machine stopped to think it over',
+    'sentinel-wait': 'nothing matched — machine is watching and waiting',
+    'default-sentinel': 'nothing matched — machine is watching and waiting',
+  };
+  if (known[hook]) return known[hook];
+  const name = String(hook ?? 'hook').replace(/[-_]+/g, ' ');
+  const why = reason === 'no-progress' ? 'because nothing changed'
+    : reason === 'fallback' ? 'as fallback' : 'its condition matched';
+  return effect
+    ? `${name} ran (${why}) — effect: ${String(effect).replace(/[-_.]+/g, ' ')}`
+    : `${name} ran (${why})`;
+}
+
 export function stubLlmOperator() {
   return async ({ charter, branchId }) => ({
     verdict: `stub operator: charter "${charter}" noted on ${branchId}; `
@@ -63,13 +81,15 @@ export function createObservableSession({
       });
       hub.recordEvent('thinking', {
         quantum: clock.quantum, humanMs: clock.humanMs,
-        label: `thinking ${degree} via ${hook} (${reason})`,
+        label: `machine paused to think (${degree}, ${reason === 'no-progress' ? 'nothing was changing' : 'scheduled check'})`,
+        detail: { hook, degree, reason },
       });
     },
-    onAction: ({ hook, effect, clock }) => {
+    onAction: ({ hook, effect, action, clock }) => {
       hub.recordEvent('hook', {
         quantum: clock.quantum, humanMs: clock.humanMs,
-        label: `${hook} effect ${effect}`,
+        label: plainHookLabel(hook, effect ?? action),
+        detail: { hook, effect: effect ?? action ?? null },
       });
     },
   });
@@ -170,7 +190,8 @@ export function createObservableSession({
       if (result.fired) {
         hub.recordEvent('hook', {
           quantum: q, humanMs: ms,
-          label: `${result.fired} fired (${result.reason ?? result.kind ?? 'matched'})`,
+          label: plainHookLabel(result.fired, null, result.reason),
+          detail: { hook: result.fired, kind: result.kind, reason: result.reason },
         });
       }
       if (result.paused) {
@@ -221,7 +242,7 @@ export function createObservableSession({
           hook: 'llm-operator', reason: 'callback', trigger: 'callback',
           quantum, humanMs: humanMs ?? stepCount * 1000,
         });
-        hub.recordEvent('thinking', { quantum, label: `llm thinking: ${actions.thinking.slice(0, 120)}` });
+        hub.recordEvent('thinking', { quantum, label: `llm thinking: ${actions.thinking.slice(0, 300)}` });
         applied.push('thinking');
       }
       for (const h of actions.hypotheses ?? []) {
