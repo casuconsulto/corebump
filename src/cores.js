@@ -417,8 +417,9 @@ export function coreDescriptorForMediaName(name, descriptors = CORE_REGISTRY) {
 }
 
 // header routing for the game boy family: a .gb/.gbc image whose
-// header declares color-only operation (0x0143 = 0xc0) or an mbc5
-// cartridge type (0x0147 in 0x19-0x1e) routes to the color core
+// header declares color support (0x0143 = 0x80 gb-compatible or
+// 0xc0 color-only) or an mbc5 cartridge type (0x0147 in
+// 0x19-0x1e) routes to the color core
 // regardless of extension; anything else routes by extension. if
 // the preferred core refuses the image at inspect, the sibling
 // game boy core is tried; when both refuse, the result keeps the
@@ -445,9 +446,9 @@ export function routeCoreForMedia(name, bytes, descriptors = CORE_REGISTRY) {
   let routedBy = 'extension';
   if (isGameboyFamily && colorDescriptor !== null
     && bytes instanceof Uint8Array && bytes.length > 0x0147) {
-    const colorOnly = bytes[0x0143] === 0xc0;
+    const colorHeader = bytes[0x0143] === 0x80 || bytes[0x0143] === 0xc0;
     const mbc5Type = bytes[0x0147] >= 0x19 && bytes[0x0147] <= 0x1e;
-    if (colorOnly || mbc5Type) {
+    if (colorHeader || mbc5Type) {
       preferred = colorDescriptor;
       routedBy = preferred === extensionDescriptor ? 'extension' : 'header';
     }

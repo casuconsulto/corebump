@@ -4213,7 +4213,7 @@ function gameboyColorDeclaration() {
       {
         id: 'gameboy-color-cartridge-image',
         extensions: ['.gbc', '.gb'],
-        routingNote: 'the shell routes by header first (0x0143 = 0xc0 or an mbc5 type 0x19-0x1e routes here regardless of extension), then by extension (.gbc here, .gb to the dmg core), with sibling fallback when the preferred core refuses the image; this core itself accepts dmg images and runs them in dmg-compat mode',
+        routingNote: 'the shell routes by header first (0x0143 = 0x80 gb-compatible or 0xc0 color-only, or an mbc5 type 0x19-0x1e, routes here regardless of extension and overrides a stale library core pin), then by extension (.gbc here, .gb to the dmg core), with sibling fallback when the preferred core refuses the image; this core itself accepts dmg images and runs them in dmg-compat mode',
         minSize: 32768,
         maxSize: 8388608,
         machineModes: 'header 0x0143 exact 0x80 or 0xc0 selects cgb mode, any other value selects dmg-compat mode, decided once at load; on the dmg core 0xc0 is refused by name (color-only) and 0x80 runs as dmg',
@@ -19757,8 +19757,9 @@ function coreDescriptorForMediaName(name, descriptors = CORE_REGISTRY) {
 }
 
 // header routing for the game boy family: a .gb/.gbc image whose
-// header declares color-only operation (0x0143 = 0xc0) or an mbc5
-// cartridge type (0x0147 in 0x19-0x1e) routes to the color core
+// header declares color support (0x0143 = 0x80 gb-compatible or
+// 0xc0 color-only) or an mbc5 cartridge type (0x0147 in
+// 0x19-0x1e) routes to the color core
 // regardless of extension; anything else routes by extension. if
 // the preferred core refuses the image at inspect, the sibling
 // game boy core is tried; when both refuse, the result keeps the
@@ -19785,9 +19786,9 @@ function routeCoreForMedia(name, bytes, descriptors = CORE_REGISTRY) {
   let routedBy = 'extension';
   if (isGameboyFamily && colorDescriptor !== null
     && bytes instanceof Uint8Array && bytes.length > 0x0147) {
-    const colorOnly = bytes[0x0143] === 0xc0;
+    const colorHeader = bytes[0x0143] === 0x80 || bytes[0x0143] === 0xc0;
     const mbc5Type = bytes[0x0147] >= 0x19 && bytes[0x0147] <= 0x1e;
-    if (colorOnly || mbc5Type) {
+    if (colorHeader || mbc5Type) {
       preferred = colorDescriptor;
       routedBy = preferred === extensionDescriptor ? 'extension' : 'header';
     }
@@ -31340,15 +31341,17 @@ function createShell(root, options = {}) {
   }
 
   function loadRomBytes(bytes, name, coreId) {
-    // an explicit coreId is the caller's call (fixtures, library
-    // entries, netplay pins); without one, routing is header-first
-    // for the game boy family (color-only / mbc5 headers route to
-    // the color core regardless of extension), then extension,
+    // an explicit coreId is the caller's call (fixtures, netplay
+    // pins), except a game boy header route overrides a stale
+    // library pin: a gb-compatible (0x80) or color-only (0xc0)
+    // header, or an mbc5 type, always loads on the color core,
+    // even when an old catalog entry pinned the dmg core.
+    // without a pin, routing is header-first, then extension,
     // with sibling fallback on inspect refusal.
-    const routed = coreId ? null : routeCoreForMedia(name, bytes);
-    const nextDescriptor = coreId
-      ? coreDescriptor(coreId)
-      : routed?.descriptor ?? null;
+    const routed = routeCoreForMedia(name, bytes);
+    const headerRouted = routed?.routedBy === 'header' ? routed : null;
+    const nextDescriptor = headerRouted?.descriptor
+      ?? (coreId ? coreDescriptor(coreId) : routed?.descriptor ?? null);
     if (nextDescriptor === null) {
       setStatus(`cannot route ${name ?? 'that file'} to a core: known media extensions are ${CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions).join(', ')}.`);
       return null;
@@ -31364,7 +31367,8 @@ function createShell(root, options = {}) {
     );
     let result;
     try {
-      const inspected = routed?.inspected ?? nextRuntime.inspectMedia(bytes);
+      const inspected = (headerRouted ?? (coreId ? null : routed))?.inspected
+        ?? nextRuntime.inspectMedia(bytes);
       const persistentBytes = loadPersistentBytes(
         storage, inspected.romHash, inspected.persistentBytesLength,
       );

@@ -138,7 +138,8 @@ one-nibble-per-byte persistent handshake on both types, rom codes
 0-3 and header ram code 0 only. mbc5: 9-bit rom banking to 8
 megabytes, ram to 128 kilobytes, rumble as a recorded boolean.
 header routing: a `.gb`/`.gbc` image declaring color-only
-(`0x0143 = 0xc0`) or an mbc5 type (`0x0147` in `0x19`-`0x1e`)
+(`0x0143 = 0x80` gb-compatible or `0xc0` color-only) or an mbc5
+type (`0x0147` in `0x19`-`0x1e`)
 routes to the color core regardless of extension; otherwise the
 extension decides, and a preferred-core inspect refusal falls back
 to the sibling game boy core (both refusing keeps the preferred

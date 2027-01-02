@@ -2070,15 +2070,17 @@ export function createShell(root, options = {}) {
   }
 
   function loadRomBytes(bytes, name, coreId) {
-    // an explicit coreId is the caller's call (fixtures, library
-    // entries, netplay pins); without one, routing is header-first
-    // for the game boy family (color-only / mbc5 headers route to
-    // the color core regardless of extension), then extension,
+    // an explicit coreId is the caller's call (fixtures, netplay
+    // pins), except a game boy header route overrides a stale
+    // library pin: a gb-compatible (0x80) or color-only (0xc0)
+    // header, or an mbc5 type, always loads on the color core,
+    // even when an old catalog entry pinned the dmg core.
+    // without a pin, routing is header-first, then extension,
     // with sibling fallback on inspect refusal.
-    const routed = coreId ? null : routeCoreForMedia(name, bytes);
-    const nextDescriptor = coreId
-      ? coreDescriptor(coreId)
-      : routed?.descriptor ?? null;
+    const routed = routeCoreForMedia(name, bytes);
+    const headerRouted = routed?.routedBy === 'header' ? routed : null;
+    const nextDescriptor = headerRouted?.descriptor
+      ?? (coreId ? coreDescriptor(coreId) : routed?.descriptor ?? null);
     if (nextDescriptor === null) {
       setStatus(`cannot route ${name ?? 'that file'} to a core: known media extensions are ${CORE_REGISTRY.flatMap((entry) => entry.mediaExtensions).join(', ')}.`);
       return null;
@@ -2094,7 +2096,8 @@ export function createShell(root, options = {}) {
     );
     let result;
     try {
-      const inspected = routed?.inspected ?? nextRuntime.inspectMedia(bytes);
+      const inspected = (headerRouted ?? (coreId ? null : routed))?.inspected
+        ?? nextRuntime.inspectMedia(bytes);
       const persistentBytes = loadPersistentBytes(
         storage, inspected.romHash, inspected.persistentBytesLength,
       );

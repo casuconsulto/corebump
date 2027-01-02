@@ -375,7 +375,7 @@ export function gameboyColorDeclaration() {
       {
         id: 'gameboy-color-cartridge-image',
         extensions: ['.gbc', '.gb'],
-        routingNote: 'the shell routes by header first (0x0143 = 0xc0 or an mbc5 type 0x19-0x1e routes here regardless of extension), then by extension (.gbc here, .gb to the dmg core), with sibling fallback when the preferred core refuses the image; this core itself accepts dmg images and runs them in dmg-compat mode',
+        routingNote: 'the shell routes by header first (0x0143 = 0x80 gb-compatible or 0xc0 color-only, or an mbc5 type 0x19-0x1e, routes here regardless of extension and overrides a stale library core pin), then by extension (.gbc here, .gb to the dmg core), with sibling fallback when the preferred core refuses the image; this core itself accepts dmg images and runs them in dmg-compat mode',
         minSize: 32768,
         maxSize: 8388608,
         machineModes: 'header 0x0143 exact 0x80 or 0xc0 selects cgb mode, any other value selects dmg-compat mode, decided once at load; on the dmg core 0xc0 is refused by name (color-only) and 0x80 runs as dmg',

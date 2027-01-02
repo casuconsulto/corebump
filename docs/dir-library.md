@@ -16,7 +16,7 @@ segregation per core.
 - **scan**: recursive, chunked, cancellable, progress shown; the
   scan yields between chunks so picker scroll and input never wait
   on it. rom entries match core descriptor `mediaExtensions` and
-  route header-first for the game boy family (color-only/mbc5
+  route header-first for the game boy family (color-support/mbc5
   headers to the color core regardless of extension, sibling
   fallback on inspect refusal; `options.route` from the shell);
   zip files inside the directory are enumerated through zip ingest and

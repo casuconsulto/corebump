@@ -119,7 +119,7 @@ async function indexFile(file, descriptors, extensions) {
   const refused = [];
   function addEntry({ name, path, bytes, zipEntryPath }) {
     if (!descriptorForLibraryName(descriptors, name)) return;
-    // header-first routing (color-only / mbc5 headers to the color
+    // header-first routing (color-support / mbc5 headers to the color
     // core regardless of extension) with sibling fallback; a
     // refused entry keeps the preferred core and its named reason.
     const routed = routeCoreForMedia(name, bytes, descriptors);

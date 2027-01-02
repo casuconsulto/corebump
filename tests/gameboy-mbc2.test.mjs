@@ -485,7 +485,7 @@ test('declarations: mbc2/mbc5 present both cores, tier stays self-reported', () 
   }
 });
 
-test('header routing: c0/mbc5 .gb to gbc, dmg .gbc by extension, sibling fallback, preferred reason', () => {
+test('header routing: 80/c0/mbc5 .gb to gbc, dmg .gbc by extension, sibling fallback, preferred reason', () => {
   const c0 = makeGameboyImage({
     type: 0x03, ramSizeCode: 3, colorFlag: 0xc0, code: PARK,
   });
@@ -493,6 +493,17 @@ test('header routing: c0/mbc5 .gb to gbc, dmg .gbc by extension, sibling fallbac
   assert.equal(routed.descriptor.id, 'corebump.gameboy-color');
   assert.equal(routed.routedBy, 'header');
   assert.equal(routed.reason, null);
+
+  // gb-compatible (0x80) mbc3, the pokemon gold shape: color
+  // support declared in the header routes to the color core
+  // even with a .gb name, so boot a=0x11 and key1/hdma exist.
+  const compatible = makeGameboyImage({
+    type: 0x10, ramSizeCode: 3, colorFlag: 0x80, code: PARK,
+  });
+  routed = routeCoreForMedia('gold.gb', compatible);
+  assert.equal(routed.descriptor.id, 'corebump.gameboy-color');
+  assert.equal(routed.routedBy, 'header');
+  assert.equal(routed.inspected.cartridge.mode, 'cgb');
 
   const mbc5 = makeGameboyImage({
     type: 0x1b, ramSizeCode: 4, romSize: 65536, code: PARK,

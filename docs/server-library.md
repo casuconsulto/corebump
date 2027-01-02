@@ -28,7 +28,7 @@ node tools/server.mjs --library-dir /path/to/your/roms --port 8787
 
 deposit roms and/or zips in that directory (recursive). the
 server enumerates them by core descriptor extensions, routes
-game boy images header-first (color-only/mbc5 headers to the
+game boy images header-first (color-support/mbc5 headers to the
 color core regardless of extension, sibling fallback on inspect
 refusal, refused entries keep the preferred core's named reason),
 hashes them, and serves:
