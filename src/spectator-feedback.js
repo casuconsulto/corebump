@@ -175,6 +175,8 @@ export class ReactiveSpectatorHub {
       hypotheses,
       thinking,
       horizon: this.run.horizon(),
+      operator: this.operatorLabel ?? null,
+      steps: this.sessionSteps?.() ?? null,
     };
   }
 

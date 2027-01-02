@@ -32,7 +32,7 @@ import { base64ToBytes, bytesToBase64, sha256Hex } from './hash.js';
 import { Runtime } from './runtime.js';
 import { ToolSession, createDevConsole } from './tools.js';
 import { createIndexedDbTraceArchive } from './trace-archive.js';
-import { ReactiveSpectatorHub } from './spectator-feedback.js';
+import { createObservableSession } from './reactive-session.js';
 import { spectatorViewState } from './spectator-view.js';
 import { DEVTOOLS_ANCHORS, DEVTOOLS_TABS, completeReplInput, consolePanels, coreShouldRun, createConsoleSurfaceState, createReplHistory, devtoolsResizePct, defaultDevtoolsTab, devtoolsSessionSyncAction, devtoolsStatusText, devtoolsTabOverflow, filterPanelRows, groupRegistryRows, inspectValue, isPhoneDevtools, loadDevtoolsPrefs, replCompletionCandidates, saveDevtoolsPrefs } from './console-surface.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
@@ -1099,14 +1099,47 @@ export function createShell(root, options = {}) {
   for (const [a,v] of [['autocorrect','off'],['autocapitalize','none'],['autocomplete','off'],['spellcheck','false']]) spectateInput.setAttribute(a,v);
   const spectateButtons = {};
   const spectateRow = shellElement('div', 'corebump-controls corebump-devtools-actions');
-  for (const [action,label] of [['refresh','↻ refresh session'],['login','◆ sign in'],['feedback','✎ send feedback'],['branch','⑂ branch'],['spawn','⚙ spawn llm']]) {
+  for (const [action,label] of [['start','▶ hand controller to reactive machine'],['stop','■ take controller back'],['refresh','↻ refresh session'],['login','◆ sign in'],['feedback','✎ send feedback'],['branch','⑂ branch'],['spawn','⚙ spawn llm']]) {
     const b = shellElement('button','corebump-chip',label); b.type='button'; b.dataset.spectateAction=action;
     spectateButtons[action]=b; spectateRow.append(b);
   }
   const spectateStatus = shellElement('p','corebump-hint','');
   spectatePane.append(spectateIdentity, spectateState, spectateInput, spectateRow, spectateStatus);
   let spectatorSession = null, spectatorSync = null, spectatorError = null;
-  const spectatorHub = new ReactiveSpectatorHub({ runId: 'shell-local' });
+  const libbetEntry = HOMEBREW_PACK.find((e) => e.id === 'corebump.pack.libbet') ?? HOMEBREW_PACK[0];
+  const observableSession = createObservableSession({
+    runId: 'observe-libbet', gameId: libbetEntry?.id ?? 'unmapped',
+    romHash: libbetEntry?.sha256?.slice(0, 12) ?? null,
+  });
+  const spectatorHub = observableSession.hub;
+  let observeTimer = null;
+  let inputSource = 'human'; // human | reactive — named, reversible
+  function stopObserving() {
+    if (observeTimer) { clearInterval(observeTimer); observeTimer = null; }
+    inputSource = 'human';
+    keyboardPressed.clear(); touchPressed.clear();
+    spectateStatus.textContent = '■ controller returned to human (input source: human); session state retained';
+  }
+  function startObserving() {
+    if (!runtime) {
+      spectateStatus.textContent = '✕ no rom loaded: load the rom you are using first, then hand controller to reactive machine';
+      return;
+    }
+    inputSource = 'reactive';
+    keyboardPressed.clear(); touchPressed.clear();
+    if (observeTimer) return;
+    spectateStatus.textContent = `▶ input source: reactive machine (human controller disconnected) · ${observableSession.operatorLabel}`;
+    observeTimer = setInterval(() => {
+      observableSession.step({
+        quantum: runtime?.quantumIndex?.() ?? null,
+        humanMs: Date.now(),
+      });
+      if (spectatorSession?.authenticated) {
+        try { spectatorSync = spectatorHub.join(spectatorSession.principal); } catch { /* keep last sync */ }
+      }
+      renderSpectate();
+    }, 1000);
+  }
   function renderSpectate() {
     const view = spectatorViewState({ session: spectatorSession, sync: spectatorSync, error: spectatorError });
     spectateIdentity.textContent = `${view.identityLabel} · ${view.humanLabel}`;
@@ -1134,7 +1167,15 @@ export function createShell(root, options = {}) {
     } catch (e) { spectatorError = new Error(`auth session unavailable: ${e.message}`); }
     renderSpectate();
   }
+  spectateButtons.start.addEventListener('click', async () => { await refreshSpectator(); startObserving(); });
+  spectateButtons.stop.addEventListener('click', stopObserving);
   spectateButtons.refresh.addEventListener('click', refreshSpectator);
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('observe') === '1') {
+    refreshSpectator().then(() => {
+      if (!runtime && libbetEntry) loadRomBytes(libbetEntry.bytes, libbetEntry.name, libbetEntry.coreId);
+      startObserving();
+    });
+  }
   spectateButtons.login.addEventListener('click', () => { window.location.href = '/auth/login'; });
   spectateButtons.feedback.addEventListener('click', () => {
     try { spectatorHub.steer(spectatorSession.principal, spectateInput.value); spectateStatus.textContent='✓ feedback queued as human steer'; }
@@ -2089,6 +2130,12 @@ export function createShell(root, options = {}) {
   }
 
   function currentInputValues() {
+    if (inputSource === 'reactive') {
+      // human controller disconnected: keyboard/touch ignored,
+      // reactive machine drives inputs on the current rom/session.
+      return observableSession.inputValues(
+        descriptor.inputManifest.fields, runtime?.quantumIndex?.() ?? 0);
+    }
     const values = {};
     for (const field of descriptor.inputManifest.fields) {
       values[field] = keyboardPressed.has(field) || touchPressed.has(field) ? 1 : 0;

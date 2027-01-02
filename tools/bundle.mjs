@@ -80,6 +80,7 @@ export const BUNDLE_FILES = [
   'src/input-procedures.js',
   'src/spectator-feedback.js',
   'src/spectator-view.js',
+  'src/reactive-session.js',
   'src/auth-client.js',
   'src/shell.js',
 ];

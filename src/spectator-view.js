@@ -49,6 +49,7 @@ export function spectatorViewState({ session = null, sync = null, error = null }
       `clock ${state.clock ? JSON.stringify(state.clock) : 'no machine attached'}`,
       `budget ${state.budget ? JSON.stringify(state.budget) : 'n/a'}`,
       `hooks ${state.hooks.length} · hypotheses ${state.hypotheses.length} · thinking ${state.thinking.length}`,
+      `operator ${state.operator ?? 'none'} · steps ${state.steps ?? 'n/a'}`,
       `horizon ${JSON.stringify(state.horizon)}`,
     ] : ['○ no spectator run joined yet'],
     logTail,

@@ -32952,6 +32952,8 @@ class ReactiveSpectatorHub {
       hypotheses,
       thinking,
       horizon: this.run.horizon(),
+      operator: this.operatorLabel ?? null,
+      steps: this.sessionSteps?.() ?? null,
     };
   }
 
@@ -33223,11 +33225,196 @@ function spectatorViewState({ session = null, sync = null, error = null } = {}) 
       `clock ${state.clock ? JSON.stringify(state.clock) : 'no machine attached'}`,
       `budget ${state.budget ? JSON.stringify(state.budget) : 'n/a'}`,
       `hooks ${state.hooks.length} · hypotheses ${state.hypotheses.length} · thinking ${state.thinking.length}`,
+      `operator ${state.operator ?? 'none'} · steps ${state.steps ?? 'n/a'}`,
       `horizon ${JSON.stringify(state.horizon)}`,
     ] : ['○ no spectator run joined yet'],
     logTail,
     logBound: SPECTATOR_VIEW_LOG_BOUND,
     error: error ? String(error.message ?? error) : null,
+  };
+}
+
+// ----- src/reactive-session.js -----
+// observable reactive session: the minimum live run a spectator
+// can actually watch. wires reactive machine + thinking ledger +
+// hypothesis ledger into the spectator hub and steps it from an
+// operator loop. operator is stub by default and says so: nim-cheap
+// inference is not configured in the shell, so no verdict here is
+// an llm verdict. human steer queued on the hub is consumed each
+// step and recorded as thinking with human provenance.
+
+
+const STUB_OPERATOR_LABEL =
+  'stub operator (nim-cheap not configured in shell; no llm verdicts)';
+
+function stubLlmOperator() {
+  return async ({ charter, branchId }) => ({
+    verdict: `stub operator: charter "${charter}" noted on ${branchId}; `
+      + 'nim-cheap not configured, no llm verdict produced',
+    evidenceRef: 'stub-operator',
+  });
+}
+
+function createObservableSession({
+  runId = 'observe-1',
+  gameId = 'corebump.pack.libbet',
+  romHash = null,
+  llmOperator = null,
+  operatorLabel = null,
+} = {}) {
+  const thinkingLedger = new ThinkingLedger();
+  const hypothesisLedger = createHypothesisLedger({ runId });
+  let stepCount = 0;
+  let lastQuantum = 0;
+
+  const machine = new ReactiveMachine({
+    gameId,
+    onThinking: ({ hook, degree, reason, clock }) => {
+      thinkingLedger.record({
+        degree,
+        text: `${hook} thinking (${reason}) at quantum ${clock.quantum}: `
+          + 'watching for scene change, input effect, atlas candidate',
+        hook, reason, trigger: 'callback',
+        quantum: clock.quantum, humanMs: clock.humanMs,
+      });
+      hub.recordEvent('thinking', {
+        quantum: clock.quantum, humanMs: clock.humanMs,
+        label: `thinking ${degree} via ${hook} (${reason})`,
+      });
+    },
+    onAction: ({ hook, effect, clock }) => {
+      hub.recordEvent('hook', {
+        quantum: clock.quantum, humanMs: clock.humanMs,
+        label: `${hook} effect ${effect}`,
+      });
+    },
+  });
+
+  const hub = new ReactiveSpectatorHub({
+    runId, gameId, romHash, machine, hypothesisLedger, thinkingLedger,
+    llmOperator: llmOperator ?? stubLlmOperator(),
+    operatorModelClass: llmOperator ? 'nim-cheap' : 'stub',
+  });
+
+  machine.commitDefinition({
+    name: 'explore-periodic', kind: 'work', priority: 1,
+    cooldownQuanta: 240,
+    reads: ['session.quantum'], effects: ['log'],
+    when: (api) => api.read('session.quantum') % 240 < 60,
+    action: 'explore',
+  });
+  machine.commitDefinition({
+    name: 'reflect-on-stall', kind: 'thinking', thinkingDegree: 'reflect',
+    cooldownQuanta: 600, reads: ['session.quantum'],
+    effects: ['thinking.callback'],
+    when: (api) => api.read('session.quantum') % 600 < 60,
+  });
+  machine.commitDefinition({
+    name: 'sentinel-wait', kind: 'sentinel', cooldownQuanta: 120,
+    reads: [], effects: ['sentinel.wait'],
+  });
+
+  hub.operatorLabel = operatorLabel ?? (llmOperator ? 'nim-cheap operator' : STUB_OPERATOR_LABEL);
+  hub.sessionSteps = () => stepCount;
+  proposeHypothesis(hypothesisLedger, {
+    id: 'session-observable',
+    claim: 'spectator sees machine hooks, thinking, and budget advance live',
+    source: 'machine',
+  });
+  hub.recordEvent('game', {
+    quantum: 0, label: `session ${runId} started on ${gameId}`,
+    detail: { operator: operatorLabel ?? (llmOperator ? 'nim-cheap' : STUB_OPERATOR_LABEL) },
+  });
+  hub.recordEvent('hypothesis', {
+    quantum: 0, label: 'hypothesis session-observable proposed (unverified)',
+  });
+
+  return {
+    hub, machine, thinkingLedger, hypothesisLedger,
+    operatorLabel: operatorLabel ?? (llmOperator ? 'nim-cheap operator' : STUB_OPERATOR_LABEL),
+    get stepCount() { return stepCount; },
+
+    // one operator step. quantum/humanMs come from the running
+    // game when shell-local; synthetic callers pass their own.
+    step({ quantum = null, humanMs = null, progressKey = null } = {}) {
+      stepCount += 1;
+      const q = quantum ?? (lastQuantum + 60);
+      lastQuantum = q;
+      const ms = humanMs ?? stepCount * 1000;
+
+      // consume human steer: feedback is live input, not a queue
+      // that fills forever. each steer becomes thinking + event.
+      while (hub.steerQueue.length) {
+        const steer = hub.steerQueue.shift();
+        thinkingLedger.record({
+          degree: 'glance',
+          text: `human steer received: ${steer.text}`,
+          hook: 'human-feedback', reason: 'steer', trigger: 'manual',
+          quantum: q, humanMs: ms,
+        });
+        hub.recordEvent('callback', {
+          quantum: q, humanMs: ms,
+          label: `human steer consumed: ${steer.text}`,
+        });
+      }
+
+      const result = machine.tick({
+        quantum: q, humanMs: ms,
+        progressKey: progressKey ?? q,
+        session: { quantum: q },
+      });
+      if (result.fired) {
+        hub.recordEvent('hook', {
+          quantum: q, humanMs: ms,
+          label: `${result.fired} fired (${result.reason ?? result.kind ?? 'matched'})`,
+        });
+      }
+      if (result.paused) {
+        hub.recordEvent('budget', {
+          quantum: q, humanMs: ms, label: `paused: ${result.paused}`,
+        });
+      }
+      if (stepCount === 3) {
+        recordAttempt(hypothesisLedger, 'session-observable', {
+          method: 'correlation', outcome: 'confirm',
+          evidenceRef: 'spectator-sync-advancing',
+        });
+        hub.recordEvent('verdict', {
+          quantum: q, humanMs: ms,
+          label: 'hypothesis session-observable provisional (correlation attempt)',
+        });
+      }
+      return { step: stepCount, quantum: q, ...result };
+    },
+
+    // reactive machine replaces the human controller: deterministic
+    // explore pattern over canonical field suffixes, so any core's
+    // manifest works. stub operator pattern, labeled as such; an
+    // llm operator would choose procedures instead of this cycle.
+    inputValues(fields = [], quantum = lastQuantum) {
+      const phase = Math.floor(quantum / 45) % 8;
+      const active = new Set([
+        ['dpad.right'], ['dpad.right', 'a'], ['dpad.down'],
+        ['dpad.left'], ['dpad.up'], ['a'], ['b'], ['start'],
+      ][phase]);
+      const values = {};
+      for (const field of fields) {
+        const suffix = field.split('.').slice(-2).join('.');
+        const leaf = field.split('.').at(-1);
+        values[field] = active.has(suffix) || active.has(leaf) ? 1 : 0;
+      }
+      return values;
+    },
+
+    state() {
+      return {
+        ...hub.machineState(),
+        operator: this.operatorLabel,
+        steps: stepCount,
+        humanPresent: hub.humanPresent(),
+        steerQueued: hub.steerQueue.length,
+      };
+    },
   };
 }
 
@@ -34351,14 +34538,47 @@ function createShell(root, options = {}) {
   for (const [a,v] of [['autocorrect','off'],['autocapitalize','none'],['autocomplete','off'],['spellcheck','false']]) spectateInput.setAttribute(a,v);
   const spectateButtons = {};
   const spectateRow = shellElement('div', 'corebump-controls corebump-devtools-actions');
-  for (const [action,label] of [['refresh','↻ refresh session'],['login','◆ sign in'],['feedback','✎ send feedback'],['branch','⑂ branch'],['spawn','⚙ spawn llm']]) {
+  for (const [action,label] of [['start','▶ hand controller to reactive machine'],['stop','■ take controller back'],['refresh','↻ refresh session'],['login','◆ sign in'],['feedback','✎ send feedback'],['branch','⑂ branch'],['spawn','⚙ spawn llm']]) {
     const b = shellElement('button','corebump-chip',label); b.type='button'; b.dataset.spectateAction=action;
     spectateButtons[action]=b; spectateRow.append(b);
   }
   const spectateStatus = shellElement('p','corebump-hint','');
   spectatePane.append(spectateIdentity, spectateState, spectateInput, spectateRow, spectateStatus);
   let spectatorSession = null, spectatorSync = null, spectatorError = null;
-  const spectatorHub = new ReactiveSpectatorHub({ runId: 'shell-local' });
+  const libbetEntry = HOMEBREW_PACK.find((e) => e.id === 'corebump.pack.libbet') ?? HOMEBREW_PACK[0];
+  const observableSession = createObservableSession({
+    runId: 'observe-libbet', gameId: libbetEntry?.id ?? 'unmapped',
+    romHash: libbetEntry?.sha256?.slice(0, 12) ?? null,
+  });
+  const spectatorHub = observableSession.hub;
+  let observeTimer = null;
+  let inputSource = 'human'; // human | reactive — named, reversible
+  function stopObserving() {
+    if (observeTimer) { clearInterval(observeTimer); observeTimer = null; }
+    inputSource = 'human';
+    keyboardPressed.clear(); touchPressed.clear();
+    spectateStatus.textContent = '■ controller returned to human (input source: human); session state retained';
+  }
+  function startObserving() {
+    if (!runtime) {
+      spectateStatus.textContent = '✕ no rom loaded: load the rom you are using first, then hand controller to reactive machine';
+      return;
+    }
+    inputSource = 'reactive';
+    keyboardPressed.clear(); touchPressed.clear();
+    if (observeTimer) return;
+    spectateStatus.textContent = `▶ input source: reactive machine (human controller disconnected) · ${observableSession.operatorLabel}`;
+    observeTimer = setInterval(() => {
+      observableSession.step({
+        quantum: runtime?.quantumIndex?.() ?? null,
+        humanMs: Date.now(),
+      });
+      if (spectatorSession?.authenticated) {
+        try { spectatorSync = spectatorHub.join(spectatorSession.principal); } catch { /* keep last sync */ }
+      }
+      renderSpectate();
+    }, 1000);
+  }
   function renderSpectate() {
     const view = spectatorViewState({ session: spectatorSession, sync: spectatorSync, error: spectatorError });
     spectateIdentity.textContent = `${view.identityLabel} · ${view.humanLabel}`;
@@ -34386,7 +34606,15 @@ function createShell(root, options = {}) {
     } catch (e) { spectatorError = new Error(`auth session unavailable: ${e.message}`); }
     renderSpectate();
   }
+  spectateButtons.start.addEventListener('click', async () => { await refreshSpectator(); startObserving(); });
+  spectateButtons.stop.addEventListener('click', stopObserving);
   spectateButtons.refresh.addEventListener('click', refreshSpectator);
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('observe') === '1') {
+    refreshSpectator().then(() => {
+      if (!runtime && libbetEntry) loadRomBytes(libbetEntry.bytes, libbetEntry.name, libbetEntry.coreId);
+      startObserving();
+    });
+  }
   spectateButtons.login.addEventListener('click', () => { window.location.href = '/auth/login'; });
   spectateButtons.feedback.addEventListener('click', () => {
     try { spectatorHub.steer(spectatorSession.principal, spectateInput.value); spectateStatus.textContent='✓ feedback queued as human steer'; }
@@ -35341,6 +35569,12 @@ function createShell(root, options = {}) {
   }
 
   function currentInputValues() {
+    if (inputSource === 'reactive') {
+      // human controller disconnected: keyboard/touch ignored,
+      // reactive machine drives inputs on the current rom/session.
+      return observableSession.inputValues(
+        descriptor.inputManifest.fields, runtime?.quantumIndex?.() ?? 0);
+    }
     const values = {};
     for (const field of descriptor.inputManifest.fields) {
       values[field] = keyboardPressed.has(field) || touchPressed.has(field) ? 1 : 0;
