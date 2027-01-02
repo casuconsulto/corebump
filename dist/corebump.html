@@ -22746,12 +22746,26 @@ class ToolSession {
   pokeAtlas(entryId, value) {
     const entry = this.atlasPack?.entries.find((candidate) => candidate.id === entryId);
     if (!entry) throw toolError('unknown-atlas-entry', `no atlas entry: ${entryId}`);
+    const before = readAtlasEntryLive(this.runtime, entry);
     const registerMatch = /^registers\[(\d+)\]$/.exec(entry.stateSchemaPath ?? '');
-    if (registerMatch) return this.pokeRegister(Number(registerMatch[1]), value);
-    if (/^[a-zA-Z]+\[\d+\]$/.test(entry.stateSchemaPath ?? '')) {
-      return this.pokeStatePath(entry.stateSchemaPath, value);
-    }
-    return this.pokeMemory(entry.machineAddress, value);
+    const event = registerMatch
+      ? this.pokeRegister(Number(registerMatch[1]), value)
+      : /^[a-zA-Z]+\[\d+\]$/.test(entry.stateSchemaPath ?? '')
+        ? this.pokeStatePath(entry.stateSchemaPath, value)
+        : this.pokeMemory(entry.machineAddress, value);
+    const after = readAtlasEntryLive(this.runtime, entry);
+    // immediate read-back proof: mutation landed in machine state.
+    // durability in-game is separate — the program may overwrite or
+    // cache this byte; atlas row value after quanta is the check.
+    event.proof = {
+      entryId, requested: value,
+      before: before.stateSchemaValue,
+      after: after.stateSchemaValue,
+      machineAfter: after.machineValue,
+      landed: after.stateSchemaValue === value,
+      note: 'landed in state now; if atlas value reverts after quanta, game overwrote/cached it or candidate address is wrong',
+    };
+    return event;
   }
 
   // promote a recorded ephemeral poke to a named binding.
@@ -23376,8 +23390,10 @@ function consolePanels(session, { traceLimit = 50, stateHash = null } = {}) {
       const row = {
         id: entry.id, kind: 'atlas',
         label: `${status === 'unverified' ? '? ' : ''}${entry.label}`,
-        detail: `machine 0x${entry.machineAddress.toString(16)}${bank} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue} · ${status}${confidence}`,
+        detail: `machine 0x${entry.machineAddress.toString(16)}${bank} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue} · ${status}${confidence} · ✎ tap to edit poke value in repl`,
         snippet: `machine.pokeAtlas('${entry.id}', ${live.stateSchemaValue})`,
+        prefillOnly: true,
+        selectValue: true,
       };
       watch.push(row);
       atlas.push(row);
@@ -29557,7 +29573,7 @@ function createShell(root, options = {}) {
   atlasPanel.append(shellElement('h2', null, '◎ inspection atlas'));
   const atlasStatus = shellElement('p', 'corebump-devtools-status', '○ no atlas pack loaded yet.');
   const atlasLive = shellElement('ul', 'corebump-devtools-rows');
-  const atlasSaved = shellElement('p', 'corebump-hint', 'snapshot values: none saved yet this visit. tap a row chip to load its poke into the repl, ▶ runs it; promote the poke in watch.');
+  const atlasSaved = shellElement('p', 'corebump-hint', 'snapshot values: none saved yet this visit. tap a row or ✎ poke… to open its poke in the repl with the value selected — edit it, enter runs it; result proof shows before/after, atlas value after quanta shows if the game overwrote it. promote the poke in watch.');
   atlasPanel.append(atlasStatus, atlasLive, atlasSaved);
 
   // static analyzer panel: structured report for the loaded rom
@@ -30463,6 +30479,23 @@ function createShell(root, options = {}) {
     render(blankFrame());
   }
 
+  // prefill repl without submitting; select trailing numeric value
+  // so typing replaces it (atlas poke: edit value, then enter).
+  function prefillConsoleSnippet(snippet, { selectValue = false } = {}) {
+    consoleInput.value = snippet;
+    consoleSurfaceState.setTab('console');
+    renderConsolePlacement(true);
+    renderCompletions();
+    consoleInput.focus?.();
+    if (selectValue) {
+      const match = /(-?\d+)(\)\s*)$/.exec(snippet);
+      if (match && consoleInput.setSelectionRange) {
+        const start = snippet.length - match[0].length;
+        consoleInput.setSelectionRange(start, start + match[1].length);
+      }
+    }
+  }
+
   let activeAtlasPack = null;
   let atlasPanelKey = null;
   function updateAtlasPanel() {
@@ -30501,18 +30534,14 @@ function createShell(root, options = {}) {
       const chip = shellElement('button', 'corebump-row-chip',
         `${status === 'unverified' ? '?' : '◎'} ${entry.label}: machine 0x${entry.machineAddress.toString(16)}${bank} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue} · ${status}${confidence}`);
       chip.type = 'button';
-      chip.title = `insert into repl: ${snippet}`;
-      chip.addEventListener('click', () => {
-        consoleInput.value = snippet;
-        consoleSurfaceState.setTab('console');
-        renderConsolePlacement(true);
-        renderCompletions();
-      });
-      const runButton = shellElement('button', 'corebump-row-run', '▶ poke');
-      runButton.type = 'button';
-      runButton.setAttribute('aria-label', `poke ${entry.label}`);
-      runButton.addEventListener('click', () => runConsoleSnippet(snippet));
-      item.append(chip, runButton);
+      chip.title = `edit poke in repl (not submitted): ${snippet}`;
+      chip.addEventListener('click', () => prefillConsoleSnippet(snippet, { selectValue: true }));
+      const editButton = shellElement('button', 'corebump-row-run', '✎ poke…');
+      editButton.type = 'button';
+      editButton.title = 'open poke in repl with value selected — edit, then enter to run';
+      editButton.setAttribute('aria-label', `edit poke value for ${entry.label} in repl`);
+      editButton.addEventListener('click', () => prefillConsoleSnippet(snippet, { selectValue: true }));
+      item.append(chip, editButton);
       atlasLive.append(item);
     }
   }
@@ -30614,19 +30643,29 @@ function createShell(root, options = {}) {
       if (row.snippet) {
         const button = shellElement('button', 'corebump-row-chip', `${row.label} — ${row.detail}`);
         button.type = 'button';
-        button.title = `insert into repl: ${row.snippet}`;
-        button.addEventListener('click', () => {
-          consoleInput.value = row.snippet;
-          consoleSurfaceState.setTab('console');
-          renderConsolePlacement(true);
-          renderCompletions();
-        });
-        const runButton = shellElement('button', 'corebump-row-run', '▶ run');
-        runButton.type = 'button';
-        runButton.title = `run now: ${row.snippet}`;
-        runButton.setAttribute('aria-label', `run ${row.label}`);
-        runButton.addEventListener('click', () => runConsoleSnippet(row.snippet));
-        item.append(button, runButton);
+        button.title = row.prefillOnly
+          ? `edit in repl (not submitted): ${row.snippet}`
+          : `insert into repl: ${row.snippet}`;
+        button.addEventListener('click', () => prefillConsoleSnippet(row.snippet, {
+          selectValue: row.selectValue === true,
+        }));
+        if (row.prefillOnly) {
+          // atlas poke: no play button running the current value —
+          // ✎ opens the repl prefilled, value selected for editing.
+          const editButton = shellElement('button', 'corebump-row-run', '✎ poke…');
+          editButton.type = 'button';
+          editButton.title = 'open poke in repl with value selected — edit, then enter to run';
+          editButton.setAttribute('aria-label', `edit poke value for ${row.label} in repl`);
+          editButton.addEventListener('click', () => prefillConsoleSnippet(row.snippet, { selectValue: true }));
+          item.append(button, editButton);
+        } else {
+          const runButton = shellElement('button', 'corebump-row-run', '▶ run');
+          runButton.type = 'button';
+          runButton.title = `run now: ${row.snippet}`;
+          runButton.setAttribute('aria-label', `run ${row.label}`);
+          runButton.addEventListener('click', () => runConsoleSnippet(row.snippet));
+          item.append(button, runButton);
+        }
       } else {
         item.textContent = row.detail ? `${row.label} — ${row.detail}` : row.label;
       }

@@ -433,12 +433,26 @@ export class ToolSession {
   pokeAtlas(entryId, value) {
     const entry = this.atlasPack?.entries.find((candidate) => candidate.id === entryId);
     if (!entry) throw toolError('unknown-atlas-entry', `no atlas entry: ${entryId}`);
+    const before = readAtlasEntryLive(this.runtime, entry);
     const registerMatch = /^registers\[(\d+)\]$/.exec(entry.stateSchemaPath ?? '');
-    if (registerMatch) return this.pokeRegister(Number(registerMatch[1]), value);
-    if (/^[a-zA-Z]+\[\d+\]$/.test(entry.stateSchemaPath ?? '')) {
-      return this.pokeStatePath(entry.stateSchemaPath, value);
-    }
-    return this.pokeMemory(entry.machineAddress, value);
+    const event = registerMatch
+      ? this.pokeRegister(Number(registerMatch[1]), value)
+      : /^[a-zA-Z]+\[\d+\]$/.test(entry.stateSchemaPath ?? '')
+        ? this.pokeStatePath(entry.stateSchemaPath, value)
+        : this.pokeMemory(entry.machineAddress, value);
+    const after = readAtlasEntryLive(this.runtime, entry);
+    // immediate read-back proof: mutation landed in machine state.
+    // durability in-game is separate — the program may overwrite or
+    // cache this byte; atlas row value after quanta is the check.
+    event.proof = {
+      entryId, requested: value,
+      before: before.stateSchemaValue,
+      after: after.stateSchemaValue,
+      machineAfter: after.machineValue,
+      landed: after.stateSchemaValue === value,
+      note: 'landed in state now; if atlas value reverts after quanta, game overwrote/cached it or candidate address is wrong',
+    };
+    return event;
   }
 
   // promote a recorded ephemeral poke to a named binding.

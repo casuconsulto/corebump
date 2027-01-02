@@ -250,8 +250,10 @@ export function consolePanels(session, { traceLimit = 50, stateHash = null } = {
       const row = {
         id: entry.id, kind: 'atlas',
         label: `${status === 'unverified' ? '? ' : ''}${entry.label}`,
-        detail: `machine 0x${entry.machineAddress.toString(16)}${bank} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue} · ${status}${confidence}`,
+        detail: `machine 0x${entry.machineAddress.toString(16)}${bank} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue} · ${status}${confidence} · ✎ tap to edit poke value in repl`,
         snippet: `machine.pokeAtlas('${entry.id}', ${live.stateSchemaValue})`,
+        prefillOnly: true,
+        selectValue: true,
       };
       watch.push(row);
       atlas.push(row);

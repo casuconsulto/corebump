@@ -224,3 +224,20 @@ test('cli probe/differential/verify on a local synthetic rom export evidence onl
   assert.equal(verified.verification.status, 'observe-and-poke');
   assert.match(verified.warning, /never written/);
 });
+
+test('poke-state-path mutation is durable across quanta and snapshot/restore (synthetic)', () => {
+  const pack = POKEMON_ATLAS_PACKS[1];
+  const x = pack.entries.find((entry) => entry.id === 'pokemon.gen2.player.x');
+  const runtime = new Runtime(runtimeAssemblyForCore('corebump.gameboy-color'));
+  runtime.loadMedia(GEN2_ROM);
+  for (let i = 0; i < 30; i += 1) runtime.step({});
+  runtime.applyMutator({ type: 'poke-state-path', path: x.stateSchemaPath, value: 17 });
+  assert.equal(probePokemonAtlas(runtime, pack).values.find((v) => v.id === x.id).value, 17);
+  for (let i = 0; i < 120; i += 1) runtime.step({});
+  assert.equal(probePokemonAtlas(runtime, pack).values.find((v) => v.id === x.id).value, 17,
+    'synthetic program does not overwrite wram candidate; a real-game revert means game overwrite/cache or wrong candidate');
+  const snapshot = runtime.snapshot();
+  runtime.applyMutator({ type: 'poke-state-path', path: x.stateSchemaPath, value: 3 });
+  runtime.restore(snapshot);
+  assert.equal(probePokemonAtlas(runtime, pack).values.find((v) => v.id === x.id).value, 17);
+});

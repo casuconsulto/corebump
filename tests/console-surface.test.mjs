@@ -250,4 +250,6 @@ test('devtools scaffolding: history, completion, inspection, grouping, filter, s
   assert.ok(panels.trace.every((row) => row.snippet && row.kind));
   assert.ok(devtoolsSummary(session, panels).some((row) => /atlas/.test(row.label)));
   assert.ok(panels.atlas.every((row) => row.kind === 'atlas' && row.id));
+  assert.ok(panels.atlas.every((row) => row.prefillOnly === true && row.selectValue === true));
+  assert.ok(panels.atlas.every((row) => /edit poke value/.test(row.detail)));
 });

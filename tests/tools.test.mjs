@@ -143,6 +143,9 @@ test('poke is frictionless, recorded ephemeral, promotable to binding', () => {
   const event = session.pokeAtlas('fixture.sprite-x', 42);
   assert.equal(event.ephemeral, true);
   assert.equal(session.runtime.getState().registers[0], 42);
+  assert.equal(event.proof.landed, true);
+  assert.equal(event.proof.after, 42);
+  assert.match(event.proof.note, /overwrote\/cached/);
   const binding = session.promotePoke(event.id, { label: 'keep x at 42' });
   assert.equal(binding.action.kind, 'poke-register');
   session.pokeRegister(0, 7);
