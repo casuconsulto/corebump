@@ -35,6 +35,13 @@ docs/gameboy-color.md).
 - spec amendments as the build teaches are allowed and labeled;
   changing a settled oz ruling is not an amendment, it is a
   question back to oz.
+- after every major build, oz tests and surfaces issues; the next
+  build starts by opening a new subspec with a semantic slug and
+  working through it in dependency order before implementation.
+  the parent spec ( in casuconsulto/specs) carries a
+  subspec index with a brief summary and pointer per subspec,
+  appended as the project goes on. a draft subspec is not build
+  authorization; ratification is.
 
 ## autonomy contract (ratified)
 
