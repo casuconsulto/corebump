@@ -34,7 +34,7 @@ import { ToolSession, createDevConsole } from './tools.js';
 import { createIndexedDbTraceArchive } from './trace-archive.js';
 import { createObservableSession } from './reactive-session.js';
 import { spectatorViewState } from './spectator-view.js';
-import { DEVTOOLS_ANCHORS, DEVTOOLS_TABS, completeReplInput, consolePanels, coreShouldRun, createConsoleSurfaceState, createReplHistory, devtoolsResizePct, defaultDevtoolsTab, devtoolsSessionSyncAction, devtoolsStatusText, devtoolsTabOverflow, filterPanelRows, groupRegistryRows, inspectValue, isPhoneDevtools, loadDevtoolsPrefs, replCompletionCandidates, saveDevtoolsPrefs } from './console-surface.js';
+import { DEVTOOLS_ANCHORS, DEVTOOLS_TABS, attachEnterSubmit, completeReplInput, consolePanels, coreShouldRun, createConsoleSurfaceState, createReplHistory, devtoolsResizePct, defaultDevtoolsTab, devtoolsSessionSyncAction, devtoolsStatusText, devtoolsTabOverflow, filterPanelRows, groupRegistryRows, inspectValue, isEnterSubmitEvent, isPhoneDevtools, loadDevtoolsPrefs, replCompletionCandidates, saveDevtoolsPrefs } from './console-surface.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
 import { GAMEBOY_COLOR_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-color-fixture-rom.js';
@@ -1094,6 +1094,8 @@ export function createShell(root, options = {}) {
   spectateState.style.maxHeight = '16rem'; spectateState.style.overflow = 'auto';
   spectateState.style.whiteSpace = 'pre-wrap'; spectateState.style.wordBreak = 'break-word';
   const spectateInput = shellElement('input', 'corebump-devtools-search');
+  spectateInput.type = 'text';
+  spectateInput.setAttribute('enterkeyhint', 'send');
   spectateInput.placeholder = 'feedback / steer / branch charter…';
   spectateInput.setAttribute('aria-label', 'spectator feedback or branch charter');
   for (const [a,v] of [['autocorrect','off'],['autocapitalize','none'],['autocomplete','off'],['spellcheck','false']]) spectateInput.setAttribute(a,v);
@@ -1177,10 +1179,16 @@ export function createShell(root, options = {}) {
     });
   }
   spectateButtons.login.addEventListener('click', () => { window.location.href = '/auth/login'; });
-  spectateButtons.feedback.addEventListener('click', () => {
-    try { spectatorHub.steer(spectatorSession.principal, spectateInput.value); spectateStatus.textContent='✓ feedback queued as human steer'; }
-    catch(e){ spectateStatus.textContent=`✕ ${e.message}`; } renderSpectate();
-  });
+  function sendSpectateFeedback() {
+    try {
+      spectatorHub.steer(spectatorSession.principal, spectateInput.value);
+      spectateInput.value = '';
+      spectateStatus.textContent='✓ feedback queued as human steer';
+    } catch(e){ spectateStatus.textContent=`✕ ${e.message}`; }
+    renderSpectate();
+  }
+  spectateButtons.feedback.addEventListener('click', sendSpectateFeedback);
+  attachEnterSubmit(spectateInput, sendSpectateFeedback);
   spectateButtons.branch.addEventListener('click', () => {
     try { const b=spectatorHub.branch(spectatorSession.principal,{charter:spectateInput.value}); spectateStatus.textContent=`✓ ${b.branchId} created, evidence-only return`; }
     catch(e){ spectateStatus.textContent=`✕ ${e.message}`; } renderSpectate();
@@ -3065,7 +3073,7 @@ export function createShell(root, options = {}) {
   consoleRun.addEventListener('click', runConsoleLine);
   consoleInput.addEventListener('input', () => renderCompletions());
   consoleInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') { event.preventDefault(); runConsoleLine(); }
+    if (isEnterSubmitEvent(event)) { event.preventDefault(); runConsoleLine(); }
     else if (event.key === 'Tab') {
       event.preventDefault();
       const candidates = replCompletionCandidates(devConsole?.registryPane() ?? []);

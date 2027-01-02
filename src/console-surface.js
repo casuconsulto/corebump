@@ -431,6 +431,27 @@ export const REPL_BASE_COMPLETIONS = Object.freeze([
   'act.js(', 'bind(', 'breakpoint(', 'define(', 'exportModule()', 'print(',
 ]);
 
+// enter submits a single-line devtools input (console repl,
+// spectator feedback). key or code, numpad included; ime
+// composition enter confirms the composition, never submits.
+// shift+enter is left alone for future multiline editors.
+export function isEnterSubmitEvent(event) {
+  if (!event || event.isComposing || event.shiftKey) return false;
+  return event.key === 'Enter' || event.code === 'Enter' || event.code === 'NumpadEnter';
+}
+
+export function attachEnterSubmit(input, submit) {
+  const handler = (event) => {
+    if (!isEnterSubmitEvent(event)) return false;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    submit();
+    return true;
+  };
+  input.addEventListener('keydown', handler);
+  return handler;
+}
+
 export function replCompletionCandidates(registryRows = []) {
   const names = new Set(REPL_BASE_COMPLETIONS);
   for (const row of registryRows) {

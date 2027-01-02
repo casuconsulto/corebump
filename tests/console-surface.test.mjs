@@ -5,6 +5,8 @@ import { FIXTURE_ATLAS_PACK } from '../src/atlas.js';
 import { DEFAULT_ASSEMBLY_PROFILE, runtimeAssemblyFromProfile } from '../src/assembly.js';
 import {
   CONSOLE_VIEWS,
+  attachEnterSubmit,
+  isEnterSubmitEvent,
   consolePanels,
   coreShouldRun,
   createConsoleSurfaceState,
@@ -341,4 +343,26 @@ test('inspector budget before populate: huge value bounded rows + text', async (
   for (let i = 0; i < 50000; i += 1) wide[`k${i}`] = i;
   assert.ok(inspectValue(wide).length <= 121);
   assert.ok(formatEvalValue(wide).length <= 4100);
+});
+
+test('enter submits devtools single-line inputs (console + spectate feedback)', () => {
+  assert.equal(isEnterSubmitEvent({ key: 'Enter' }), true);
+  assert.equal(isEnterSubmitEvent({ code: 'NumpadEnter' }), true);
+  assert.equal(isEnterSubmitEvent({ key: 'Enter', isComposing: true }), false);
+  assert.equal(isEnterSubmitEvent({ key: 'Enter', shiftKey: true }), false);
+  assert.equal(isEnterSubmitEvent({ key: 'a', code: 'KeyA' }), false);
+  // handler wiring: enter sends once, other keys never send,
+  // default + propagation stopped so game keys cannot also fire
+  const listeners = {};
+  const input = { addEventListener: (type, fn) => { listeners[type] = fn; } };
+  let sent = 0;
+  attachEnterSubmit(input, () => { sent += 1; });
+  let prevented = 0; let stopped = 0;
+  const ev = (fields) => ({ preventDefault: () => { prevented += 1; }, stopPropagation: () => { stopped += 1; }, ...fields });
+  assert.equal(listeners.keydown(ev({ key: 'x', code: 'KeyX' })), false);
+  assert.equal(sent, 0);
+  assert.equal(listeners.keydown(ev({ key: 'Enter', code: 'Enter' })), true);
+  assert.equal(sent, 1);
+  assert.equal(prevented, 1);
+  assert.equal(stopped, 1);
 });

@@ -24110,6 +24110,27 @@ const REPL_BASE_COMPLETIONS = Object.freeze([
   'act.js(', 'bind(', 'breakpoint(', 'define(', 'exportModule()', 'print(',
 ]);
 
+// enter submits a single-line devtools input (console repl,
+// spectator feedback). key or code, numpad included; ime
+// composition enter confirms the composition, never submits.
+// shift+enter is left alone for future multiline editors.
+function isEnterSubmitEvent(event) {
+  if (!event || event.isComposing || event.shiftKey) return false;
+  return event.key === 'Enter' || event.code === 'Enter' || event.code === 'NumpadEnter';
+}
+
+function attachEnterSubmit(input, submit) {
+  const handler = (event) => {
+    if (!isEnterSubmitEvent(event)) return false;
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    submit();
+    return true;
+  };
+  input.addEventListener('keydown', handler);
+  return handler;
+}
+
 function replCompletionCandidates(registryRows = []) {
   const names = new Set(REPL_BASE_COMPLETIONS);
   for (const row of registryRows) {
@@ -34533,6 +34554,8 @@ function createShell(root, options = {}) {
   spectateState.style.maxHeight = '16rem'; spectateState.style.overflow = 'auto';
   spectateState.style.whiteSpace = 'pre-wrap'; spectateState.style.wordBreak = 'break-word';
   const spectateInput = shellElement('input', 'corebump-devtools-search');
+  spectateInput.type = 'text';
+  spectateInput.setAttribute('enterkeyhint', 'send');
   spectateInput.placeholder = 'feedback / steer / branch charter…';
   spectateInput.setAttribute('aria-label', 'spectator feedback or branch charter');
   for (const [a,v] of [['autocorrect','off'],['autocapitalize','none'],['autocomplete','off'],['spellcheck','false']]) spectateInput.setAttribute(a,v);
@@ -34616,10 +34639,16 @@ function createShell(root, options = {}) {
     });
   }
   spectateButtons.login.addEventListener('click', () => { window.location.href = '/auth/login'; });
-  spectateButtons.feedback.addEventListener('click', () => {
-    try { spectatorHub.steer(spectatorSession.principal, spectateInput.value); spectateStatus.textContent='✓ feedback queued as human steer'; }
-    catch(e){ spectateStatus.textContent=`✕ ${e.message}`; } renderSpectate();
-  });
+  function sendSpectateFeedback() {
+    try {
+      spectatorHub.steer(spectatorSession.principal, spectateInput.value);
+      spectateInput.value = '';
+      spectateStatus.textContent='✓ feedback queued as human steer';
+    } catch(e){ spectateStatus.textContent=`✕ ${e.message}`; }
+    renderSpectate();
+  }
+  spectateButtons.feedback.addEventListener('click', sendSpectateFeedback);
+  attachEnterSubmit(spectateInput, sendSpectateFeedback);
   spectateButtons.branch.addEventListener('click', () => {
     try { const b=spectatorHub.branch(spectatorSession.principal,{charter:spectateInput.value}); spectateStatus.textContent=`✓ ${b.branchId} created, evidence-only return`; }
     catch(e){ spectateStatus.textContent=`✕ ${e.message}`; } renderSpectate();
@@ -36504,7 +36533,7 @@ function createShell(root, options = {}) {
   consoleRun.addEventListener('click', runConsoleLine);
   consoleInput.addEventListener('input', () => renderCompletions());
   consoleInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') { event.preventDefault(); runConsoleLine(); }
+    if (isEnterSubmitEvent(event)) { event.preventDefault(); runConsoleLine(); }
     else if (event.key === 'Tab') {
       event.preventDefault();
       const candidates = replCompletionCandidates(devConsole?.registryPane() ?? []);
