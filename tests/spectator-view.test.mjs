@@ -94,3 +94,17 @@ test('thinking content visible in state rows', () => {
   const v = spectatorViewState({ session: session(['*:*']), sync });
   assert.match(v.stateRows.join('\n'), /💭 reflect: door east, test right\+a/);
 });
+
+test('counts pinned chips drill-down, not header rows', async () => {
+  const { spectatorViewState } = await import('../src/spectator-view.js');
+  const v = spectatorViewState({ session: null, sync: { humanPresent: false, logTail: [],
+    state: { runId: 'r', gameId: 'g', gameTitle: 'gold', romHash: 'abc',
+      clock: { quantum: 1 }, budget: {}, horizon: {},
+      hooks: [{ name: 'door', kind: 'work' }],
+      hypotheses: [{ id: 'h1', claim: 'east door', state: 'unverified' }],
+      thinking: [{ degree: 'reflect', compressed: 'try right' }] } } });
+  assert.ok(!v.stateRows.some((r) => /hooks watching/.test(r)));
+  assert.deepEqual(v.pinnedChips.map((c) => c.id), ['hooks', 'hypotheses', 'thinking']);
+  assert.match(v.pinnedChips[0].detail[0], /door/);
+  assert.match(v.stateRows[0], /watching gold/);
+});

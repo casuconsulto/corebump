@@ -117,6 +117,7 @@ export class ReactiveSpectatorHub {
     if (!runId) throw sfError('bad-hub', 'spectator hub needs runId');
     this.runId = runId;
     this.gameId = gameId;
+    this.gameTitle = null;
     this.romHash = romHash;
     this.machine = machine;
     this.hypothesisLedger = hypothesisLedger;
@@ -168,6 +169,7 @@ export class ReactiveSpectatorHub {
     return {
       runId: this.runId,
       gameId: this.gameId,
+      gameTitle: this.gameTitle ?? null,
       romHash: this.romHash,
       clock: this.machine ? { ...this.machine.clock } : null,
       budget: this.machine ? this.machine.remainingBudget() : null,

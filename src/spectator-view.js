@@ -55,14 +55,13 @@ export function spectatorViewState({ session = null, sync = null, error = null }
     // plain-language run state first; raw json is drill-down
     // (rawState, rendered collapsed as the debug menu's debug menu).
     stateRows: state ? [
-      `▶ watching ${state.gameId} — ${state.operator ?? 'no operator yet'}`,
+      `▶ watching ${state.gameTitle ?? state.gameId} — ${state.operator ?? 'no operator yet'}`,
       state.clock
         ? `${state.steps ?? 0} steps in · game at frame ${state.clock.quantum}`
         : 'no machine attached yet',
       state.budget
         ? `thinking allowance left: ${state.budget.thinkingTokens ?? 'n/a'} tokens · ${state.budget.hookFires ?? 'n/a'} hook firings · ${state.budget.callbacksThisInterval ?? 'n/a'} callbacks this interval`
         : 'budget not reported',
-      `${state.hooks.length} hooks watching · ${state.hypotheses.length} hypotheses open · ${state.thinking.length} thinking entries`,
       // visible thought process: latest thinking content itself
       // (stored caveman-compressed working memory, labeled as such).
       ...state.thinking.slice(-3).map((t) =>
@@ -70,6 +69,18 @@ export function spectatorViewState({ session = null, sync = null, error = null }
       state.horizon?.honest ?? 'run history horizon not reported',
       `run ${state.runId} · rom ${state.romHash ?? 'unhashed'} (hash only, never bytes)`,
     ] : ['○ no spectator run joined yet'],
+    // counts pinned as drill-down chips, not stuck in header rows
+    pinnedChips: state ? [
+      { id: 'hooks', label: `⚓ ${state.hooks.length} hooks watching`,
+        detail: state.hooks.map((h) => typeof h === 'object'
+          ? `${h.name} (${h.kind})` : String(h)) },
+      { id: 'hypotheses', label: `? ${state.hypotheses.length} hypotheses open`,
+        detail: state.hypotheses.map((h) => typeof h === 'object'
+          ? `${h.id}: ${h.claim} [${h.state}]` : String(h)) },
+      { id: 'thinking', label: `💭 ${state.thinking.length} thinking entries`,
+        detail: state.thinking.map((t) => typeof t === 'object'
+          ? `${t.degree}: ${t.compressed ?? t.text ?? ''}` : String(t)) },
+    ] : [],
     rawState: state ? JSON.stringify(state, null, 1).slice(0, 4000) : null,
     logTail,
     logBound: SPECTATOR_VIEW_LOG_BOUND,

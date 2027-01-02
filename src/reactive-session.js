@@ -55,7 +55,8 @@ export function stubLlmOperator() {
 
 export function createObservableSession({
   runId = 'observe-1',
-  gameId = 'corebump.pack.libbet',
+  gameId = 'unmapped',
+  gameTitle = null,
   romHash = null,
   llmOperator = null,
   operatorLabel = null,
@@ -66,6 +67,7 @@ export function createObservableSession({
   let lastQuantum = 0;
   let procedureQueue = []; // llm procedure steps {inputs, untilQuantum}
   let pendingSteer = [];
+  let currentGame = { gameId, gameTitle, romHash };
   let currentOperatorLabel = operatorLabel
     ?? (llmOperator ? 'nim-cheap operator' : STUB_OPERATOR_LABEL);
 
@@ -126,7 +128,8 @@ export function createObservableSession({
     source: 'machine',
   });
   hub.recordEvent('game', {
-    quantum: 0, label: `session ${runId} started on ${gameId}`,
+    quantum: 0,
+    label: gameTitle ? `now watching ${gameTitle}` : 'session waiting for a rom',
     detail: { operator: currentOperatorLabel },
   });
   hub.recordEvent('hypothesis', {
@@ -156,6 +159,26 @@ export function createObservableSession({
       }
       return currentOperatorLabel;
     },
+
+    // bind session to rom actually loaded; never a baked-in
+    // example game. title/hash only, custody holds.
+    setGame({ title = null, gameId: gid = null, romHash: hash = null } = {}) {
+      const next = {
+        gameTitle: title ?? currentGame.gameTitle,
+        gameId: gid ?? title ?? currentGame.gameId,
+        romHash: hash ? String(hash).slice(0, 12) : currentGame.romHash,
+      };
+      const changed = JSON.stringify(next) !== JSON.stringify(currentGame);
+      currentGame = next;
+      hub.gameId = next.gameId; hub.gameTitle = next.gameTitle;
+      hub.romHash = next.romHash;
+      if (changed && next.gameTitle) hub.recordEvent('game', {
+        quantum: lastQuantum, label: `now watching ${next.gameTitle}`,
+        detail: { romHash: next.romHash },
+      });
+      return { ...currentGame };
+    },
+    get game() { return { ...currentGame }; },
 
     // one operator step. quantum/humanMs come from the running
     // game when shell-local; synthetic callers pass their own.
@@ -217,7 +240,9 @@ export function createObservableSession({
     operatorPayload(reason = 'checkpoint') {
       const state = hub.machineState();
       return {
-        kind: 'corebump.reactive-callback', reason, runId, gameId, romHash,
+        kind: 'corebump.reactive-callback', reason, runId,
+        gameId: currentGame.gameId, gameTitle: currentGame.gameTitle,
+        romHash: currentGame.romHash,
         clock: state.clock, budget: state.budget, steps: stepCount,
         tiers: {
           hooks: state.hooks.slice(0, 40),

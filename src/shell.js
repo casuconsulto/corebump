@@ -1111,13 +1111,19 @@ export function createShell(root, options = {}) {
   const spectateRawBody = shellElement('pre', 'corebump-spectator-state');
   spectateRawBody.style.whiteSpace = 'pre-wrap'; spectateRawBody.style.wordBreak = 'break-word';
   spectateRaw.append(spectateRawSummary, spectateRawBody);
-  spectatePane.append(spectateIdentity, spectateState, spectateRaw, spectateInput, spectateRow, spectateStatus);
+  const spectateChips = shellElement('div', 'corebump-controls corebump-spectate-chips');
+  spectateChips.style.position = 'sticky'; spectateChips.style.top = '0';
+  spectatePane.append(spectateIdentity, spectateChips, spectateState, spectateRaw, spectateInput, spectateRow, spectateStatus);
   let spectatorSession = null, spectatorSync = null, spectatorError = null;
   const libbetEntry = HOMEBREW_PACK.find((e) => e.id === 'corebump.pack.libbet') ?? HOMEBREW_PACK[0];
-  const observableSession = createObservableSession({
-    runId: 'observe-libbet', gameId: libbetEntry?.id ?? 'unmapped',
-    romHash: libbetEntry?.sha256?.slice(0, 12) ?? null,
-  });
+  // session binds to rom actually loaded at hand-over, never a
+  // baked-in example game (oz saw libbet while playing other rom).
+  const observableSession = createObservableSession({ runId: 'observe-current' });
+  function bindObservableGame() {
+    if (runtime) observableSession.setGame({
+      title: romName ?? 'current rom', romHash: runtime.romHash ?? null,
+    });
+  }
   const spectatorHub = observableSession.hub;
   let observeTimer = null;
   let inputSource = 'human'; // human | reactive — named, reversible
@@ -1175,6 +1181,7 @@ export function createShell(root, options = {}) {
       spectateStatus.textContent = '✕ no rom loaded: load the rom you are using first, then hand controller to reactive machine';
       return;
     }
+    bindObservableGame();
     inputSource = 'reactive';
     keyboardPressed.clear(); touchPressed.clear();
     if (observeTimer) {
@@ -1199,6 +1206,12 @@ export function createShell(root, options = {}) {
   function renderSpectate() {
     const view = spectatorViewState({ session: spectatorSession, sync: spectatorSync, error: spectatorError });
     spectateIdentity.textContent = `${view.identityLabel} · ${view.humanLabel}`;
+    spectateChips.replaceChildren(...(view.pinnedChips ?? []).map((chip) => {
+      const d = shellElement('details', 'corebump-chip');
+      d.append(shellElement('summary', '', chip.label),
+        shellElement('pre', 'corebump-hint', chip.detail.join('\n') || 'none yet'));
+      return d;
+    }));
     // autoscroll log tail into view unless reader scrolled up;
     // returning to bottom resumes following.
     const followLog = spectateState.scrollHeight - spectateState.scrollTop

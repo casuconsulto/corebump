@@ -158,11 +158,15 @@ export class ReactiveOperator {
       charter, humanSteer: steer.slice(0, 10), callbackPayload: payload,
     });
     const attempts = [
-      { url: this.config.harnessUrl, token: this.config.harnessToken, route: '343-harness-api' },
+      { url: this.config.harnessUrl, token: this.config.harnessToken, route: '343-harness-api', model: this.config.model },
       ...(this.config.fallbackUrl && this.config.fallbackUrl !== this.config.harnessUrl
-        ? [{ url: this.config.fallbackUrl, token: this.config.fallbackToken, route: '343-harness-loopback-fallback' }]
+        ? [{ url: this.config.fallbackUrl, token: this.config.fallbackToken, route: '343-harness-loopback-fallback', model: this.config.model }]
         : []),
     ];
+    // pinned provider family may have no eligible pool entry
+    // (cooldown/key): retry autopick so a responding model drives,
+    // labeled in decision. auth refusal never falls back.
+    let modelFallbackUsed = false;
     let res; let body; let usedRoute; let primaryError = null;
     for (const attempt of attempts) {
       try {
@@ -177,7 +181,7 @@ export class ReactiveOperator {
             ...(attempt.token ? { authorization: `Bearer ${attempt.token}` } : {}),
           },
           body: JSON.stringify({
-            model: this.config.model,
+            model: attempt.model,
             messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
             max_tokens: this.config.budget.maxTokensPerCall, temperature: 0.2,
           }),
@@ -188,15 +192,23 @@ export class ReactiveOperator {
       }
       body = await res.json().catch(() => ({}));
       if (res.ok) { usedRoute = attempt.route; break; }
-      primaryError = `343 harness refused operator call: ${body?.error?.message ?? res.status}`;
+      const rawMsg = String(body?.error?.message ?? res.status);
+      primaryError = `343 harness refused operator call: ${rawMsg.split('[')[0].trim().slice(0, 200)}`;
       // auth/scope refusal is config truth, never masked by fallback
       if (res.status === 401 || res.status === 403) break;
+      if (!modelFallbackUsed && attempt.model !== 'auto'
+        && /not pinned|no eligible|pool|cooldown|inference failed/i.test(rawMsg)) {
+        modelFallbackUsed = true;
+        attempts.splice(attempts.indexOf(attempt) + 1, 0,
+          { ...attempt, model: 'auto', route: `${attempt.route}+autopick` });
+      }
     }
     if (!usedRoute) throw opError('harness-unavailable', primaryError, 503);
     const text = body.choices?.[0]?.message?.content ?? '';
     return {
       kind: 'corebump.reactive-operator-decision', route: usedRoute,
       fallbackUsed: usedRoute !== '343-harness-api',
+      modelFallbackUsed,
       model: body.model ?? this.config.model,
       provider: res.headers?.get?.('x-harness-provider') ?? null,
       usage: body.usage ?? null, budget,

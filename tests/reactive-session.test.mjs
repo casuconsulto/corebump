@@ -64,3 +64,16 @@ test('hook log plain language, no undefined effect', async () => {
   const labels = s.hub.run.ordered().map((e) => e.label).join('\n');
   assert.doesNotMatch(labels, /undefined|effect undefined/);
 });
+
+test('session binds current rom, no baked libbet', async () => {
+  const { createObservableSession } = await import('../src/reactive-session.js');
+  const s = createObservableSession({});
+  assert.equal(s.hub.machineState().gameId, 'unmapped');
+  s.setGame({ title: 'pokemon gold.gbc', romHash: 'abcdef1234567890' });
+  const st = s.hub.machineState();
+  assert.equal(st.gameTitle, 'pokemon gold.gbc');
+  assert.equal(st.romHash, 'abcdef123456');
+  assert.equal(s.operatorPayload().gameTitle, 'pokemon gold.gbc');
+  assert.ok(s.hub.run.ordered().some((e) => /now watching pokemon gold/.test(e.label)));
+  assert.ok(!s.hub.run.ordered().some((e) => /libbet/i.test(e.label)));
+});

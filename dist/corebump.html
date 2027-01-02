@@ -32915,6 +32915,7 @@ class ReactiveSpectatorHub {
     if (!runId) throw sfError('bad-hub', 'spectator hub needs runId');
     this.runId = runId;
     this.gameId = gameId;
+    this.gameTitle = null;
     this.romHash = romHash;
     this.machine = machine;
     this.hypothesisLedger = hypothesisLedger;
@@ -32966,6 +32967,7 @@ class ReactiveSpectatorHub {
     return {
       runId: this.runId,
       gameId: this.gameId,
+      gameTitle: this.gameTitle ?? null,
       romHash: this.romHash,
       clock: this.machine ? { ...this.machine.clock } : null,
       budget: this.machine ? this.machine.remainingBudget() : null,
@@ -33252,14 +33254,13 @@ function spectatorViewState({ session = null, sync = null, error = null } = {}) 
     // plain-language run state first; raw json is drill-down
     // (rawState, rendered collapsed as the debug menu's debug menu).
     stateRows: state ? [
-      `▶ watching ${state.gameId} — ${state.operator ?? 'no operator yet'}`,
+      `▶ watching ${state.gameTitle ?? state.gameId} — ${state.operator ?? 'no operator yet'}`,
       state.clock
         ? `${state.steps ?? 0} steps in · game at frame ${state.clock.quantum}`
         : 'no machine attached yet',
       state.budget
         ? `thinking allowance left: ${state.budget.thinkingTokens ?? 'n/a'} tokens · ${state.budget.hookFires ?? 'n/a'} hook firings · ${state.budget.callbacksThisInterval ?? 'n/a'} callbacks this interval`
         : 'budget not reported',
-      `${state.hooks.length} hooks watching · ${state.hypotheses.length} hypotheses open · ${state.thinking.length} thinking entries`,
       // visible thought process: latest thinking content itself
       // (stored caveman-compressed working memory, labeled as such).
       ...state.thinking.slice(-3).map((t) =>
@@ -33267,6 +33268,18 @@ function spectatorViewState({ session = null, sync = null, error = null } = {}) 
       state.horizon?.honest ?? 'run history horizon not reported',
       `run ${state.runId} · rom ${state.romHash ?? 'unhashed'} (hash only, never bytes)`,
     ] : ['○ no spectator run joined yet'],
+    // counts pinned as drill-down chips, not stuck in header rows
+    pinnedChips: state ? [
+      { id: 'hooks', label: `⚓ ${state.hooks.length} hooks watching`,
+        detail: state.hooks.map((h) => typeof h === 'object'
+          ? `${h.name} (${h.kind})` : String(h)) },
+      { id: 'hypotheses', label: `? ${state.hypotheses.length} hypotheses open`,
+        detail: state.hypotheses.map((h) => typeof h === 'object'
+          ? `${h.id}: ${h.claim} [${h.state}]` : String(h)) },
+      { id: 'thinking', label: `💭 ${state.thinking.length} thinking entries`,
+        detail: state.thinking.map((t) => typeof t === 'object'
+          ? `${t.degree}: ${t.compressed ?? t.text ?? ''}` : String(t)) },
+    ] : [],
     rawState: state ? JSON.stringify(state, null, 1).slice(0, 4000) : null,
     logTail,
     logBound: SPECTATOR_VIEW_LOG_BOUND,
@@ -33326,7 +33339,8 @@ function stubLlmOperator() {
 
 function createObservableSession({
   runId = 'observe-1',
-  gameId = 'corebump.pack.libbet',
+  gameId = 'unmapped',
+  gameTitle = null,
   romHash = null,
   llmOperator = null,
   operatorLabel = null,
@@ -33337,6 +33351,7 @@ function createObservableSession({
   let lastQuantum = 0;
   let procedureQueue = []; // llm procedure steps {inputs, untilQuantum}
   let pendingSteer = [];
+  let currentGame = { gameId, gameTitle, romHash };
   let currentOperatorLabel = operatorLabel
     ?? (llmOperator ? 'nim-cheap operator' : STUB_OPERATOR_LABEL);
 
@@ -33397,7 +33412,8 @@ function createObservableSession({
     source: 'machine',
   });
   hub.recordEvent('game', {
-    quantum: 0, label: `session ${runId} started on ${gameId}`,
+    quantum: 0,
+    label: gameTitle ? `now watching ${gameTitle}` : 'session waiting for a rom',
     detail: { operator: currentOperatorLabel },
   });
   hub.recordEvent('hypothesis', {
@@ -33427,6 +33443,26 @@ function createObservableSession({
       }
       return currentOperatorLabel;
     },
+
+    // bind session to rom actually loaded; never a baked-in
+    // example game. title/hash only, custody holds.
+    setGame({ title = null, gameId: gid = null, romHash: hash = null } = {}) {
+      const next = {
+        gameTitle: title ?? currentGame.gameTitle,
+        gameId: gid ?? title ?? currentGame.gameId,
+        romHash: hash ? String(hash).slice(0, 12) : currentGame.romHash,
+      };
+      const changed = JSON.stringify(next) !== JSON.stringify(currentGame);
+      currentGame = next;
+      hub.gameId = next.gameId; hub.gameTitle = next.gameTitle;
+      hub.romHash = next.romHash;
+      if (changed && next.gameTitle) hub.recordEvent('game', {
+        quantum: lastQuantum, label: `now watching ${next.gameTitle}`,
+        detail: { romHash: next.romHash },
+      });
+      return { ...currentGame };
+    },
+    get game() { return { ...currentGame }; },
 
     // one operator step. quantum/humanMs come from the running
     // game when shell-local; synthetic callers pass their own.
@@ -33488,7 +33524,9 @@ function createObservableSession({
     operatorPayload(reason = 'checkpoint') {
       const state = hub.machineState();
       return {
-        kind: 'corebump.reactive-callback', reason, runId, gameId, romHash,
+        kind: 'corebump.reactive-callback', reason, runId,
+        gameId: currentGame.gameId, gameTitle: currentGame.gameTitle,
+        romHash: currentGame.romHash,
         clock: state.clock, budget: state.budget, steps: stepCount,
         tiers: {
           hooks: state.hooks.slice(0, 40),
@@ -34729,13 +34767,19 @@ function createShell(root, options = {}) {
   const spectateRawBody = shellElement('pre', 'corebump-spectator-state');
   spectateRawBody.style.whiteSpace = 'pre-wrap'; spectateRawBody.style.wordBreak = 'break-word';
   spectateRaw.append(spectateRawSummary, spectateRawBody);
-  spectatePane.append(spectateIdentity, spectateState, spectateRaw, spectateInput, spectateRow, spectateStatus);
+  const spectateChips = shellElement('div', 'corebump-controls corebump-spectate-chips');
+  spectateChips.style.position = 'sticky'; spectateChips.style.top = '0';
+  spectatePane.append(spectateIdentity, spectateChips, spectateState, spectateRaw, spectateInput, spectateRow, spectateStatus);
   let spectatorSession = null, spectatorSync = null, spectatorError = null;
   const libbetEntry = HOMEBREW_PACK.find((e) => e.id === 'corebump.pack.libbet') ?? HOMEBREW_PACK[0];
-  const observableSession = createObservableSession({
-    runId: 'observe-libbet', gameId: libbetEntry?.id ?? 'unmapped',
-    romHash: libbetEntry?.sha256?.slice(0, 12) ?? null,
-  });
+  // session binds to rom actually loaded at hand-over, never a
+  // baked-in example game (oz saw libbet while playing other rom).
+  const observableSession = createObservableSession({ runId: 'observe-current' });
+  function bindObservableGame() {
+    if (runtime) observableSession.setGame({
+      title: romName ?? 'current rom', romHash: runtime.romHash ?? null,
+    });
+  }
   const spectatorHub = observableSession.hub;
   let observeTimer = null;
   let inputSource = 'human'; // human | reactive — named, reversible
@@ -34793,6 +34837,7 @@ function createShell(root, options = {}) {
       spectateStatus.textContent = '✕ no rom loaded: load the rom you are using first, then hand controller to reactive machine';
       return;
     }
+    bindObservableGame();
     inputSource = 'reactive';
     keyboardPressed.clear(); touchPressed.clear();
     if (observeTimer) {
@@ -34817,6 +34862,12 @@ function createShell(root, options = {}) {
   function renderSpectate() {
     const view = spectatorViewState({ session: spectatorSession, sync: spectatorSync, error: spectatorError });
     spectateIdentity.textContent = `${view.identityLabel} · ${view.humanLabel}`;
+    spectateChips.replaceChildren(...(view.pinnedChips ?? []).map((chip) => {
+      const d = shellElement('details', 'corebump-chip');
+      d.append(shellElement('summary', '', chip.label),
+        shellElement('pre', 'corebump-hint', chip.detail.join('\n') || 'none yet'));
+      return d;
+    }));
     // autoscroll log tail into view unless reader scrolled up;
     // returning to bottom resumes following.
     const followLog = spectateState.scrollHeight - spectateState.scrollTop

@@ -96,3 +96,20 @@ test('custody: budget token counts accepted, secret fields refused', async () =>
     assert.throws(() => custodyScanPayload(bad), /custody/);
   }
 });
+
+test('pin family ineligible retries autopick, plain error', async () => {
+  const models = [];
+  const fetchFn = async (url, init) => {
+    models.push(JSON.parse(init.body).model);
+    if (models.length === 1) return { ok: false, status: 502,
+      headers: { get: () => null },
+      json: async () => ({ error: { message: "inference failed across all eligible pool entries [gemini: not pinned entry or provider family 'nvidia'; groq: not pinned]" } }) };
+    return { ok: true, status: 200, headers: { get: () => 'gemini' },
+      json: async () => ({ model: 'auto-picked', choices: [{ message: { content: '{"thinking":"ok","verdict":"go"}' } }] }) };
+  };
+  const op = new ReactiveOperator({ fetchFn });
+  const d = await op.decide(oz, { payload: {} });
+  assert.equal(models[1], 'auto');
+  assert.equal(d.modelFallbackUsed, true);
+  assert.equal(d.actions.verdict, 'go');
+});
