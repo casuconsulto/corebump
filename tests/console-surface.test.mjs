@@ -156,6 +156,44 @@ test('devtools phone sheet: registry-first, peek/half/full, breakpoint raises co
   assert.equal(state.snapshot().placement, 'right');
 });
 
+test('devtools drag-edge resize: pointer travel maps per placement, clamped, no edge no resize', async () => {
+  const { devtoolsResizePct, createConsoleSurfaceState: create } =
+    await import('../src/console-surface.js');
+  // drawer: drag top edge up grows height % of stage
+  assert.equal(devtoolsResizePct({
+    placement: 'drawer', startPct: 45, startY: 500, y: 400, stageHeight: 1000,
+  }), 55);
+  assert.equal(devtoolsResizePct({
+    placement: 'drawer', startPct: 45, startY: 500, y: 900, stageHeight: 1000,
+  }), 20);
+  // sheet: drag up grows dvh, ceiling 92
+  assert.equal(devtoolsResizePct({
+    placement: 'sheet', startPct: 55, startY: 600, y: 200, viewportHeight: 800,
+  }), 92);
+  // right anchor: drag left edge left grows width; left anchor mirrored
+  assert.equal(devtoolsResizePct({
+    placement: 'right', startPct: 38, startX: 900, x: 700, viewportWidth: 1000,
+  }), 58);
+  assert.equal(devtoolsResizePct({
+    placement: 'left', startPct: 38, startX: 300, x: 500, viewportWidth: 1000,
+  }), 58);
+  assert.equal(devtoolsResizePct({
+    placement: 'left', startPct: 38, startX: 300, x: 0, viewportWidth: 1000,
+  }), 20);
+  // tab/undocked/hidden have no edge; missing geometry refuses
+  for (const placement of ['tab', 'undocked', 'hidden']) {
+    assert.equal(devtoolsResizePct({ placement, startPct: 45, startY: 1, y: 0, stageHeight: 100 }), null);
+  }
+  assert.equal(devtoolsResizePct({ placement: 'drawer', startPct: 45, startY: 1, y: 0 }), null);
+  // continuous sheet height persists; cycle presets reset it
+  const state = create();
+  state.setSheetHeightPct(63);
+  assert.equal(state.snapshot().sheetHeightPct, 63);
+  assert.equal(state.cycleSheet().sheetHeightPct, 92);
+  assert.equal(create({ sheet: 'peek' }).snapshot().sheetHeightPct, 28);
+  assert.equal(create({ sheetHeightPct: 999 }).snapshot().sheetHeightPct, 92);
+});
+
 test('poke promote inline: poke row snippet promotes to binding via repl', () => {
   const { session } = fixtureSession();
   const devConsole = createDevConsole(session);

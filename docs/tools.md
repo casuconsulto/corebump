@@ -108,8 +108,16 @@ tested in `tests/console-surface.test.mjs`:
   the popup, same session; popup-blocked falls back to bottom
   with a named status), and the full console tab. anchor,
   height/width percent, tab, and sheet size are remembered in
-  local storage (`corebump.devtools.prefs.v1`). size slider in
-  the anchor bar; ctrl+shift+d cycles anchors, backquote toggles,
+  local storage (`corebump.devtools.prefs.v1`). resize by
+  dragging the panel edge itself (oz 2027-01-01 21:12): generous
+  labeled handle on the game-facing edge, pointer capture so
+  the drag survives the panel resizing under the pointer,
+  arrow keys when the handle is focused; no size slider. drag
+  moves apply size only — no panel re-render or state hash
+  until release. side anchors floor at `min(21rem, 92vw)` wide,
+  drawer/sheet at `min(15rem, …)` / `min(14rem, 92dvh)` tall,
+  so the panel wraps instead of crunching. ctrl+shift+d cycles
+  anchors, backquote toggles,
   ctrl+backquote opens the console tab focused, escape closes,
   f8 resume / f10 step while devtools is open.
 - **tabs**: console (repl primary) / registry / watch (watch +

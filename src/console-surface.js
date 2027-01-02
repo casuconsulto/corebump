@@ -30,14 +30,20 @@ const clamp = (value, low, high, fallback) => {
 };
 const pick = (value, allowed, fallback) => (allowed.includes(value) ? value : fallback);
 
+export const DEVTOOLS_SHEET_HEIGHTS = Object.freeze({ peek: 28, half: 55, full: 92 });
+
 export function normalizeDevtoolsPrefs(raw = {}) {
   const source = raw && typeof raw === 'object' ? raw : {};
+  const sheet = pick(source.sheet, DEVTOOLS_SHEETS, 'half');
   return {
     anchor: pick(source.anchor, DEVTOOLS_ANCHORS, 'bottom'),
     tab: pick(source.tab, DEVTOOLS_TABS, 'console'),
     heightPct: clamp(source.heightPct, 20, 90, 45),
     widthPct: clamp(source.widthPct, 20, 75, 38),
-    sheet: pick(source.sheet, DEVTOOLS_SHEETS, 'half'),
+    sheet,
+    // continuous sheet height (dvh) for drag-edge resize; the
+    // named sheet stays as the cycle-button preset it came from.
+    sheetHeightPct: clamp(source.sheetHeightPct, 20, 92, DEVTOOLS_SHEET_HEIGHTS[sheet]),
   };
 }
 
@@ -119,7 +125,12 @@ export function createConsoleSurfaceState(initialPrefs = {}) {
       return state.snapshot();
     },
     setSheet(sheet) {
-      prefs = { ...prefs, sheet: pick(sheet, DEVTOOLS_SHEETS, prefs.sheet) };
+      const next = pick(sheet, DEVTOOLS_SHEETS, prefs.sheet);
+      prefs = { ...prefs, sheet: next, sheetHeightPct: DEVTOOLS_SHEET_HEIGHTS[next] };
+      return state.snapshot();
+    },
+    setSheetHeightPct(sheetHeightPct) {
+      prefs = { ...prefs, sheetHeightPct: clamp(sheetHeightPct, 20, 92, prefs.sheetHeightPct) };
       return state.snapshot();
     },
     cycleSheet() {
@@ -147,6 +158,7 @@ export function createConsoleSurfaceState(initialPrefs = {}) {
         view, drawerOpen, placement: state.placement,
         anchor: prefs.anchor, tab: prefs.tab, phone,
         heightPct: prefs.heightPct, widthPct: prefs.widthPct, sheet: prefs.sheet,
+        sheetHeightPct: prefs.sheetHeightPct,
       };
     },
   };
@@ -155,6 +167,40 @@ export function createConsoleSurfaceState(initialPrefs = {}) {
 
 export function coreShouldRun({ running, documentHidden }) {
   return Boolean(running) && !documentHidden;
+}
+
+// drag-edge resize (oz 2027-01-01 21:12): the panel edge itself
+// is the handle — generous touch target, pointer capture in the
+// shell — replacing the size slider, whose input handler
+// re-rendered placement (re-appending the panel node, dropping
+// focus mid-drag) and recomputed panels + state hash per event.
+// pure math here: given placement and pointer travel, the new
+// size percent. drawer height is % of stage, sheet height dvh,
+// side anchors width vw. returns null where no edge exists
+// (tab/undocked/hidden).
+export function devtoolsResizePct({
+  placement, startPct, startX = 0, startY = 0, x = 0, y = 0,
+  viewportWidth = 0, viewportHeight = 0, stageHeight = 0,
+} = {}) {
+  const start = Number(startPct);
+  if (!Number.isFinite(start)) return null;
+  if (placement === 'drawer') {
+    if (!(stageHeight > 0)) return null;
+    return clamp(start + ((startY - y) / stageHeight) * 100, 20, 90, start);
+  }
+  if (placement === 'sheet') {
+    if (!(viewportHeight > 0)) return null;
+    return clamp(start + ((startY - y) / viewportHeight) * 100, 20, 92, start);
+  }
+  if (placement === 'right') {
+    if (!(viewportWidth > 0)) return null;
+    return clamp(start + ((startX - x) / viewportWidth) * 100, 20, 75, start);
+  }
+  if (placement === 'left') {
+    if (!(viewportWidth > 0)) return null;
+    return clamp(start + ((x - startX) / viewportWidth) * 100, 20, 75, start);
+  }
+  return null;
 }
 
 function bindingRow(binding) {
@@ -181,7 +227,7 @@ export function formatTraceEvent(event) {
 // can act carries a repl snippet (tap chip inserts it, tap run
 // executes it — one syntax, minimal typing). poke events get an
 // inline promote row.
-export function consolePanels(session, { traceLimit = 50 } = {}) {
+export function consolePanels(session, { traceLimit = 50, stateHash = null } = {}) {
   if (!session) {
     return { watch: [], breakpoints: [], actions: [], trace: [], registry: [], atlas: [], pokes: [], summary: devtoolsSummary(null) };
   }
@@ -189,7 +235,7 @@ export function consolePanels(session, { traceLimit = 50 } = {}) {
     { label: 'quantum', detail: String(session.quantum()), snippet: 'machine.quantum' },
     { label: 'paused', detail: session.paused ? '■ paused' : '▶ running', snippet: 'machine.paused' },
     { label: 'binding fires', detail: String(session.bindingFires), snippet: 'machine.trace({ types: [\'binding-fired\'] })' },
-    { label: 'state hash', detail: session.runtime.stateHash().slice(0, 16), snippet: 'machine.hash' },
+    { label: 'state hash', detail: (stateHash ?? session.runtime.stateHash()).slice(0, 16), snippet: 'machine.hash' },
     { label: 'resume', detail: 'continue after breakpoint', snippet: 'machine.resume()' },
   ];
   const atlas = [];

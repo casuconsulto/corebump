@@ -31,7 +31,7 @@ import {
 import { base64ToBytes, bytesToBase64, sha256Hex } from './hash.js';
 import { Runtime } from './runtime.js';
 import { ToolSession, createDevConsole } from './tools.js';
-import { DEVTOOLS_ANCHORS, DEVTOOLS_TABS, completeReplInput, consolePanels, coreShouldRun, createConsoleSurfaceState, createReplHistory, filterPanelRows, groupRegistryRows, inspectValue, isPhoneDevtools, loadDevtoolsPrefs, replCompletionCandidates, saveDevtoolsPrefs } from './console-surface.js';
+import { DEVTOOLS_ANCHORS, DEVTOOLS_TABS, completeReplInput, consolePanels, coreShouldRun, createConsoleSurfaceState, createReplHistory, devtoolsResizePct, filterPanelRows, groupRegistryRows, inspectValue, isPhoneDevtools, loadDevtoolsPrefs, replCompletionCandidates, saveDevtoolsPrefs } from './console-surface.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
 import { GAMEBOY_COLOR_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-color-fixture-rom.js';
@@ -469,7 +469,11 @@ export function clearSavedSession(storage) {
 // and the undocked window. shape+label everywhere, never color
 // alone (protanomaly); touch targets >= 2.4rem on coarse pointers.
 const DEVTOOLS_STYLE_TEXT = `
-.corebump-devtools { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; line-height: 1.45; }
+.corebump-devtools { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; line-height: 1.45; box-sizing: border-box; min-width: min(19rem, 100%); }
+.corebump-devtools *, .corebump-devtools *::before, .corebump-devtools *::after { box-sizing: border-box; }
+.corebump-devtools-anchors, .corebump-devtools-actions, .corebump-repl-input-row { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; }
+.corebump-devtools-anchors button, .corebump-devtools-actions button { flex: 0 1 auto; }
+.corebump-console-input { flex: 1 1 12rem; min-width: min(10rem, 100%); }
 .corebump-devtools-heading { margin: 0.2rem 0; font-size: 1rem; letter-spacing: 0.02em; }
 .corebump-devtools-status { margin: 0.2rem 0 0.5rem; padding: 0.35rem 0.5rem; border: 1px solid currentColor; border-left-width: 4px; overflow-wrap: anywhere; }
 .corebump-devtools-tabs { position: sticky; top: 0; z-index: 2; background: rgba(16,20,24,0.97); padding: 0.35rem 0; border-bottom: 1px solid currentColor; }
@@ -497,10 +501,19 @@ const DEVTOOLS_STYLE_TEXT = `
 .corebump-repl-input-row { position: sticky; bottom: 0; background: rgba(16,20,24,0.97); padding: 0.35rem 0; }
 .corebump-console-input { min-height: 2.6rem; font: inherit; padding: 0.35rem 0.5rem; }
 .corebump-repl-prompt { font-weight: 700; }
+.corebump-devtools-resize { flex: 0 0 auto; display: flex; align-items: center; justify-content: center; gap: 0.4rem; background: rgba(232,240,232,0.14); color: inherit; font: inherit; font-size: 0.8rem; touch-action: none; user-select: none; -webkit-user-select: none; }
+.corebump-devtools-resize-horizontal { min-height: 1.75rem; cursor: ns-resize; border-bottom: 2px dashed currentColor; }
+.corebump-devtools-resize-vertical { min-width: 1.75rem; cursor: ew-resize; writing-mode: vertical-rl; }
+.corebump-devtools-resize-right { border-right: 2px dashed currentColor; }
+.corebump-devtools-resize-left { border-left: 2px dashed currentColor; }
+.corebump-devtools-resize:focus-visible { outline: 3px solid currentColor; outline-offset: -3px; }
+.corebump-devtools-resize[data-dragging="true"] { background: rgba(232,240,232,0.32); }
 @media (pointer: coarse) {
   .corebump-devtools-tabs button, .corebump-devtools-anchors button, .corebump-chip,
   .corebump-row-chip, .corebump-row-run { min-height: 2.75rem; }
   .corebump-devtools { font-size: 0.92rem; }
+  .corebump-devtools-resize-horizontal { min-height: 2.75rem; }
+  .corebump-devtools-resize-vertical { min-width: 2.75rem; }
 }
 `;
 
@@ -795,29 +808,60 @@ export function createShell(root, options = {}) {
   const consoleView = shellElement('div', 'corebump-view corebump-console-view');
   consoleView.style.display = 'none';
 
-  function devtoolsHost(className, styles) {
+  // each host is handle + scroll body: the panel edge itself is
+  // the resize handle (oz 2027-01-01 21:12), generous on touch,
+  // pointer-captured so the drag cannot lose the element when
+  // the panel resizes under the pointer. no size slider.
+  function devtoolsHost(className, styles, placement, orientation) {
     const host = shellElement('div', className);
     Object.assign(host.style, {
-      overflow: 'auto', background: 'rgba(16, 20, 24, 0.96)',
-      color: '#e8f0e8', padding: '0.5rem', zIndex: '6', display: 'none',
+      background: 'rgba(16, 20, 24, 0.96)', color: '#e8f0e8',
+      zIndex: '6', display: 'none',
+      flexDirection: orientation === 'horizontal' ? 'column' : 'row',
     }, styles);
-    return host;
+    const handle = shellElement('div',
+      `corebump-devtools-resize corebump-devtools-resize-${orientation} corebump-devtools-resize-${placement}`,
+      orientation === 'horizontal' ? '⇕ drag edge to resize' : '⇔ drag edge to resize');
+    handle.tabIndex = 0;
+    handle.setAttribute('role', 'separator');
+    handle.setAttribute('aria-orientation', orientation === 'horizontal' ? 'horizontal' : 'vertical');
+    handle.setAttribute('aria-label', `resize devtools (${placement} edge, drag or arrow keys)`);
+    handle.dataset.placement = placement;
+    const body = shellElement('div', 'corebump-devtools-host-body');
+    Object.assign(body.style, { overflow: 'auto', padding: '0.5rem', flex: '1 1 auto', minHeight: '0', minWidth: '0' });
+    // handle sits on the edge facing the game: top for
+    // drawer/sheet, left for right anchor, right for left anchor.
+    if (placement === 'left') host.append(body, handle);
+    else host.append(handle, body);
+    return { host, body, handle };
   }
-  const drawerHost = devtoolsHost('corebump-console-drawer', {
+  const drawerParts = devtoolsHost('corebump-console-drawer', {
     position: 'absolute', left: '0', right: '0', bottom: '0', borderTop: '2px solid #e8f0e8',
-  });
+    minHeight: 'min(15rem, 100%)', maxHeight: '100%',
+  }, 'drawer', 'horizontal');
+  const drawerHost = drawerParts.host;
   stage.append(drawerHost);
-  const rightHost = devtoolsHost('corebump-devtools-right', {
+  const rightParts = devtoolsHost('corebump-devtools-right', {
     position: 'fixed', top: '0', right: '0', bottom: '0', borderLeft: '2px solid #e8f0e8',
-  });
-  const leftHost = devtoolsHost('corebump-devtools-left', {
+    minWidth: 'min(21rem, 92vw)', maxWidth: '92vw',
+  }, 'right', 'vertical');
+  const rightHost = rightParts.host;
+  const leftParts = devtoolsHost('corebump-devtools-left', {
     position: 'fixed', top: '0', left: '0', bottom: '0', borderRight: '2px solid #e8f0e8',
-  });
-  const sheetHost = devtoolsHost('corebump-devtools-sheet', {
+    minWidth: 'min(21rem, 92vw)', maxWidth: '92vw',
+  }, 'left', 'vertical');
+  const leftHost = leftParts.host;
+  const sheetParts = devtoolsHost('corebump-devtools-sheet', {
     position: 'fixed', left: '0', right: '0', bottom: '0',
     borderTop: '2px solid #e8f0e8', borderRadius: '14px 14px 0 0',
-  });
+    minHeight: 'min(14rem, 92dvh)', maxHeight: '92dvh',
+  }, 'sheet', 'horizontal');
+  const sheetHost = sheetParts.host;
   root.append(rightHost, leftHost, sheetHost);
+  const devtoolsHostBodies = {
+    drawer: drawerParts.body, right: rightParts.body,
+    left: leftParts.body, sheet: sheetParts.body,
+  };
 
   const consolePanel = shellElement('section', 'corebump-panel corebump-console corebump-devtools');
   const devtoolsStyle = shellElement('style', null, DEVTOOLS_STYLE_TEXT);
@@ -838,19 +882,9 @@ export function createShell(root, options = {}) {
   const sheetButton = shellElement('button', null, '⇕ sheet size');
   sheetButton.type = 'button';
   sheetButton.addEventListener('click', () => { consoleSurfaceState.cycleSheet(); renderConsolePlacement(); });
-  const sizeSlider = shellElement('input', 'corebump-devtools-size');
-  sizeSlider.type = 'range';
-  sizeSlider.min = '20'; sizeSlider.max = '90'; sizeSlider.step = '1';
-  sizeSlider.setAttribute('aria-label', 'devtools size percent');
-  sizeSlider.addEventListener('input', () => {
-    const value = Number(sizeSlider.value);
-    if (['right', 'left'].includes(consoleSurfaceState.anchor)) consoleSurfaceState.setWidthPct(value);
-    else consoleSurfaceState.setHeightPct(value);
-    renderConsolePlacement();
-  });
   const consoleCloseDrawer = shellElement('button', null, '✕ close');
   consoleCloseDrawer.type = 'button';
-  anchorBar.append(sheetButton, sizeSlider, consoleCloseDrawer);
+  anchorBar.append(sheetButton, consoleCloseDrawer);
 
   const devtoolsTabBar = shellElement('nav', 'corebump-devtools-tabs');
   devtoolsTabBar.setAttribute('role', 'tablist');
@@ -991,7 +1025,9 @@ export function createShell(root, options = {}) {
   let undockedWindow = null;
   function placeUndocked() {
     if (undockedWindow && !undockedWindow.closed) {
-      undockedWindow.document.body.append(consolePanel);
+      if (consolePanel.parentNode !== undockedWindow.document.body) {
+        undockedWindow.document.body.append(consolePanel);
+      }
       undockedWindow.focus?.();
       return true;
     }
@@ -1014,24 +1050,33 @@ export function createShell(root, options = {}) {
     return true;
   }
 
-  function renderConsolePlacement(focusInput = false) {
+  // lightweight size apply for drag resize: host dimensions only.
+  // no panel re-render, no state hash, no node moves — the old
+  // slider path did all three per input event, which is why the
+  // status hash churned faster while dragging (oz 2027-01-01
+  // 21:12) and why focus/drag died under the pointer.
+  function applyDevtoolsSize() {
+    const snap = consoleSurfaceState.snapshot();
+    drawerHost.style.height = `${snap.heightPct}%`;
+    rightHost.style.width = `${snap.widthPct}vw`;
+    leftHost.style.width = `${snap.widthPct}vw`;
+    sheetHost.style.height = `${snap.sheetHeightPct}dvh`;
+  }
+
+  function renderConsolePlacement(focusInput = false, { panels = true } = {}) {
     consoleSurfaceState.setPhone(phoneNow());
     const snap = consoleSurfaceState.snapshot();
     const { view, drawerOpen, placement } = snap;
     saveDevtoolsPrefs(storage, consoleSurfaceState.prefs);
     playView.style.display = view === 'play' ? '' : 'none';
     consoleView.style.display = view === 'console' ? '' : 'none';
-    drawerHost.style.display = placement === 'drawer' ? '' : 'none';
-    drawerHost.style.height = `${snap.heightPct}%`;
-    rightHost.style.display = placement === 'right' ? '' : 'none';
-    rightHost.style.width = `${snap.widthPct}vw`;
-    leftHost.style.display = placement === 'left' ? '' : 'none';
-    leftHost.style.width = `${snap.widthPct}vw`;
-    sheetHost.style.display = placement === 'sheet' ? '' : 'none';
-    sheetHost.style.height = { peek: '28dvh', half: '55dvh', full: '92dvh' }[snap.sheet];
+    drawerHost.style.display = placement === 'drawer' ? 'flex' : 'none';
+    rightHost.style.display = placement === 'right' ? 'flex' : 'none';
+    leftHost.style.display = placement === 'left' ? 'flex' : 'none';
+    sheetHost.style.display = placement === 'sheet' ? 'flex' : 'none';
+    applyDevtoolsSize();
     sheetButton.style.display = snap.phone ? '' : 'none';
     sheetButton.textContent = `⇕ sheet: ${snap.sheet}`;
-    sizeSlider.value = String(['right', 'left'].includes(snap.anchor) ? snap.widthPct : snap.heightPct);
     playTabButton.textContent = view === 'play' ? '[▶ play]' : '▶ play';
     consoleTabButton.textContent = view === 'console' ? '[⌘ console]' : '⌘ console';
     playTabButton.setAttribute('aria-selected', String(view === 'play'));
@@ -1048,22 +1093,25 @@ export function createShell(root, options = {}) {
       devtoolsTabButtons[tab].setAttribute('aria-selected', String(snap.tab === tab));
     }
     consoleHeading.textContent = `devtools — ${placement}${snap.phone && placement === 'sheet' ? ` (${snap.sheet}, registry-first)` : ''} · ${snap.tab}`;
-    if (placement === 'drawer') drawerHost.append(consolePanel);
-    else if (placement === 'right') rightHost.append(consolePanel);
-    else if (placement === 'left') leftHost.append(consolePanel);
-    else if (placement === 'sheet') sheetHost.append(consolePanel);
-    else if (placement === 'tab') consoleView.append(consolePanel);
+    // move the panel only when the host actually changes:
+    // re-appending to the same parent removes + reinserts the
+    // node, dropping focus and killing any drag in progress.
+    const movePanel = (parent) => {
+      if (consolePanel.parentNode !== parent) parent.append(consolePanel);
+    };
+    if (devtoolsHostBodies[placement]) movePanel(devtoolsHostBodies[placement]);
+    else if (placement === 'tab') movePanel(consoleView);
     else if (placement === 'undocked') {
       if (!placeUndocked()) {
         // popup blocked: labeled fallback, never a dead anchor
         consoleSurfaceState.setAnchor('bottom');
-        drawerHost.style.display = '';
-        drawerHost.append(consolePanel);
+        drawerHost.style.display = 'flex';
+        movePanel(devtoolsHostBodies.drawer);
         setStatus('undock blocked by the browser popup blocker — devtools docked bottom instead. allow popups and tap ⧉ undock again.');
         return consoleSurfaceState.snapshot();
       }
-    } else hiddenConsoleHost.append(consolePanel);
-    if (placement !== 'hidden') renderConsolePanels();
+    } else movePanel(hiddenConsoleHost);
+    if (panels && placement !== 'hidden') renderConsolePanels();
     if (focusInput && placement !== 'hidden' && snap.tab === 'console') consoleInput.focus();
     return consoleSurfaceState.snapshot();
   }
@@ -1075,8 +1123,80 @@ export function createShell(root, options = {}) {
   });
   consoleCloseDrawer.addEventListener('click', () => { consoleSurfaceState.closeDrawer(); renderConsolePlacement(); });
   window.addEventListener?.('resize', () => {
-    if (consoleSurfaceState.placement !== 'hidden') renderConsolePlacement();
+    // placement/sizes are %-based; a viewport resize only needs
+    // the phone-breakpoint check, not a panel + hash re-render.
+    if (consoleSurfaceState.placement !== 'hidden') renderConsolePlacement(false, { panels: false });
   });
+
+  // drag-edge resize wiring: pointer capture on the handle keeps
+  // move/up flowing to it even as the panel resizes under the
+  // pointer; moves apply size only (applyDevtoolsSize), prefs
+  // save + panels refresh once on release. arrow keys on the
+  // focused handle resize without a pointer.
+  for (const parts of [drawerParts, rightParts, leftParts, sheetParts]) {
+    const { handle } = parts;
+    const placement = handle.dataset.placement;
+    const startPctFor = () => {
+      const snap = consoleSurfaceState.snapshot();
+      if (placement === 'drawer') return snap.heightPct;
+      if (placement === 'sheet') return snap.sheetHeightPct;
+      return snap.widthPct;
+    };
+    const applyPct = (pct) => {
+      if (pct === null) return;
+      if (placement === 'drawer') consoleSurfaceState.setHeightPct(pct);
+      else if (placement === 'sheet') consoleSurfaceState.setSheetHeightPct(pct);
+      else consoleSurfaceState.setWidthPct(pct);
+      applyDevtoolsSize();
+      handle.setAttribute('aria-valuenow', String(Math.round(pct)));
+    };
+    handle.setAttribute('aria-valuemin', '20');
+    handle.setAttribute('aria-valuemax', placement === 'sheet' ? '92' : placement === 'drawer' ? '90' : '75');
+    let drag = null;
+    handle.addEventListener('pointerdown', (event) => {
+      drag = {
+        pointerId: event.pointerId,
+        startPct: startPctFor(),
+        startX: event.clientX, startY: event.clientY,
+        viewportWidth: window.innerWidth ?? 0,
+        viewportHeight: window.innerHeight ?? 0,
+        stageHeight: stage.getBoundingClientRect?.().height ?? 0,
+      };
+      handle.setPointerCapture?.(event.pointerId);
+      handle.dataset.dragging = 'true';
+      event.preventDefault?.();
+    });
+    handle.addEventListener('pointermove', (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      applyPct(devtoolsResizePct({
+        placement, startPct: drag.startPct,
+        startX: drag.startX, startY: drag.startY,
+        x: event.clientX, y: event.clientY,
+        viewportWidth: drag.viewportWidth,
+        viewportHeight: drag.viewportHeight,
+        stageHeight: drag.stageHeight,
+      }));
+    });
+    const endDrag = (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      drag = null;
+      handle.dataset.dragging = 'false';
+      handle.releasePointerCapture?.(event.pointerId);
+      saveDevtoolsPrefs(storage, consoleSurfaceState.prefs);
+      renderConsolePanels();
+    };
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
+    handle.addEventListener('keydown', (event) => {
+      const step = event.shiftKey ? 10 : 2;
+      const grow = { drawer: 'ArrowUp', sheet: 'ArrowUp', right: 'ArrowLeft', left: 'ArrowRight' }[placement];
+      const shrink = { drawer: 'ArrowDown', sheet: 'ArrowDown', right: 'ArrowRight', left: 'ArrowLeft' }[placement];
+      if (event.key !== grow && event.key !== shrink) return;
+      event.preventDefault?.();
+      applyPct(startPctFor() + (event.key === grow ? step : -step));
+      saveDevtoolsPrefs(storage, consoleSurfaceState.prefs);
+    });
+  }
 
   // netplay room lobby (oz steering 2027-01-01): room lobby is the
   // netplay home; open rooms listed, inside a room the stage above
@@ -1771,7 +1891,10 @@ export function createShell(root, options = {}) {
       devtoolsStatus.textContent = '○ no rom loaded — load one in play, panels light up here.';
       return;
     }
-    const panels = consolePanels(toolSession);
+    // one state hash per panel render, shared watch + status:
+    // it is a full state encode + sha256, never per-event work.
+    const stateHash = toolSession.runtime.stateHash();
+    const panels = consolePanels(toolSession, { stateHash });
     renderPanelRows('summary', panels.summary, 'no session.');
     renderPanelRows('watch', panels.watch, 'nothing watched yet.');
     renderPanelRows('breakpoints', panels.breakpoints, 'no breakpoints. try: breakpoint(pred.session(\'quantum\').gte(600))');
@@ -1803,7 +1926,7 @@ export function createShell(root, options = {}) {
     devtoolsTabCounts.watch = panels.watch.length + panels.breakpoints.length + panels.pokes.length;
     devtoolsTabCounts.trace = panels.trace.length;
     devtoolsTabCounts.atlas = panels.atlas.length;
-    devtoolsStatus.textContent = `${toolSession.paused ? '■ paused' : '▶ running'} · q${toolSession.quantum()} · ${descriptor.system} · ${toolSession.bindings.size} bindings · hash ${toolSession.runtime.stateHash().slice(0, 12)}`;
+    devtoolsStatus.textContent = `${toolSession.paused ? '■ paused' : '▶ running'} · q${toolSession.quantum()} · ${descriptor.system} · ${toolSession.bindings.size} bindings · hash ${stateHash.slice(0, 12)}`;
     lastPanelQuantum = toolSession.quantum();
   }
   const renderRegistryPane = renderConsolePanels;
