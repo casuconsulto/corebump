@@ -150,7 +150,7 @@ name on this core; the shell routes them to the color core), every
 controller other than rom-only, mbc1, mbc2, mbc3, and mbc5
 (rejected by name), boot rom (declared post-boot state instead,
 logo not verified), printer/infrared/tilt peripherals, fetcher-exact
-within-line raster effects, mode 3 sprite-fetch extension, and
+within-line raster effects, fetcher-exact mode 3 stall placement, and
 analog audio behavior. the atlas pack for the fixture was not
 attempted.
 

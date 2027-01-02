@@ -59,8 +59,10 @@ the owed coordinator similarity check ship in
   speed-independent.
 - vram dma: gdma (32 dots per 16-byte block, cpu halted) and hdma
   (one block per visible line at the declared mode-0 placement,
-  cancel read-back, `vbk` redirection between blocks, lcd-off
-  arming waits).
+  cancel read-back, bit-7 restart while active, `vbk` redirection
+  between blocks, destination-counter overflow abort vs in-vram
+  wrap, lcd-off arming copying one block). mode 3 length includes
+  scx, window-activation, and per-object fetch penalties.
 - cartridge: rom-only, mbc1, mbc2, and mbc3 (with rtc on timer
   types, deterministic dot-derived clock, persistent
   ram-plus-clock handshake) carried over in both modes; mbc2
@@ -100,7 +102,7 @@ table or boot button combinations), grayscale cgb boot palettes,
 stored, hdma block placement and lcd-off waiting, out-of-range
 vram-dma sources following the memory map, serial mid-transfer
 speed change at the next bit, uncoupled infrared, `pcm12`/`pcm34`
-point-sampled, mode 3 without fetch extension, per-scanline
+point-sampled, fetcher-exact mode 3 stall placement, per-scanline
 rendering, fixed boot `stat`/`sc`/divider read-backs, rumble as a
 recorded boolean. optional controllers are all absent (the honest
 default); none is silently half-run.

@@ -531,6 +531,13 @@ const DEVTOOLS_STYLE_TEXT = `
 }
 `;
 
+// auto-resume on open yields to an explicit /play/<id> rom url:
+// the url names a fresh load, and a stale saved snapshot (for
+// example a black-screen state) must not mask the fresh boot.
+export function shouldAutoResumeOnOpen({ explicitRomUrl, hasSavedSession }) {
+  return !explicitRomUrl && Boolean(hasSavedSession);
+}
+
 function shellElement(tag, className, text) {
   const element = document.createElement(tag);
   if (className) element.className = className;
@@ -1679,7 +1686,7 @@ export function createShell(root, options = {}) {
   let atlasPanelKey = null;
   function updateAtlasPanel() {
     const pack = activeAtlasPack;
-    const key = !runtime ? 'none' : pack ? null : `no-pack:${descriptor.id}`;
+    const key = !runtime ? 'none' : null;
     if (key !== null && key === atlasPanelKey) return;
     atlasPanelKey = key;
     atlasLive.textContent = '';
@@ -1687,6 +1694,22 @@ export function createShell(root, options = {}) {
       atlasStatus.textContent = '○ no rom loaded.';
       atlasLive.append(shellElement('li', null, 'no rom loaded.'));
       return;
+    }
+    // live diagnostic row (gold black-screen discriminator):
+    // cpu advancing or halted, ppu mode, hdma stuck or done,
+    // palette 0 black or not, frame black or not. refreshed on
+    // the same 30-quantum cadence as the candidate values.
+    const diagnostic = runtime.diagnosticSummary?.();
+    if (diagnostic) {
+      const hex = (value, width) => `0x${value.toString(16).padStart(width, '0')}`;
+      const hdma = diagnostic.hdma
+        ? `hdma ${diagnostic.hdma.active ? `${diagnostic.hdma.mode} remaining ${diagnostic.hdma.remaining}` : 'idle'} src ${hex(diagnostic.hdma.source, 4)} dst ${hex(diagnostic.hdma.destination, 4)}`
+        : 'hdma n/a';
+      const palette = diagnostic.bgPalette0
+        ? `bgpal0 [${diagnostic.bgPalette0.map((color) => hex(color, 4)).join(' ')}]`
+        : 'bgpal0 n/a';
+      atlasLive.append(shellElement('li', null,
+        `◆ diagnostic q${diagnostic.quantum} pc ${hex(diagnostic.pc, 4)}${diagnostic.halted ? ' halted' : ''}${diagnostic.stopped ? ' stopped' : ''} ie ${hex(diagnostic.ie, 2)} if ${hex(diagnostic.if, 2)} · lcdc ${hex(diagnostic.lcdc, 2)} ly ${diagnostic.ly} dot ${diagnostic.dot} mode ${diagnostic.mode} mode3end ${diagnostic.mode3EndDot} · vbk ${diagnostic.vbk ?? 'n/a'} svbk ${diagnostic.svbk ?? 'n/a'} ${diagnostic.doubleSpeed ? 'double-speed' : 'normal-speed'} · ${hdma} · ${palette} · frame nonblack ${diagnostic.frame.nonblack}/23040 unique ${diagnostic.frame.unique}`));
     }
     if (!pack) {
       atlasStatus.textContent = `○ no atlas data pack for ${descriptor.system} in this bundle; packs cover the chip-8 fixture and pokemon gen 1/2 candidates. runner/analyzer build new packs.`;
@@ -2409,6 +2432,7 @@ export function createShell(root, options = {}) {
   // immediately, server layer once catalog answers; missing is a
   // named refusal, never a silent empty shell.
   let pendingRomUrl = parseRomPlayPath(navLocation?.pathname);
+  const explicitRomUrl = pendingRomUrl !== null;
   function tryRomUrlAutoload(catalogSettled) {
     if (!pendingRomUrl) return;
     const { entry, reason } = resolveRomUrlId(pendingRomUrl, libraryEntries());
@@ -2828,7 +2852,15 @@ export function createShell(root, options = {}) {
   updateAtlasPanel();
   // offline resume path: a saved session from a previous visit is
   // resumed on open so save, close, reopen, resume is one flow.
-  if (storage && storage.getItem(SHELL_SAVE_LATEST_KEY)) {
+  // an explicit /play/<id> rom url wins over auto-resume: the
+  // url names a fresh load, and resuming a stale (possibly
+  // black-screen) snapshot over it would mask the fresh boot.
+  // server-catalog autoload is async, so without this guard the
+  // resume lands first and the fresh load has to override it.
+  if (shouldAutoResumeOnOpen({
+    explicitRomUrl,
+    hasSavedSession: storage && storage.getItem(SHELL_SAVE_LATEST_KEY),
+  })) {
     try {
       resume();
     } catch (error) {

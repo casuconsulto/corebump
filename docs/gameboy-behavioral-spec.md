@@ -2678,3 +2678,47 @@ address, treat the window as 512 nibbles at `0xa000`–
   uncertainty known to the reader is declared in the text,
   and that implementer questions will be answered as logged
   revisions rather than side-channel guidance.
+
+## amendment 3: mode 3 fetch penalties
+
+status: reader-side amendment to spec version 1. where it
+conflicts with the modes-and-timing section above, this
+amendment governs. it supersedes the declared simplification
+that mode 3 length omits sprite-fetch and window-activation
+extension.
+
+- mode 3 length is 172 + (`SCX` modulo 8) + 6 if the window
+  activates on the line + 6..11 per object fetched on the
+  line. the window activates when the background/window plane
+  is enabled, `LCDC` bit 5 is set, the window y condition
+  holds, and `WX` is at most 166.
+- only the first 10 objects overlapping the line (oam order)
+  are fetched. fetched objects are considered leftmost first,
+  oam order breaking ties. an object wholly right of the
+  screen (`OAM` x at least 168) is never fetched and costs
+  nothing. an object at x = 0 costs 11 dots for the first such
+  object and the flat 6 thereafter.
+- otherwise the cost is a flat 6-dot fetch plus, for the first
+  object whose leftmost pixel falls in a given background or
+  window tile, a wait of max(0, pixels of that tile strictly
+  right of the leftmost pixel, minus 2). later objects in the
+  same tile pay only the flat 6.
+- the captured mode 3 end dot and first-pixel dot
+  (92 + (`SCX` modulo 8)) are machine state. the first-pixel
+  field is additive in the state schema: absent in older
+  snapshots it derives as end dot minus 160, which is exact
+  for snapshots written before fetch penalties existed.
+- fetcher-exact stall placement within the line (which pixel
+  each stall delays) remains unmodeled and caps picture
+  timing; the mode 0 start dot is the modeled quantity.
+
+acceptance: synthetic scenes assert the end dot for no
+penalty, fine scroll alone, window alone, one object, two
+objects in one tile, two objects in two tiles, x = 0 objects,
+an offscreen-right object, and the stacked combination;
+snapshot round-trip carries the captured end/first-pixel dots.
+
+provenance: public hardware documentation (Pan Docs rendering
+chapter, consulted 2027-01-01) restated in the reader team's
+own words. no emulator implementation and no commercial
+cartridge image was fetched, read, or consulted.

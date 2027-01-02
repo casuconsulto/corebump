@@ -263,6 +263,13 @@ export class Runtime {
     return this.core.getState();
   }
 
+  // optional core diagnostic summary (black-screen discriminator
+  // row in the atlas panel); null when the core declares none.
+  diagnosticSummary() {
+    return typeof this.core.diagnosticSummary === 'function'
+      ? this.core.diagnosticSummary() : null;
+  }
+
   // cheap quantum counter: getState() is a full state encode
   // (base64 ram/vram) and must never run per quantum in the shell
   // scheduler path — that was the gb+nes audio underrun root

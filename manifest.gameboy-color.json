@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "7fc3d3789822015ae0a45b1a3f8944c2f0551af933c8bc693cd3783aa7097ffb",
+  "contentHash": "645bbce82890e11db15853b587b0ed619503b0c9345e6e7de3a12f554f85e0fc",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -273,8 +273,8 @@
     "audioMapping": "centered-unipolar-v1 as the dmg core; samples per quantum are speed-independent (dot clock)",
     "subsystemAdvanceGranularity": "per m-cycle (4 dots normal speed, 2 dots double speed) with in-cycle event resolution where observable at instruction boundaries",
     "speedSwitchStall": "declared fixed 8192 dots; subsystems advance, interrupts pend, new speed from the first instruction after the stall",
-    "hdmaPlacement": "hdma block transfers at the declared mode-0 placement (cpu halt occupies the first 32 dots of mode 0, block lands as the halt completes); armed during hblank or with lcd off copies one block immediately; no transfer while cpu halted, stopped, or in the speed-switch pause; gdma 32 dots per block at either speed and blocks landing in mode 3 fail their vram writes; known issue: a hblank trigger latched while halted copies one block on wake (one block per frame in a halt-per-frame loop), hardware latch-vs-miss unverified",
-    "vramDmaOutOfRange": "out-of-range sources follow the ordinary memory map; destination wraps 0x9ff0 to 0x8000, source wraps modulo 65536; declared, not hardware-verified",
+    "hdmaPlacement": "hdma block transfers at the declared mode-0 placement (cpu halt occupies the first 32 dots of mode 0, block lands as the halt completes); armed during hblank or with lcd off copies one block immediately; no transfer while cpu halted, stopped, or in the speed-switch pause; gdma 32 dots per block at either speed and blocks landing in mode 3 fail their vram writes; a bit-7 hdma5 write while hdma is active restarts with the new block count; known issue: a hblank trigger latched while halted copies one block on wake (one block per frame in a halt-per-frame loop), hardware latch-vs-miss unverified",
+    "vramDmaOutOfRange": "out-of-range sources follow the ordinary memory map (declared, not hardware-verified); the destination is a full 16-bit counter whose upper bits come from the hdma3 write: overflow aborts the transfer, otherwise the vram destination wraps 0x9ff0 to 0x8000; source wraps modulo 65536",
     "opriKey0": "read-only, mode-derived; writes ignored in both modes",
     "paletteHighByte": "bit 7 of odd palette bytes is not stored and reads 0",
     "infrared": "uncoupled: rp register surface real, sensor permanently dark, emitter state recorded; no peer",
@@ -352,9 +352,9 @@
       {
         "id": "picture-timing",
         "label": "self-reported",
-        "evidence": "tests/gameboy-color-core.test.mjs verifies ly/mode progression identical at both speeds and the palette-data mode 3 access block. mode 3 length omits sprite/window fetch extension, as the dmg core declares.",
+        "evidence": "tests/gameboy-color-core.test.mjs verifies ly/mode progression identical at both speeds and the palette-data mode 3 access block. mode 3 length includes scx, window-activation, and per-object fetch penalties, with color-machine object fetches even when lcdc bit 1 is clear (tests/gameboy-color-visual.test.mjs).",
         "knownFailures": [
-          "mode 3 sprite/window fetch extension not modeled",
+          "fetcher-exact mode 3 stall placement not modeled",
           "sub-line stat timing approximate"
         ],
         "effectiveLabel": "self-reported"
@@ -369,10 +369,10 @@
       {
         "id": "vram-dma",
         "label": "self-reported",
-        "evidence": "tests/gameboy-color-core.test.mjs verifies gdma contents into both vram banks, hdma one-block-per-visible-line pacing, cancel read-back, vbk redirection between blocks, ignored writes while active, lcd-off arming copying exactly one block, hblank arming copying the first block same line, and no transfer while the cpu is halted (tests/gameboy-color-visual.test.mjs). block placement within mode 0 is a declared simplification; out-of-range sources follow the memory map by declaration.",
+        "evidence": "tests/gameboy-color-core.test.mjs verifies gdma contents into both vram banks, hdma one-block-per-visible-line pacing, cancel read-back, vbk redirection between blocks, bit-7 restart while active, destination-counter overflow abort vs in-vram wrap, lcd-off arming copying exactly one block, hblank arming copying the first block same line, no transfer while the cpu is halted, and a synthetic mbc3 double-speed boot sequence (tests/gameboy-color-visual.test.mjs). block placement within mode 0 is a declared simplification; out-of-range sources follow the memory map by declaration.",
         "knownFailures": [
           "hdma block lands at the declared mode-0 placement, not hardware-verified",
-          "gdma/hdma out-of-range sources and address wraps are declared, not hardware-verified",
+          "gdma/hdma out-of-range sources are declared, not hardware-verified",
           "vram dma vs oam dma bus contention not modeled beyond each halt rule"
         ],
         "effectiveLabel": "self-reported"
@@ -516,6 +516,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "6ce7d68c8edfff15643132592985e17ea42c1de7546f5e6b17b59b3bba920ea5"
+    "value": "3c5e6ba64d9f46ef7b93ef1e6d9dcaf11c2b004480aa3c878d7e1411e29d4213"
   }
 }

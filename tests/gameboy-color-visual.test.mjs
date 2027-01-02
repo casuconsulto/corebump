@@ -24,7 +24,7 @@ function gbcCore(code = [], options = {}) {
   core.loadMedia(makeGameboyImage({
     type: options.type ?? 0x00,
     ramSizeCode: options.ramSizeCode ?? 0,
-    title: 'VISUAL',
+    title: options.title ?? 'VISUAL',
     code: [...code, ...PARK],
     vectors: options.vectors ?? {},
     colorFlag: options.colorFlag ?? 0x80,
@@ -332,4 +332,225 @@ test('stat mode2 enable alone does not hold line through vblank', () => {
   }
   assert.equal(core.state.ifBits & 0x02, 0x02);
   while (!core.advanceQuantum(100000).done) { /* finish */ }
+});
+
+// round 3 (gold still black after palette/stat/gdma): mode 3
+// fetch penalties, hdma restart + destination-counter overflow,
+// diagnostic summary, and a full synthetic boot sequence.
+function mode3EndFor({ lcdc = 0x91, scx = 0, wy = 200, wx = 7, sprites = [] } = {}) {
+  const core = gbcCore();
+  core.pokeMemory(0xff40, 0x00);
+  core.pokeMemory(0xff43, scx);
+  core.pokeMemory(0xff4a, wy);
+  core.pokeMemory(0xff4b, wx);
+  sprites.forEach(([y, x], index) => {
+    core.pokeMemory(0xfe00 + index * 4, y);
+    core.pokeMemory(0xfe01 + index * 4, x);
+    core.pokeMemory(0xfe02 + index * 4, 1);
+    core.pokeMemory(0xfe03 + index * 4, 0);
+  });
+  core.pokeMemory(0xff40, lcdc);
+  core.beginQuantum();
+  while (!(core.state.ly === 0 && core.state.dot >= 80)) {
+    core.advanceQuantum(1);
+  }
+  const end = core.state.mode3EndDot;
+  while (!core.advanceQuantum(100000).done) { /* finish */ }
+  return end;
+}
+
+test('mode 3 length: window and object fetch penalties', () => {
+  assert.equal(mode3EndFor(), 252);
+  assert.equal(mode3EndFor({ scx: 7 }), 259);
+  // window activation: +6.
+  assert.equal(mode3EndFor({ lcdc: 0xf1, wy: 0 }), 258);
+  // one object at x=8: leftmost pixel at tile position 0,
+  // wait 5 + fetch 6 = 11.
+  assert.equal(mode3EndFor({ lcdc: 0x93, sprites: [[16, 8]] }), 263);
+  // second object in a new tile pays its own wait.
+  assert.equal(mode3EndFor({ lcdc: 0x93, sprites: [[16, 8], [16, 16]] }), 274);
+  // second object in the same tile pays only the flat fetch.
+  assert.equal(mode3EndFor({ lcdc: 0x93, sprites: [[16, 8], [16, 12]] }), 269);
+  // x=0 objects: 11 for the first, flat 6 after.
+  assert.equal(mode3EndFor({ lcdc: 0x93, sprites: [[16, 0]] }), 263);
+  assert.equal(mode3EndFor({ lcdc: 0x93, sprites: [[16, 0], [16, 0]] }), 269);
+  // wholly right of the screen: never fetched, no penalty.
+  assert.equal(mode3EndFor({ lcdc: 0x93, sprites: [[16, 168]] }), 252);
+  // color machine fetches objects even with lcdc bit 1 clear.
+  assert.equal(mode3EndFor({ lcdc: 0x91, sprites: [[16, 8]] }), 263);
+  // window + object + fine scroll stack.
+  assert.equal(mode3EndFor({
+    lcdc: 0xf3, scx: 3, wy: 0, sprites: [[16, 8]],
+  }), 252 + 3 + 6 + 11);
+});
+
+test('hdma: bit-7 write while active restarts with new count', () => {
+  const core = gbcCore();
+  core.beginQuantum();
+  while (!(core.state.ly === 10 && core.state.mode === 3)) {
+    core.advanceQuantum(1);
+  }
+  armHdma(core, 8);
+  while (core.state.cgb.vramDma.remaining > 6) core.advanceQuantum(1);
+  // two blocks landed; restart for two more from current counters.
+  core.pokeMemory(0xff55, 0x81);
+  assert.equal(core.state.cgb.vramDma.remaining, 2);
+  while (!core.advanceQuantum(100000).done) { /* finish */ }
+  runQuanta(core, 1);
+  assert.equal(core.state.cgb.vramDma.active, false);
+  // four blocks total landed, fifth never did.
+  assert.equal(core.state.vram[48], 0xd0);
+  assert.equal(core.state.vram[64], 0x00);
+});
+
+test('gdma: destination counter overflow aborts, upper bits wrap', () => {
+  const setup = (hdma3) => {
+    const core = gbcCore();
+    core.pokeMemory(0xff40, 0x00);
+    for (let index = 0; index < 32; index += 1) {
+      core.pokeMemory(0xc100 + index, 0xa0 + index);
+    }
+    core.pokeMemory(0xff51, 0xc1); core.pokeMemory(0xff52, 0x00);
+    core.pokeMemory(0xff53, hdma3); core.pokeMemory(0xff54, 0xf0);
+    core.pokeMemory(0xff55, 0x01); // gdma 2 blocks at 0x9ff0
+    runQuanta(core, 1);
+    return core;
+  };
+  // hdma3 0xff: counter 0xfff0 overflows after block one.
+  const abort = setup(0xff);
+  assert.equal(abort.state.cgb.vramDma.active, false);
+  assert.equal(abort.readMemory(0xff55), 0xff);
+  assert.equal(abort.state.vram[0x1ff0], 0xa0);
+  assert.equal(abort.state.vram[0], 0x00, 'second block aborted, no wrap');
+  // hdma3 0xdf: same vram destination, counter stays below
+  // overflow, second block wraps to 0x8000.
+  const wrap = setup(0xdf);
+  assert.equal(wrap.state.cgb.vramDma.active, false);
+  assert.equal(wrap.state.vram[0x1ff0], 0xa0);
+  assert.equal(wrap.state.vram[0], 0xb0, 'second block wrapped to 0x8000');
+});
+
+test('diagnostic summary discriminates cpu/ppu/hdma/palette/frame', () => {
+  const core = gbcCore();
+  runQuanta(core, 3);
+  const summary = core.diagnosticSummary();
+  assert.equal(summary.kind, 'gameboy-diagnostic');
+  assert.equal(summary.quantum, 3);
+  assert.equal(summary.lcdc, 0x91);
+  assert.equal(summary.hdma.active, false);
+  assert.equal(summary.bgPalette0.length, 4);
+  assert.ok(summary.frame.nonblack > 0);
+  assert.ok(summary.frame.unique >= 1);
+});
+
+test('synthetic boot: mbc3 gbc double-speed gdma/hdma title, start opens window menu', () => {
+  const ldA = (value) => [0x3e, value];
+  const ldh = (address) => [0xe0, address];
+  const store = (address) => [0xea, address & 0xff, address >> 8];
+  const fill = (name, address, count, value) => [
+    [0x21, address & 0xff, address >> 8],
+    [0x01, count & 0xff, count >> 8],
+    { label: name },
+    [0x36, value, 0x23, 0x0b, 0x78, 0xb1],
+    { jr: name, opcode: 0x20 },
+  ];
+  const gdma = (source, destination, blocks) => [
+    ...[ldA(source >> 8), ldh(0x51), ldA(source & 0xf0), ldh(0x52),
+      ldA((destination >> 8) & 0x1f), ldh(0x53), ldA(destination & 0xf0), ldh(0x54),
+      ldA(blocks - 1), ldh(0x55)],
+  ];
+  const palette = (indexRegister, dataRegister, colors) => [
+    ldA(0x80), ldh(indexRegister),
+    ...colors.flatMap((color) => [
+      ldA(color & 0xff), ldh(dataRegister),
+      ldA((color >> 8) & 0x7f), ldh(dataRegister),
+    ]),
+  ];
+  const { bytes, labels } = assembleGameboy([
+    store(0xc000), // boot a (0x11 on cgb)
+    [0xf3, 0x31, 0xfe, 0xff], // di; ld sp,0xfffe
+    ldA(0), store(0xffff), // ie = 0
+    ldA(0x30), ldh(0x00), // joypad deselect
+    ldA(0x01), ldh(0x4d), // key1 prepare
+    [0x10, 0x00], // stop: double speed
+    [0xf0, 0x4d], store(0xc003), // key1 readback
+    { label: 'waitVblank' },
+    [0xf0, 0x44, 0xfe, 0x90], { jr: 'waitVblank', opcode: 0x38 },
+    ldA(0), ldh(0x40), // lcd off
+    // tile patterns at 0xc100: color-1 solid tiles.
+    [0x21, 0x00, 0xc1, 0x06, 0x20],
+    { label: 'tileLoop' },
+    [0x36, 0xff, 0x23, 0x36, 0x00, 0x23, 0x05],
+    { jr: 'tileLoop', opcode: 0x20 },
+    ...fill('bgMapLoop', 0xc200, 1024, 1),
+    ...fill('winMapLoop', 0xc600, 1024, 1),
+    ...palette(0x68, 0x69, [0x7fff, 0x001f, 0x03e0, 0x7c00,
+      0x7fff, 0x7c00, 0x03e0, 0x001f]),
+    ...palette(0x6a, 0x6b, [0x7fff, 0x03ff, 0x03e0, 0x7c00]),
+    ...gdma(0xc100, 0x8010, 4),
+    ...gdma(0xc200, 0x9800, 64),
+    ...gdma(0xc600, 0x9c00, 64),
+    ...fill('bgAttrLoop', 0xc200, 1024, 0),
+    ldA(1), ldh(0x4f), // vbk 1
+    ...gdma(0xc200, 0x9800, 64),
+    ldA(0), ldh(0x4f),
+    ...fill('winAttrLoop', 0xc600, 1024, 1),
+    ldA(1), ldh(0x4f),
+    ...gdma(0xc600, 0x9c00, 64),
+    ldA(0), ldh(0x4f),
+    // oam buffer at 0xc040, one sprite at screen (0,0).
+    [0x21, 0x40, 0xc0, 0x06, 0xa0],
+    { label: 'oamLoop' },
+    [0x36, 0x00, 0x23, 0x05],
+    { jr: 'oamLoop', opcode: 0x20 },
+    ldA(16), store(0xc040), ldA(8), store(0xc041),
+    ldA(1), store(0xc042), ldA(0), store(0xc043),
+    ldA(0xc0), ldh(0x46), // oam dma
+    [0x06, 0xa0],
+    { label: 'dmaWait' },
+    [0x05], { jr: 'dmaWait', opcode: 0x20 },
+    ldA(72), ldh(0x4a), // wy
+    ldA(7), ldh(0x4b), // wx
+    ldA(0), ldh(0x42), ldA(0), ldh(0x43), // scy, scx
+    ldA(0xf3), ldh(0x40), // lcd on, window+sprites+bg
+    // hdma four more tile blocks mid-frame, busy-wait completion.
+    { label: 'waitLine' },
+    [0xf0, 0x44, 0xfe, 0x14], { jr: 'waitLine', opcode: 0x38 },
+    ldA(0xc1), ldh(0x51), ldA(0), ldh(0x52),
+    ldA(0), ldh(0x53), ldA(0x50), ldh(0x54),
+    ldA(0x83), ldh(0x55),
+    { label: 'hdmaWait' },
+    [0xf0, 0x55, 0xcb, 0x7f], { jr: 'hdmaWait', opcode: 0x28 },
+    store(0xc004),
+    ldA(1), store(0xffff), [0xfb], // ie vblank, ei
+    { label: 'main' },
+    [0x76], // halt until vblank
+    ldA(0x10), ldh(0x00), [0xf0, 0x00, 0xe6, 0x08],
+    { jr: 'main', opcode: 0x20 }, // start not pressed
+    ldA(0), ldh(0x4a), // wy 0: window menu full screen
+    ldA(1), store(0xc002),
+    { label: 'park' }, { jr: 'park' },
+    { label: 'handler' },
+    [0xfa, 0x01, 0xc0, 0x3c], store(0xc001), [0xd9],
+  ]);
+  const core = gbcCore([...bytes], {
+    type: 0x10, ramSizeCode: 3, title: 'SYNTHBOOT',
+    vectors: { 0x40: labels.handler },
+  });
+  const frames = runQuanta(core, 30);
+  const analysis = analyzeFrames(frames, { width: 160, warmup: 5 });
+  assert.deepEqual(analysis.blank, []);
+  assert.deepEqual(analysis.alternating, []);
+  const title = frames.at(-1);
+  assert.equal(title[0], 0x03ff, 'sprite yellow at origin');
+  assert.equal(title[40 * 160 + 80], 0x001f, 'bg red above window');
+  assert.equal(title[100 * 160 + 80], 0x7c00, 'window blue below wy');
+  assert.equal(core.state.wram[0], 0x11, 'cgb boot a');
+  assert.ok(core.state.wram[1] > 10, 'vblank handler frame counter');
+  assert.equal(core.state.wram[3], 0xfe, 'key1 double-speed readback');
+  assert.equal(core.state.wram[4], 0xff, 'hdma completed');
+  const menu = runQuanta(core, 10, 0x40).at(-1);
+  assert.equal(core.state.wram[2], 1, 'start opened menu');
+  assert.equal(menu[40 * 160 + 80], 0x7c00, 'window menu covers title');
+  assert.equal(menu[100 * 160 + 80], 0x7c00);
 });

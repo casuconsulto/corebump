@@ -1983,3 +1983,71 @@ which covers both documents. no emulator implementation was
 fetched, read, or consulted for this amendment; the existing
 corebump implementations were not read; alignment is to the
 published specs and the DMG amendment only.
+
+## amendment 3: mode 3 penalties, vram dma restart and destination counter, palette and stall corrections
+
+status: reader-side amendment to spec version 1, companion to
+amendment 3 of the DMG spec. where it conflicts with the text
+above, this amendment governs. it also records corrections
+landed since the spec was written, so the spec stops
+contradicting the declared behavior.
+
+- mode 3 length follows DMG amendment 3. on the color machine
+  object fetches and their penalties occur even with `LCDC`
+  bit 1 clear; the objects still do not draw.
+- writing `HDMA5` with bit 7 set while an hblank transfer is
+  active restarts the transfer with the new block count from
+  the current source/destination counters. it is not ignored.
+  bit 7 clear still cancels.
+- the vram dma destination is a full 16-bit counter. `HDMA3`
+  stores the whole written byte in the counter; only bits 4-0
+  select the vram destination (`0x8000` or-ed with counter
+  bits 12-4 shifted). each block advances the counter by 16.
+  if the counter overflows past `0xffff` with blocks
+  remaining, the transfer aborts and `HDMA5` reads `0xff`;
+  otherwise the vram destination wraps `0x9ff0` to `0x8000`
+  and the transfer continues. the counter is machine state,
+  additive in the schema: absent in older snapshots it derives
+  from the stored destination.
+- gdma destination writes are subject to the mode 3 vram
+  access block per byte: bytes landing in mode 3 fail, while
+  source, destination, and remaining still advance and the
+  transfer completes. hdma blocks land in hblank by
+  construction. this supersedes the earlier claim that
+  destination writes bypass the access block.
+- starting hdma during hblank copies the first block
+  immediately; starting it with the lcd off copies exactly
+  one block and no more until the lcd turns on. transfers do
+  not occur while the cpu is halted, stopped, or in the
+  speed-switch pause; they resume when the cpu does. a
+  hblank trigger latched while halted copying one block on
+  wake remains a declared known issue, hardware
+  latch-versus-miss unverified.
+- palette data reads do not auto-increment the index. palette
+  data writes blocked by mode 3 do not land but still
+  auto-increment when auto-increment is enabled, keeping a
+  copy that strays into mode 3 byte-aligned.
+- during the speed-switch pause the divider does not tick,
+  and with it the timer and audio frame sequencer pause; the
+  picture processor and audio channel timers continue. the
+  stat interrupt's vblank source is mode 1 only.
+- the window y condition is latched when `WY` equals `LY` at
+  the beginning of a scanline, cleared at vblank, and reset
+  by clearing `LCDC` bit 5 on this machine; a mid-frame `WY`
+  write below the current `LY` cannot summon the window.
+
+acceptance: synthetic fixtures assert mode 3 end dots
+(including bit-1-clear object fetch), hdma restart from
+current counters, destination-counter overflow abort versus
+in-vram wrap, gdma mode 3 byte failure, hblank/lcd-off first
+block, no transfer while halted, palette alignment across
+mode 3, and a full synthetic mbc3 boot sequence (double-speed
+switch, gdma tile/map/attribute upload to both vram banks,
+palettes, oam dma, window title, mid-frame hdma, halt/vblank
+loop, start press opening the window menu) rendering
+non-blank stable frames across several quanta.
+
+provenance: public hardware documentation (Pan Docs rendering
+and CGB registers chapters, consulted 2027-01-01) restated in
+the reader team's own words. no emulator implementation and
+no commercial cartridge image was fetched, read, or consulted.

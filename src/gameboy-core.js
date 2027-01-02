@@ -466,8 +466,8 @@ export function gameboyColorDeclaration() {
       audioMapping: 'centered-unipolar-v1 as the dmg core; samples per quantum are speed-independent (dot clock)',
       subsystemAdvanceGranularity: 'per m-cycle (4 dots normal speed, 2 dots double speed) with in-cycle event resolution where observable at instruction boundaries',
       speedSwitchStall: 'declared fixed 8192 dots; subsystems advance, interrupts pend, new speed from the first instruction after the stall',
-      hdmaPlacement: 'hdma block transfers at the declared mode-0 placement (cpu halt occupies the first 32 dots of mode 0, block lands as the halt completes); armed during hblank or with lcd off copies one block immediately; no transfer while cpu halted, stopped, or in the speed-switch pause; gdma 32 dots per block at either speed and blocks landing in mode 3 fail their vram writes; known issue: a hblank trigger latched while halted copies one block on wake (one block per frame in a halt-per-frame loop), hardware latch-vs-miss unverified',
-      vramDmaOutOfRange: 'out-of-range sources follow the ordinary memory map; destination wraps 0x9ff0 to 0x8000, source wraps modulo 65536; declared, not hardware-verified',
+      hdmaPlacement: 'hdma block transfers at the declared mode-0 placement (cpu halt occupies the first 32 dots of mode 0, block lands as the halt completes); armed during hblank or with lcd off copies one block immediately; no transfer while cpu halted, stopped, or in the speed-switch pause; gdma 32 dots per block at either speed and blocks landing in mode 3 fail their vram writes; a bit-7 hdma5 write while hdma is active restarts with the new block count; known issue: a hblank trigger latched while halted copies one block on wake (one block per frame in a halt-per-frame loop), hardware latch-vs-miss unverified',
+      vramDmaOutOfRange: 'out-of-range sources follow the ordinary memory map (declared, not hardware-verified); the destination is a full 16-bit counter whose upper bits come from the hdma3 write: overflow aborts the transfer, otherwise the vram destination wraps 0x9ff0 to 0x8000; source wraps modulo 65536',
       opriKey0: 'read-only, mode-derived; writes ignored in both modes',
       paletteHighByte: 'bit 7 of odd palette bytes is not stored and reads 0',
       infrared: 'uncoupled: rp register surface real, sensor permanently dark, emitter state recorded; no peer',
@@ -690,7 +690,8 @@ export class GameboyCore {
         ocpsIndex: 0,
         ocpsAutoIncrement: false,
         vramDma: {
-          source: 0x0000, destination: 0x8000, active: false, mode: 'gdma',
+          source: 0x0000, destination: 0x8000, destinationCounter: 0x8000,
+          active: false, mode: 'gdma',
           remaining: 0, cancelledReadable: false, blockHaltDots: 0,
         },
         rpStored: 0x01,
@@ -721,6 +722,7 @@ export class GameboyCore {
       dot: 0,
       mode: 2,
       mode3EndDot: 252,
+      mode3FirstPixelDot: 92,
       windowLineCounter: 0,
       windowDrawnThisLine: false,
       windowYCondition: true, // ly 0 == wy 0 at boot
@@ -1080,6 +1082,49 @@ export class GameboyCore {
       throw gameboyError('inspect-rejected', 'readMemory needs address 0..65535');
     }
     return this.readMemoryAt(address, false);
+  }
+
+  // compact live discriminator for black-screen reports: is the
+  // cpu advancing, is the ppu in a sane mode, is hdma stuck, are
+  // palette 0 entries black, and does the emitted frame contain
+  // anything but black. read-only, no state encode.
+  diagnosticSummary() {
+    const state = this.state;
+    const cgb = this.isColor ? state.cgb : null;
+    const unique = new Set();
+    let nonblack = 0;
+    for (const pixel of state.framePixels) {
+      unique.add(pixel);
+      if (this.isColor ? pixel !== 0 : pixel !== 3) nonblack += 1;
+    }
+    return {
+      kind: 'gameboy-diagnostic',
+      quantum: state.quantumIndex,
+      pc: state.pc,
+      halted: state.halted,
+      stopped: state.stopped,
+      ie: state.ieBits,
+      if: state.ifBits,
+      lcdc: state.io.lcdc,
+      ly: state.ly,
+      dot: state.dot,
+      mode: state.mode,
+      mode3EndDot: state.mode3EndDot,
+      vbk: cgb?.vbk ?? null,
+      svbk: cgb?.svbk ?? null,
+      doubleSpeed: cgb?.doubleSpeed ?? false,
+      hdma: cgb ? {
+        active: cgb.vramDma.active,
+        mode: cgb.vramDma.mode,
+        remaining: cgb.vramDma.remaining,
+        source: cgb.vramDma.source,
+        destination: cgb.vramDma.destination,
+      } : null,
+      bgPalette0: cgb
+        ? [0, 1, 2, 3].map((entry) => this.paletteColor(false, 0, entry))
+        : null,
+      frame: { nonblack, unique: unique.size },
+    };
   }
 
   // ---- memory map -------------------------------------------------
@@ -1654,11 +1699,23 @@ export class GameboyCore {
   writeVramDmaControl(value) {
     const dma = this.state.cgb.vramDma;
     if (dma.active && dma.mode === 'hblank') {
-      if ((value & 0x80) !== 0) return; // ignored while hdma active
-      dma.active = false;
-      dma.cancelledReadable = true;
-      dma.blockHaltDots = 0;
-      dma.mode = 'gdma';
+      if ((value & 0x80) === 0) {
+        dma.active = false;
+        dma.cancelledReadable = true;
+        dma.blockHaltDots = 0;
+        dma.mode = 'gdma';
+        return;
+      }
+      // a bit-7-set write while hdma is active restarts the
+      // transfer with the new block count from the current
+      // source/destination counters; it is not ignored.
+      dma.remaining = (value & 0x7f) + 1;
+      dma.cancelledReadable = false;
+      if (dma.blockHaltDots === 0) {
+        const state = this.state;
+        dma.blockHaltDots = (!state.lcdOn
+          || (state.ly < 144 && state.mode === 0)) ? 32 : 0;
+      }
       return;
     }
     if (dma.active) return; // gdma cannot be observed or cancelled by cpu
@@ -1701,12 +1758,20 @@ export class GameboyCore {
           return;
         case 0xff53:
           if (cgbMode) {
+            // only bits 4-0 select the vram destination, but the
+            // full written byte lives in the destination counter:
+            // its upper bits decide whether a long transfer wraps
+            // inside vram or aborts on 16-bit counter overflow.
+            cgb.vramDma.destinationCounter = (value << 8)
+              | (cgb.vramDma.destinationCounter & 0xf0);
             cgb.vramDma.destination = 0x8000 | ((value & 0x1f) << 8)
               | (cgb.vramDma.destination & 0xf0);
           }
           return;
         case 0xff54:
           if (cgbMode) {
+            cgb.vramDma.destinationCounter = (cgb.vramDma.destinationCounter & 0xff00)
+              | (value & 0xf0);
             cgb.vramDma.destination = (cgb.vramDma.destination & 0xff00) | (value & 0xf0);
           }
           return;
@@ -1886,16 +1951,83 @@ export class GameboyCore {
     }
   }
 
+  // mode 3 end dot for the current line, captured when mode 3
+  // begins: 80 dots oam scan + 172 base drawing + scx fine-scroll
+  // discard + 6 when the window activates + 6..11 per object
+  // fetched on the line. the object wait depends on where the
+  // object's leftmost pixel falls inside its background/window
+  // tile; only the first object in a tile pays the wait, later
+  // objects in the same tile pay the flat 6-dot fetch. objects
+  // are considered leftmost first, oam order breaking ties, and
+  // only the first 10 overlapping the line are fetched. on the
+  // color machine object fetches (and their penalties) happen
+  // even with lcdc bit 1 clear; the dmg honors the bit.
+  mode3EndDotForLine() {
+    const state = this.state;
+    const io = state.io;
+    let end = 252 + (io.scx & 7);
+    const cgbMode = this.isColor && state.cgb.mode === 'cgb';
+    const bgEnabled = cgbMode || (io.lcdc & 0x01) !== 0;
+    const windowActive = bgEnabled && (io.lcdc & 0x20) !== 0
+      && state.windowYCondition && io.wx <= 166;
+    if (windowActive) end += 6;
+    if ((io.lcdc & 0x02) !== 0 || this.isColor) {
+      const spriteHeight = (io.lcdc & 0x04) !== 0 ? 16 : 8;
+      const selected = [];
+      for (let index = 0; index < 40 && selected.length < 10; index += 1) {
+        const spriteY = state.oam[index * 4] - 16;
+        if (state.ly >= spriteY && state.ly < spriteY + spriteHeight) {
+          selected.push(index);
+        }
+      }
+      selected.sort((left, right) => (state.oam[left * 4 + 1] - state.oam[right * 4 + 1])
+        || (left - right));
+      const windowStartX = io.wx - 7;
+      const seenTiles = new Set();
+      for (const index of selected) {
+        const oamX = state.oam[index * 4 + 1];
+        if (oamX >= 168) continue; // wholly right of the screen: never fetched
+        if (oamX === 0) {
+          end += seenTiles.has('x0') ? 6 : 11;
+          seenTiles.add('x0');
+          continue;
+        }
+        const pixel = oamX - 8;
+        let tileKey;
+        let positionInTile;
+        if (windowActive && pixel >= windowStartX) {
+          tileKey = `w${Math.floor((pixel - windowStartX) / 8)}`;
+          positionInTile = (pixel - windowStartX) & 7;
+        } else {
+          tileKey = `b${(((pixel + io.scx) & 0xff) >> 3)}`;
+          positionInTile = (pixel + io.scx) & 7;
+        }
+        end += 6;
+        if (!seenTiles.has(tileKey)) {
+          seenTiles.add(tileKey);
+          end += Math.max(0, 7 - positionInTile - 2);
+        }
+      }
+    }
+    return end;
+  }
+
+  captureMode3Timing() {
+    this.state.mode3FirstPixelDot = 92 + (this.state.io.scx & 7);
+    this.state.mode3EndDot = this.mode3EndDotForLine();
+  }
+
   // a picture register write during mode 3 affects the pixels
   // not yet output: pixel x leaves the ppu at dot
-  // 92 + (scx mod 8) + x, captured in mode3EndDot at line
-  // start. re-render the tail of the line with the new
-  // register values; earlier pixels keep what they were
-  // output with.
+  // 92 + (scx mod 8) + x plus any fetch stalls before it; the
+  // tail model uses the captured first-pixel dot and ignores
+  // stall placement within the line. re-render the tail of the
+  // line with the new register values; earlier pixels keep
+  // what they were output with.
   mode3TailFromX() {
     const state = this.state;
     if (!state.lcdOn || state.mode !== 3 || state.ly >= 144) return 160;
-    const firstPixelDot = state.mode3EndDot - 160;
+    const firstPixelDot = state.mode3FirstPixelDot ?? (state.mode3EndDot - 160);
     return Math.max(0, Math.min(160, state.dot - firstPixelDot));
   }
 
@@ -1968,10 +2100,10 @@ export class GameboyCore {
       // the first line after lcd enable reports mode 0 for its
       // first 80 dots instead of oam scan.
       state.lcdStartup = true;
-      state.mode3EndDot = 252 + (state.io.scx & 7);
       state.windowLineCounter = 0;
       state.windowDrawnThisLine = false;
       state.windowYCondition = state.io.wy === 0;
+      this.captureMode3Timing();
       state.framePixels.fill(this.isColor ? 0x7fff : 0);
       this.refreshMode();
       this.evaluateStatLine();
@@ -2711,9 +2843,20 @@ export class GameboyCore {
       }
     }
     dma.source = (dma.source + 16) & 0xffff;
+    dma.destinationCounter = (dma.destinationCounter + 16) & 0xffff;
     dma.destination = 0x8000 | ((dma.destination - 0x8000 + 16) & 0x1ff0);
     dma.remaining -= 1;
-    if (dma.remaining <= 0) {
+    if (dma.remaining > 0 && dma.destinationCounter === 0) {
+      // the 16-bit destination counter overflowed: the transfer
+      // aborts instead of wrapping inside vram. hdma3 values
+      // whose upper bits keep the counter below overflow wrap
+      // 0x9ff0 -> 0x8000 and continue.
+      dma.remaining = 0;
+      dma.active = false;
+      dma.mode = 'gdma';
+      dma.cancelledReadable = false;
+      dma.blockHaltDots = 0;
+    } else if (dma.remaining <= 0) {
       dma.remaining = 0;
       dma.active = false;
       dma.mode = 'gdma';
@@ -2830,7 +2973,7 @@ export class GameboyCore {
         }
       }
       if (state.ly < 144 && oldDot < 80 && state.dot >= 80) {
-        state.mode3EndDot = 252 + (io.scx & 7);
+        this.captureMode3Timing();
         this.renderScanline();
       }
       if (state.dot >= 456) {

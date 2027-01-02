@@ -14,6 +14,7 @@ import {
   keyboardCodeToKey,
   loadSessionFromStorage,
   saveSessionToStorage,
+  shouldAutoResumeOnOpen,
   translateBasePadToMask,
 } from '../src/shell.js';
 
@@ -118,4 +119,16 @@ test('localstorage save/resume round-trip restores the exact session', () => {
 
   clearSavedSession(storage);
   assert.equal(loadSessionFromStorage(storage), null);
+});
+
+test('explicit rom url wins over auto-resume on open', () => {
+  assert.equal(shouldAutoResumeOnOpen({
+    explicitRomUrl: true, hasSavedSession: 'corebump.save.x',
+  }), false);
+  assert.equal(shouldAutoResumeOnOpen({
+    explicitRomUrl: false, hasSavedSession: 'corebump.save.x',
+  }), true);
+  assert.equal(shouldAutoResumeOnOpen({
+    explicitRomUrl: false, hasSavedSession: null,
+  }), false);
 });

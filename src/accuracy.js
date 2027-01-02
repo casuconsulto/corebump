@@ -172,8 +172,8 @@ export const GAMEBOY_ACCURACY_AREAS = [
   {
     id: 'picture-timing',
     label: 'self-reported',
-    evidence: 'tests/gameboy-core.test.mjs verifies ly progression, mode sequence, vblank and stat interrupts, coincidence, lcd off/on, and vram/oam access blocks; mooneye acceptance ppu/intr_2_mode0_timing and ppu/stat_lyc_onoff pass in tests/homebrew-pack.test.mjs. mode 3 length omits sprite-fetch extension and sub-line stat assertion timing is approximate, so the area is self-reported.',
-    knownFailures: ['mode 3 sprite-fetch extension not modeled', 'sub-line stat timing approximate'],
+    evidence: 'tests/gameboy-core.test.mjs verifies ly progression, mode sequence, vblank and stat interrupts, coincidence, lcd off/on, and vram/oam access blocks; mooneye acceptance ppu/intr_2_mode0_timing and ppu/stat_lyc_onoff pass in tests/homebrew-pack.test.mjs. mode 3 length includes scx, window-activation, and per-object fetch penalties (tests/gameboy-color-visual.test.mjs, family-shared capture); fetcher-exact stall placement within the line and sub-line stat assertion timing remain approximate, so the area is self-reported.',
+    knownFailures: ['fetcher-exact mode 3 stall placement not modeled', 'sub-line stat timing approximate'],
   },
   {
     id: 'dma',
@@ -286,8 +286,8 @@ export const GAMEBOY_COLOR_ACCURACY_AREAS = [
   },
   {
     id: 'picture-timing', label: 'self-reported',
-    evidence: 'tests/gameboy-color-core.test.mjs verifies ly/mode progression identical at both speeds and the palette-data mode 3 access block. mode 3 length omits sprite/window fetch extension, as the dmg core declares.',
-    knownFailures: ['mode 3 sprite/window fetch extension not modeled', 'sub-line stat timing approximate'],
+    evidence: 'tests/gameboy-color-core.test.mjs verifies ly/mode progression identical at both speeds and the palette-data mode 3 access block. mode 3 length includes scx, window-activation, and per-object fetch penalties, with color-machine object fetches even when lcdc bit 1 is clear (tests/gameboy-color-visual.test.mjs).',
+    knownFailures: ['fetcher-exact mode 3 stall placement not modeled', 'sub-line stat timing approximate'],
   },
   {
     id: 'oam-dma', label: 'test-verified',
@@ -296,8 +296,8 @@ export const GAMEBOY_COLOR_ACCURACY_AREAS = [
   },
   {
     id: 'vram-dma', label: 'self-reported',
-    evidence: 'tests/gameboy-color-core.test.mjs verifies gdma contents into both vram banks, hdma one-block-per-visible-line pacing, cancel read-back, vbk redirection between blocks, ignored writes while active, lcd-off arming copying exactly one block, hblank arming copying the first block same line, and no transfer while the cpu is halted (tests/gameboy-color-visual.test.mjs). block placement within mode 0 is a declared simplification; out-of-range sources follow the memory map by declaration.',
-    knownFailures: ['hdma block lands at the declared mode-0 placement, not hardware-verified', 'gdma/hdma out-of-range sources and address wraps are declared, not hardware-verified', 'vram dma vs oam dma bus contention not modeled beyond each halt rule'],
+    evidence: 'tests/gameboy-color-core.test.mjs verifies gdma contents into both vram banks, hdma one-block-per-visible-line pacing, cancel read-back, vbk redirection between blocks, bit-7 restart while active, destination-counter overflow abort vs in-vram wrap, lcd-off arming copying exactly one block, hblank arming copying the first block same line, no transfer while the cpu is halted, and a synthetic mbc3 double-speed boot sequence (tests/gameboy-color-visual.test.mjs). block placement within mode 0 is a declared simplification; out-of-range sources follow the memory map by declaration.',
+    knownFailures: ['hdma block lands at the declared mode-0 placement, not hardware-verified', 'gdma/hdma out-of-range sources are declared, not hardware-verified', 'vram dma vs oam dma bus contention not modeled beyond each halt rule'],
   },
   {
     id: 'double-speed', label: 'self-reported',

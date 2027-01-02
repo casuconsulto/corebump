@@ -87,7 +87,8 @@ export const GAMEBOY_COLOR_STATE_SCHEMA = {
     { path: 'ly', type: 'integer', min: 0, max: 153 },
     { path: 'dot', type: 'integer', min: 0, max: 455 },
     { path: 'mode', type: 'integer', min: 0, max: 3 },
-    { path: 'mode3EndDot', type: 'integer', min: 252, max: 259 },
+    { path: 'mode3EndDot', type: 'integer', min: 252, max: 375, note: 'captured at mode 3 start including window/object fetch penalties' },
+    { path: 'mode3FirstPixelDot', type: 'integer', min: 92, max: 99, note: 'additive, absent in older snapshots derives mode3EndDot - 160' },
     { path: 'windowLineCounter', type: 'integer', min: 0, max: 144 },
     { path: 'windowDrawnThisLine', type: 'boolean' },
     { path: 'windowYCondition', type: 'boolean', note: 'wy==ly latched at scanline start; additive, absent in older snapshots decodes false' },
@@ -109,7 +110,7 @@ export const GAMEBOY_COLOR_STATE_SCHEMA = {
     { path: 'cgb.bcpsAutoIncrement', type: 'boolean' },
     { path: 'cgb.ocpsIndex', type: 'integer', min: 0, max: 63 },
     { path: 'cgb.ocpsAutoIncrement', type: 'boolean' },
-    { path: 'cgb.vramDma', type: 'object', note: '{source, destination, active, mode, remaining, cancelledReadable, blockHaltDots}; canonically inactive in compat mode' },
+    { path: 'cgb.vramDma', type: 'object', note: '{source, destination, destinationCounter, active, mode, remaining, cancelledReadable, blockHaltDots}; destinationCounter is the full 16-bit counter whose overflow aborts the transfer, additive (absent derives destination); canonically inactive in compat mode' },
     { path: 'cgb.rpStored', type: 'integer', min: 0, max: 255, note: 'bits 6 and 0 only; canonically 0x01 in compat mode; sensor bit derived dark (uncoupled)' },
     { path: 'cgb.undocumented72', type: 'integer', min: 0, max: 255 },
     { path: 'cgb.undocumented73', type: 'integer', min: 0, max: 255 },
@@ -217,6 +218,7 @@ export function encodeGameboyColorState(state, cartridge) {
     dot: state.dot,
     mode: state.mode,
     mode3EndDot: state.mode3EndDot,
+    mode3FirstPixelDot: state.mode3FirstPixelDot ?? 92,
     windowLineCounter: state.windowLineCounter,
     windowDrawnThisLine: state.windowDrawnThisLine,
     windowYCondition: state.windowYCondition,
@@ -412,7 +414,13 @@ export function decodeGameboyColorState(encoded, cartridge) {
   const ly = requireInteger(encoded.ly, 0, 153, 'ly');
   const dot = requireInteger(encoded.dot, 0, 455, 'dot');
   const ppuMode = requireInteger(encoded.mode, 0, 3, 'mode');
-  const mode3EndDot = requireInteger(encoded.mode3EndDot, 252, 259, 'mode3EndDot');
+  const mode3EndDot = requireInteger(encoded.mode3EndDot, 252, 375, 'mode3EndDot');
+  const mode3FirstPixelDot = encoded.mode3FirstPixelDot === undefined
+    ? mode3EndDot - 160
+    : requireInteger(encoded.mode3FirstPixelDot, 92, 99, 'mode3FirstPixelDot');
+  if (mode3EndDot - mode3FirstPixelDot < 160 || mode3EndDot - mode3FirstPixelDot > 276) {
+    canonicalFail('mode3 end/first-pixel span out of range');
+  }
   if (!lcdOn && ly !== 0) canonicalFail('ly nonzero while lcd off');
   if (ppuMode !== gameboyModeForState({ lcdOn, ly, dot, mode3EndDot, lcdStartup: encoded.lcdStartup === undefined ? false : requireBoolean(encoded.lcdStartup, 'lcdStartup') })) {
     canonicalFail('mode disagrees with ly, dot, and lcd state');
@@ -489,6 +497,9 @@ export function decodeGameboyColorState(encoded, cartridge) {
   const vramDma = {
     source: requireInteger(vramDmaEncoded.source, 0, 65535, 'cgb.vramDma.source'),
     destination: requireInteger(vramDmaEncoded.destination, 0x8000, 0x9ff0, 'cgb.vramDma.destination'),
+    destinationCounter: vramDmaEncoded.destinationCounter === undefined
+      ? requireInteger(vramDmaEncoded.destination, 0x8000, 0x9ff0, 'cgb.vramDma.destination')
+      : requireInteger(vramDmaEncoded.destinationCounter, 0, 65535, 'cgb.vramDma.destinationCounter'),
     active: requireBoolean(vramDmaEncoded.active, 'cgb.vramDma.active'),
     mode: vramDmaEncoded.mode,
     remaining: requireInteger(vramDmaEncoded.remaining, 0, 128, 'cgb.vramDma.remaining'),
@@ -498,7 +509,9 @@ export function decodeGameboyColorState(encoded, cartridge) {
   if (vramDma.mode !== 'gdma' && vramDma.mode !== 'hblank') {
     throw new Error('snapshot field out of range: cgb.vramDma.mode');
   }
-  if ((vramDma.source & 0x0f) !== 0 || (vramDma.destination & 0x0f) !== 0) {
+  if ((vramDma.source & 0x0f) !== 0 || (vramDma.destination & 0x0f) !== 0
+    || (vramDma.destinationCounter & 0x0f) !== 0
+    || (vramDma.destinationCounter & 0x1ff0) !== (vramDma.destination & 0x1ff0)) {
     canonicalFail('vram dma addresses are not 16-byte aligned');
   }
   if (vramDma.active && (vramDma.remaining < 1 || vramDma.cancelledReadable)) {
@@ -604,6 +617,7 @@ export function decodeGameboyColorState(encoded, cartridge) {
     dot,
     mode: ppuMode,
     mode3EndDot,
+    mode3FirstPixelDot,
     windowLineCounter: requireInteger(encoded.windowLineCounter, 0, 144, 'windowLineCounter'),
     windowDrawnThisLine: requireBoolean(encoded.windowDrawnThisLine, 'windowDrawnThisLine'),
     windowYCondition: encoded.windowYCondition === undefined ? false : requireBoolean(encoded.windowYCondition, 'windowYCondition'),

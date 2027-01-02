@@ -502,7 +502,7 @@ test('serial periods in dots at both clocks and speeds; compat normal only', () 
   assert.equal(measureDots({ colorFlag: 0x00, sc: 0x83 }), 4096);
 });
 
-test('gdma contents and halt; hdma pacing, cancel, vbk redirect, ignored, lcd off', () => {
+test('gdma contents and halt; hdma pacing, cancel, vbk redirect, lcd off', () => {
   // gdma: copy 128 bytes wram -> vram bank1, hdma5 reads ff after.
   const gdma = gbcCore([]);
   gdma.pokeMemory(0xff40, 0x00);
@@ -557,13 +557,13 @@ test('gdma contents and halt; hdma pacing, cancel, vbk redirect, ignored, lcd of
   runQuanta(cancel, [0, 0]);
   assert.deepEqual([...cancel.state.vram.slice(0, 256)], [...landed]);
 
-  // vbk redirection between blocks + ignored bit7 write while active.
+  // vbk redirection between blocks. (bit-7 restart while active
+  // is covered in tests/gameboy-color-visual.test.mjs.)
   const redirect = gbcCore([]);
   for (let index = 0; index < 64; index += 1) redirect.pokeMemory(0xc100 + index, 0x30 + index);
   redirect.pokeMemory(0xff51, 0xc1); redirect.pokeMemory(0xff52, 0x00);
   redirect.pokeMemory(0xff53, 0x00); redirect.pokeMemory(0xff54, 0x00);
   redirect.pokeMemory(0xff55, 0x83); // 4 blocks
-  redirect.pokeMemory(0xff55, 0x80); // ignored while active
   assert.equal(redirect.state.cgb.vramDma.remaining, 4);
   redirect.beginQuantum();
   while (redirect.state.cgb.vramDma.remaining > 3

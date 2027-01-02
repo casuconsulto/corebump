@@ -112,7 +112,8 @@ export const GAMEBOY_STATE_SCHEMA = {
     { path: 'ly', type: 'integer', min: 0, max: 153, note: '0 while lcd off' },
     { path: 'dot', type: 'integer', min: 0, max: 455, note: 'phase the line would have had while lcd off' },
     { path: 'mode', type: 'integer', min: 0, max: 3, note: 'must agree with ly, dot, mode3EndDot, and lcdOn' },
-    { path: 'mode3EndDot', type: 'integer', min: 252, max: 259, note: 'captured 80 + 172 + (scx mod 8) at mode 3 start' },
+    { path: 'mode3EndDot', type: 'integer', min: 252, max: 375, note: 'captured at mode 3 start: 80 + 172 + (scx mod 8) + window/object fetch penalties' },
+    { path: 'mode3FirstPixelDot', type: 'integer', min: 92, max: 99, note: 'captured 92 + (scx mod 8); additive, absent in older snapshots derives mode3EndDot - 160' },
     { path: 'windowLineCounter', type: 'integer', min: 0, max: 144 },
     { path: 'windowDrawnThisLine', type: 'boolean' },
     { path: 'windowYCondition', type: 'boolean', note: 'wy==ly latched at scanline start; additive, absent in older snapshots decodes false' },
@@ -422,6 +423,7 @@ export function encodeGameboyState(state, cartridge = null) {
     dot: state.dot,
     mode: state.mode,
     mode3EndDot: state.mode3EndDot,
+    mode3FirstPixelDot: state.mode3FirstPixelDot ?? 92,
     windowLineCounter: state.windowLineCounter,
     windowDrawnThisLine: state.windowDrawnThisLine,
     windowYCondition: state.windowYCondition,
@@ -600,7 +602,13 @@ export function decodeGameboyState(encoded, cartridge) {
   const ly = gameboyRequireInteger(encoded.ly, 0, 153, 'ly');
   const dot = gameboyRequireInteger(encoded.dot, 0, 455, 'dot');
   const mode = gameboyRequireInteger(encoded.mode, 0, 3, 'mode');
-  const mode3EndDot = gameboyRequireInteger(encoded.mode3EndDot, 252, 259, 'mode3EndDot');
+  const mode3EndDot = gameboyRequireInteger(encoded.mode3EndDot, 252, 375, 'mode3EndDot');
+  const mode3FirstPixelDot = encoded.mode3FirstPixelDot === undefined
+    ? mode3EndDot - 160
+    : gameboyRequireInteger(encoded.mode3FirstPixelDot, 92, 99, 'mode3FirstPixelDot');
+  if (mode3EndDot - mode3FirstPixelDot < 160 || mode3EndDot - mode3FirstPixelDot > 276) {
+    throw new Error('snapshot is not canonical: mode3 end/first-pixel span out of range');
+  }
   if (!lcdOn && ly !== 0) {
     throw new Error('snapshot is not canonical: ly nonzero while lcd off');
   }
@@ -716,6 +724,7 @@ export function decodeGameboyState(encoded, cartridge) {
     dot,
     mode,
     mode3EndDot,
+    mode3FirstPixelDot,
     windowLineCounter: gameboyRequireInteger(encoded.windowLineCounter, 0, 144, 'windowLineCounter'),
     windowDrawnThisLine: gameboyRequireBoolean(encoded.windowDrawnThisLine, 'windowDrawnThisLine'),
     windowYCondition: encoded.windowYCondition === undefined ? false : gameboyRequireBoolean(encoded.windowYCondition, 'windowYCondition'),

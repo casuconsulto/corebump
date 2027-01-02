@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.2.0",
-  "contentHash": "7fc3d3789822015ae0a45b1a3f8944c2f0551af933c8bc693cd3783aa7097ffb",
+  "contentHash": "645bbce82890e11db15853b587b0ed619503b0c9345e6e7de3a12f554f85e0fc",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -341,9 +341,9 @@
       {
         "id": "picture-timing",
         "label": "self-reported",
-        "evidence": "tests/gameboy-core.test.mjs verifies ly progression, mode sequence, vblank and stat interrupts, coincidence, lcd off/on, and vram/oam access blocks; mooneye acceptance ppu/intr_2_mode0_timing and ppu/stat_lyc_onoff pass in tests/homebrew-pack.test.mjs. mode 3 length omits sprite-fetch extension and sub-line stat assertion timing is approximate, so the area is self-reported.",
+        "evidence": "tests/gameboy-core.test.mjs verifies ly progression, mode sequence, vblank and stat interrupts, coincidence, lcd off/on, and vram/oam access blocks; mooneye acceptance ppu/intr_2_mode0_timing and ppu/stat_lyc_onoff pass in tests/homebrew-pack.test.mjs. mode 3 length includes scx, window-activation, and per-object fetch penalties (tests/gameboy-color-visual.test.mjs, family-shared capture); fetcher-exact stall placement within the line and sub-line stat assertion timing remain approximate, so the area is self-reported.",
         "knownFailures": [
-          "mode 3 sprite-fetch extension not modeled",
+          "fetcher-exact mode 3 stall placement not modeled",
           "sub-line stat timing approximate"
         ],
         "effectiveLabel": "self-reported"
@@ -473,6 +473,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "90b3a8078e990f37d5fe3aa4b8dcc3ab5cd228c0e89b38267f7bd6440715151b"
+    "value": "dfa38b5c7d5161d4fe2ccfba87f9943a45e857558dd82094d78dde60687d5bbc"
   }
 }
