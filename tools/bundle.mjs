@@ -13,7 +13,7 @@
 //      node tools/bundle.mjs --check  (fail if dist is stale)
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const BUNDLE_FILES = [
@@ -68,6 +68,8 @@ export const BUNDLE_FILES = [
   'src/frame-delta.js',
   'src/view-hooks.js',
   'src/netplay-surface.js',
+  'src/trace-archive.js',
+  'src/speed-input.js',
   'src/shell.js',
 ];
 
@@ -83,7 +85,25 @@ function stripModuleSyntax(source, path) {
   return stripped;
 }
 
+// every relative import of a bundled file must itself be bundled:
+// concatenation drops import lines, so a missing module becomes an
+// undefined symbol at runtime (trace-archive, 2027-01-01). refuse
+// to emit that bundle instead of shipping the landmine.
+export function assertBundleImportsCovered(rootDir, files = BUNDLE_FILES) {
+  const included = new Set(files);
+  for (const path of files) {
+    const source = readFileSync(join(rootDir, path), 'utf8');
+    for (const match of source.matchAll(/from\s+'(\.[^']+)'/g)) {
+      const target = posix.normalize(posix.join(posix.dirname(path), match[1]));
+      if (!included.has(target)) {
+        throw new Error(`bundle: ${path} imports ${target}, which is not in BUNDLE_FILES`);
+      }
+    }
+  }
+}
+
 export function buildBundleText(rootDir) {
+  assertBundleImportsCovered(rootDir);
   const parts = BUNDLE_FILES.map((path) => {
     const source = readFileSync(join(rootDir, path), 'utf8');
     return `// ----- ${path} -----\n${stripModuleSyntax(source, path)}`;

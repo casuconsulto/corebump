@@ -9,7 +9,7 @@ import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { FIXTURE_INPUT_SCRIPT } from '../fixtures/input-script.js';
 import { Chip8Core } from '../src/chip8-core.js';
 import { keypadMaskToValues } from '../src/input.js';
-import { buildBundleText } from '../tools/bundle.mjs';
+import { assertBundleImportsCovered, buildBundleText, BUNDLE_FILES } from '../tools/bundle.mjs';
 import { stepMask } from './helpers.mjs';
 
 const rootDir = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -51,6 +51,17 @@ test('offline bundle contains core, runtime, shell, fixture, and atlas', () => {
   ]) {
     assert.ok(html.includes(marker), `bundle contains: ${marker}`);
   }
+});
+
+test('bundle includes every imported module, trace-archive included', () => {
+  assert.ok(BUNDLE_FILES.includes('src/trace-archive.js'));
+  assert.doesNotThrow(() => assertBundleImportsCovered(rootDir));
+  assert.throws(
+    () => assertBundleImportsCovered(rootDir, BUNDLE_FILES.filter((f) => f !== 'src/trace-archive.js')),
+    /trace-archive\.js, which is not in BUNDLE_FILES/,
+  );
+  const html = readFileSync(bundlePath, 'utf8');
+  assert.ok(html.includes('function createIndexedDbTraceArchive'), 'bundle defines createIndexedDbTraceArchive, not only calls it');
 });
 
 test('bundle logic runs headless and hashes identically to the source core', () => {
