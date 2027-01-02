@@ -1753,8 +1753,18 @@ export class SnesCore {
     const oam = this.state.ppuMem.oam;
     const scratch = this.renderScratch;
     scratch.objColor.fill(-1);
-    const sizes = [[8, 16], [8, 32], [8, 64], [16, 32], [16, 64], [32, 64], [16, 32], [16, 32]][ppu.obsel >> 5];
-    const baseWord = (ppu.obsel & 7) << 12;
+    // obsel size pairs (small, large) as [width, height]; pairs
+    // 6/7 are the undocumented rectangular sizes.
+    const sizes = [
+      [[8, 8], [16, 16]], [[8, 8], [32, 32]], [[8, 8], [64, 64]],
+      [[16, 16], [32, 32]], [[16, 16], [64, 64]], [[32, 32], [64, 64]],
+      [[16, 32], [32, 64]], [[16, 32], [32, 32]],
+    ][ppu.obsel >> 5];
+    // name base is in 16kb units (word address base<<13); the
+    // second name table sits (name+1) 8kb units past it. the
+    // earlier <<12 base fetched sprite tiles at half the
+    // hardware address (dkc sprites missing/fragments).
+    const baseWord = (ppu.obsel & 7) << 13;
     const secondWord = baseWord + 0x1000 + (((ppu.obsel >> 3) & 3) << 12);
     const start = ppu.oamRotation ? (ppu.oamAddr >> 1) & 0x7f : 0;
     let spritesOnLine = 0;
@@ -1770,9 +1780,9 @@ export class SnesCore {
       let spriteX = oam[at] | ((highBits & 1) << 8);
       if (spriteX >= 256) spriteX -= 512;
       const spriteY = oam[at + 1];
-      const size = sizes[(highBits >> 1) & 1];
+      const [spriteWidth, spriteHeight] = sizes[(highBits >> 1) & 1];
       const row = line - (spriteY + 1);
-      if (row < 0 || row >= size) continue;
+      if (row < 0 || row >= spriteHeight) continue;
       spritesOnLine += 1;
       if (spritesOnLine > 32) {
         rangeOver = true;
@@ -1784,7 +1794,7 @@ export class SnesCore {
       const halfBase = (attributes & 1) !== 0 ? secondWord : baseWord;
       const flipX = (attributes & 0x40) !== 0;
       const flipY = (attributes & 0x80) !== 0;
-      const withinY = flipY ? size - 1 - row : row;
+      const withinY = flipY ? spriteHeight - 1 - row : row;
       const classBase = priority * 512;
       const baseTile = oam[at + 2];
       const tileRowIndex = Math.floor(withinY / 8);
@@ -1793,7 +1803,7 @@ export class SnesCore {
       // draws its fetched columns and loses the rest (partial),
       // it does not vanish whole. columns are fetched left to
       // right in sprite space, flip or not.
-      const tilesWide = size / 8;
+      const tilesWide = spriteWidth / 8;
       for (let tileColumn = 0; tileColumn < tilesWide; tileColumn += 1) {
         if (tilesOnLine >= 34) {
           timeOver = true;
@@ -1823,7 +1833,7 @@ export class SnesCore {
           const value = rowValues[column];
           if (value === 0) continue;
           const spriteColumn = flipX
-            ? size - 1 - (tileColumn * 8 + column)
+            ? spriteWidth - 1 - (tileColumn * 8 + column)
             : tileColumn * 8 + column;
           const screenX = spriteX + spriteColumn;
           if (screenX < 0 || screenX >= 256) continue;

@@ -212,3 +212,58 @@ test('dsp: gaussian interpolation suppresses bitcrush images', () => {
   assert.ok(fundamental > 0, 'tone present');
   assert.ok(ratio < 0.04, `image/harmonic ratio ${ratio.toFixed(3)}`);
 });
+
+test('sprites: obsel name base is 16kb units, name select gap 8kb units', () => {
+  // hardware word address: ((base<<13) + (tile<<4)
+  //   + (n ? ((name+1)<<12) : 0)) & 0x7fff.
+  for (let base = 0; base < 4; base += 1) {
+    for (let name = 0; name < 4; name += 1) {
+      for (const nBit of [0, 1]) {
+        const frame = scene(({ ppu, vram, oam }) => {
+          ppu.obsel = (name << 3) | base; // size pair 0, small 8x8
+          ppu.tm = 0x10;
+          const word = ((base << 13) + (nBit ? ((name + 1) << 12) : 0)) & 0x7fff;
+          solidTile(vram, word, 1);
+          oam[0] = 100; oam[1] = 99; oam[2] = 0; oam[3] = nBit;
+        });
+        assert.equal(countWhite(frame), 64,
+          `base ${base} name ${name} n ${nBit}`);
+      }
+    }
+  }
+});
+
+test('sprites: all obsel size pairs exact dimensions incl rectangular 6/7', () => {
+  const pairs = [
+    [[8, 8], [16, 16]], [[8, 8], [32, 32]], [[8, 8], [64, 64]],
+    [[16, 16], [32, 32]], [[16, 16], [64, 64]], [[32, 32], [64, 64]],
+    [[16, 32], [32, 64]], [[16, 32], [32, 32]],
+  ];
+  pairs.forEach(([small, large], pair) => {
+    for (const [largeBit, [w, h]] of [[0, small], [1, large]]) {
+      const frame = scene(({ ppu, vram, oam }) => {
+        ppu.obsel = pair << 5;
+        ppu.tm = 0x10;
+        for (let tile = 0; tile < 256; tile += 1) solidTile(vram, tile * 16, 1);
+        oam[0] = 100; oam[1] = 99; oam[2] = 0; oam[3] = 0x20;
+        if (largeBit) oam[512] |= 0x02;
+      });
+      assert.equal(countWhite(frame), w * h, `pair ${pair} large ${largeBit}`);
+    }
+  });
+});
+
+test('sprites: priority classes visible obj-only all bg modes', () => {
+  for (let mode = 0; mode < 8; mode += 1) {
+    for (let priority = 0; priority < 4; priority += 1) {
+      const frame = scene(({ ppu, vram, oam }) => {
+        ppu.bgmode = mode;
+        ppu.tm = 0x10;
+        solidTile(vram, 0, 1);
+        oam[0] = 100; oam[1] = 99; oam[2] = 0;
+        oam[3] = priority << 4;
+      });
+      assert.equal(countWhite(frame), mode === 5 || mode === 6 ? 128 : 64, `mode ${mode} pri ${priority}`);
+    }
+  }
+});

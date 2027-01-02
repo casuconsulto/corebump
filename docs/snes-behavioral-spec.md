@@ -696,14 +696,17 @@ read 0 where readable.
   (output scaled by brightness/15 per channel, declared linear
   model; brightness 0 is black).
 - `$2101` obsel: bits 7-5 sprite size pair select, bits 4-3 sprite
-  name base offset (in 8 kb units added to the second name table),
-  bits 2-0 sprite name base address (in 8 kb units in vram).
-  size pairs (small, large), each square: 0: 8/16, 1: 8/32,
-  2: 8/64, 3: 16/32, 4: 16/64, 5: 32/64, 6: 16/32 (declared;
-  hardware 6 is an undocumented pair — spec gap), 7: 16/32
-  (same declared). sprite tile addressing: tiles are 8x8, 4bpp;
-  the name table is two 8 kb halves; a sprite's tile number selects
-  within the half chosen by its name-table bit, plus the obsel
+  name select (second name table sits (name+1) 8 kb units past
+  the base), bits 2-0 sprite name base address (in 16 kb units
+  in vram; word address ((base<<13) + (tile<<4)
+  + (n ? ((name+1)<<12) : 0)) & 0x7fff — reader defect amended
+  2027-01-01, was 8 kb units, sprites fetched at half address).
+  size pairs (small, large) width x height: 0: 8x8/16x16,
+  1: 8x8/32x32, 2: 8x8/64x64, 3: 16x16/32x32, 4: 16x16/64x64,
+  5: 32x32/64x64, 6: 16x32/32x64, 7: 16x32/32x32 (6/7
+  undocumented rectangular pairs). sprite tile addressing:
+  tiles are 8x8, 4bpp; a sprite's tile number selects within
+  the table chosen by its name-table bit, plus the obsel
   offsets. large sprites are composed of 8x8 tiles in row-major
   order with tile numbers wrapping inside the 16x16 tile grid of
   the half (declared wrap rule).

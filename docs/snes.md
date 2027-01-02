@@ -82,7 +82,7 @@ simplifications and gaps, as implemented:
   (register stored, no rotation applied); the spec's rotations
   were not verifiable from the spec text.
 - offset-per-tile (modes 2/4/6), direct color expansion, mosaic
-  phase, sprite priority rotation, obsel size pairs 6/7, and
+  phase, sprite priority rotation, and
   tilemap arrangement for 64-wide/tall maps follow declared
   models where the spec is silent.
 - mode 7 extbg: pixel high bit is bg1 priority, low 7 bits

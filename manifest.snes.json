@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "9660c0e9181286a92daf34d85700cd176bda539f564de2a380cf03ab9ee77e5c",
+  "contentHash": "0d44b14ae004e61e0f05168c2ccde2a8911d0ee500df6a9ef3040a7c7c53187e",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -465,10 +465,10 @@
       {
         "id": "sprites",
         "label": "self-reported",
-        "evidence": "tests/snes-core.test.mjs checks multiple obsel size pairs, flips, per-sprite priority against bg layers, palette and name-table selection, a sprite partly off the left edge, the 33rd sprite on a line dropped with the range flag set, tile-limit time flag, oam pair-latch behavior, and priority rotation under the declared model.",
+        "evidence": "tests/snes-core.test.mjs checks multiple obsel size pairs, flips, per-sprite priority against bg layers, palette and name-table selection, a sprite partly off the left edge, the 33rd sprite on a line dropped with the range flag set, tile-limit time flag, oam pair-latch behavior, and priority rotation under the declared model; tests/snes-sprite-dsp.test.mjs checks obsel name base (16kb units) x name select x name-table bit exact pixels, all eight size pairs incl rectangular 6/7 exact dimensions, and priority classes obj-only across bg modes 0-7.",
         "knownFailures": [
           "per-line limits are the declared 32 sprites / 34 tiles in index order",
-          "priority rotation rule and obsel size pairs 6/7 are declared model values (spec gap)",
+          "priority rotation rule is the declared model value (spec gap)",
           "large-sprite tile-number wrap is the declared 16x16 grid rule"
         ],
         "effectiveLabel": "self-reported"
@@ -682,6 +682,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "aed4e1a8b0e779c526e9229b842f7e29b00eac2233e88110635d9666d9c282e1"
+    "value": "fa47adcc40803b92c58b26f24336826e4dda09ec4e47a7691a9567f7b70c8b47"
   }
 }
