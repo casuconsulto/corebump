@@ -1,0 +1,205 @@
+// reactive llm operator, server-side only. routing goes through
+// the 343 harness openai-compatible gateway (oz: no direct
+// provider bypass); nim lives in the harness provider pool.
+// browser never sees a provider key or harness token.
+
+export const OPERATOR_SCOPES = Object.freeze([
+  'corebump:spectate:spawn', 'corebump:spectate:feedback',
+]);
+export const OPERATOR_BUDGET = Object.freeze({
+  maxCallsPerHour: 120, maxTokensPerCall: 1200,
+  maxPayloadChars: 24000, timeoutMs: 90000,
+});
+
+export function operatorConfig(env = process.env) {
+  return {
+    harnessUrl: (env.COREBUMP_HARNESS_URL || env.HARNESS_URL
+      || 'http://127.0.0.1:8085').replace(/\/+$/, ''),
+    harnessToken: env.HARNESS_TOKEN || null,
+    // entry/model pin inside harness pool: nvidia nim lane,
+    // qwen first per nim eval 2026-12-21. env overrides.
+    model: env.COREBUMP_OPERATOR_MODEL || 'nvidia/qwen/qwen4-35b-a3b',
+    budget: { ...OPERATOR_BUDGET },
+  };
+}
+
+function opError(code, message, status = 400) {
+  const e = new Error(message); e.code = code; e.status = status; return e;
+}
+
+export function custodyScanPayload(value, path = 'payload') {
+  if (typeof value === 'string') {
+    if (/^[A-Za-z0-9+/=]{200,}$/.test(value)) {
+      throw opError('custody', `custody: ${path} contains long base64`, 422);
+    }
+    return;
+  }
+  if (Array.isArray(value)) value.forEach((v, i) => custodyScanPayload(v, `${path}[${i}]`));
+  else if (value && typeof value === 'object') {
+    for (const [k, v] of Object.entries(value)) {
+      if (/romBytes|saveBytes|snapshotBytes|apiKey|token|secret/i.test(k)) {
+        throw opError('custody', `custody: ${path}.${k} refused`, 422);
+      }
+      custodyScanPayload(v, `${path}.${k}`);
+    }
+  }
+}
+
+const INPUT_LEAVES = new Set(['up', 'down', 'left', 'right', 'a', 'b',
+  'x', 'y', 'l', 'r', 'start', 'select', 'home']);
+export function validateOperatorActions(raw = {}) {
+  const actions = {
+    thinking: typeof raw.thinking === 'string' ? raw.thinking.slice(0, 2000) : null,
+    degree: ['glance', 'reflect', 'deep'].includes(raw.degree) ? raw.degree : 'reflect',
+    hypotheses: (Array.isArray(raw.hypotheses) ? raw.hypotheses : [])
+      .slice(0, 5).filter((h) => h?.id && h?.claim)
+      .map((h) => ({ id: String(h.id).slice(0, 80), claim: String(h.claim).slice(0, 500) })),
+    hooks: (Array.isArray(raw.hooks) ? raw.hooks : []).slice(0, 5)
+      .filter((h) => h?.name && ['work', 'thinking', 'sentinel'].includes(h.kind))
+      .map((h) => ({
+        name: String(h.name).slice(0, 80), kind: h.kind,
+        priority: Math.max(0, Math.min(9, Number(h.priority) || 1)),
+        cooldownQuanta: Math.max(60, Math.min(36000, Number(h.cooldownQuanta) || 600)),
+      })),
+    procedure: null,
+    verdict: typeof raw.verdict === 'string' ? raw.verdict.slice(0, 1000) : null,
+  };
+  if (raw.procedure?.steps?.length) {
+    const steps = raw.procedure.steps.slice(0, 24).map((s) => ({
+      inputs: (Array.isArray(s.inputs) ? s.inputs : [])
+        .map((i) => String(i).toLowerCase().split('.').at(-1))
+        .filter((i) => INPUT_LEAVES.has(i)).slice(0, 4),
+      quanta: Math.max(5, Math.min(600, Number(s.quanta) || 45)),
+    })).filter((s) => s.inputs.length);
+    if (steps.length) {
+      actions.procedure = {
+        name: String(raw.procedure.name || 'llm-procedure').slice(0, 80), steps,
+      };
+    }
+  }
+  return actions;
+}
+
+export function parseOperatorReply(text) {
+  const match = String(text ?? '').match(/\{[\s\S]*\}/);
+  if (!match) throw opError('operator-bad-reply', 'operator reply carried no json actions', 502);
+  let raw;
+  try { raw = JSON.parse(match[0]); } catch {
+    throw opError('operator-bad-reply', 'operator reply json unparseable', 502);
+  }
+  return validateOperatorActions(raw);
+}
+
+export class ReactiveOperator {
+  constructor({ config = operatorConfig(), fetchFn = fetch, now = () => Date.now() } = {}) {
+    this.config = config; this.fetchFn = fetchFn; this.now = now;
+    this.calls = new Map(); // principalId -> [timestamps]
+  }
+
+  status() {
+    return {
+      configured: true, route: '343-harness', harnessUrl: this.config.harnessUrl,
+      model: this.config.model, budget: this.config.budget,
+      note: 'nim via harness pool; no direct provider route',
+    };
+  }
+
+  #budget(principalId) {
+    const hourAgo = this.now() - 3600e3;
+    const list = (this.calls.get(principalId) ?? []).filter((t) => t > hourAgo);
+    if (list.length >= this.config.budget.maxCallsPerHour) {
+      throw opError('operator-budget',
+        `operator budget exhausted: ${this.config.budget.maxCallsPerHour} calls/hour`, 429);
+    }
+    list.push(this.now()); this.calls.set(principalId, list);
+    return { callsThisHour: list.length, cap: this.config.budget.maxCallsPerHour };
+  }
+
+  async decide(principal, { payload, steer = [], charter = null } = {}) {
+    if (!principal) throw opError('auth-required', 'operator refused: sign in first', 401);
+    const scopes = principal.scopes ?? [];
+    if (!scopes.includes('*:*') && !OPERATOR_SCOPES.some((s) => scopes.includes(s))) {
+      throw opError('permission-operator',
+        `operator refused: needs scope ${OPERATOR_SCOPES.join(' or ')}`, 403);
+    }
+    custodyScanPayload(payload);
+    const serialized = JSON.stringify(payload ?? {});
+    if (serialized.length > this.config.budget.maxPayloadChars) {
+      throw opError('payload-too-large',
+        `operator payload ${serialized.length} chars over cap ${this.config.budget.maxPayloadChars}`, 413);
+    }
+    const budget = this.#budget(principal.principalId);
+    const system = 'you are the llm operator inside a reactive machine '
+      + 'playing a classic game. human controller disconnected; you build '
+      + 'hooks/procedures/hypotheses. reply ONLY json: {"thinking":str,'
+      + '"degree":"glance|reflect|deep","hypotheses":[{"id":str,"claim":str}],'
+      + '"hooks":[{"name":str,"kind":"work|thinking|sentinel","priority":1,'
+      + '"cooldownQuanta":600}],"procedure":{"name":str,"steps":[{"inputs":'
+      + '["right","a"],"quanta":45}]},"verdict":str}. inputs leaves: '
+      + 'up down left right a b x y l r start select. act on human steer '
+      + 'when present and say how in thinking.';
+    const user = JSON.stringify({
+      charter, humanSteer: steer.slice(0, 10), callbackPayload: payload,
+    });
+    let res;
+    try {
+      res = await this.fetchFn(`${this.config.harnessUrl}/v1/chat/completions`, {
+        method: 'POST',
+        signal: AbortSignal.timeout(this.config.budget.timeoutMs),
+        headers: {
+          'content-type': 'application/json',
+          'x-harness-client': 'corebump-reactive-operator',
+          'x-harness-user': principal.display ?? 'oz',
+          'x-harness-routing': 'cloud-first',
+          ...(this.config.harnessToken
+            ? { authorization: `Bearer ${this.config.harnessToken}` } : {}),
+        },
+        body: JSON.stringify({
+          model: this.config.model,
+          messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+          max_tokens: this.config.budget.maxTokensPerCall, temperature: 0.2,
+        }),
+      });
+    } catch (e) {
+      throw opError('harness-unavailable',
+        `343 harness unavailable at ${this.config.harnessUrl}: ${e.message}`, 503);
+    }
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw opError('harness-error',
+        `343 harness refused operator call: ${body?.error?.message ?? res.status}`, 502);
+    }
+    const text = body.choices?.[0]?.message?.content ?? '';
+    return {
+      kind: 'corebump.reactive-operator-decision', route: '343-harness',
+      model: body.model ?? this.config.model,
+      provider: res.headers?.get?.('x-harness-provider') ?? null,
+      usage: body.usage ?? null, budget,
+      steerActedOn: steer.length > 0,
+      actions: parseOperatorReply(text),
+    };
+  }
+}
+
+export async function handleOperatorRoute(operator, auth, request, response, url) {
+  if (!url.pathname.startsWith('/api/reactive/operator')) return false;
+  const json = (status, body) => {
+    response.writeHead(status, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(body)); return true;
+  };
+  if (request.method === 'GET') return json(200, operator.status());
+  if (request.method !== 'POST') return json(405, { error: 'method-not-allowed' });
+  let raw = '';
+  for await (const chunk of request) {
+    raw += chunk;
+    if (raw.length > 65536) return json(413, { error: 'payload-too-large' });
+  }
+  let body;
+  try { body = JSON.parse(raw || '{}'); } catch { return json(400, { error: 'bad-json' }); }
+  try {
+    const decision = await operator.decide(auth.principalFor(request), body);
+    return json(200, decision);
+  } catch (e) {
+    return json(e.status ?? 500, { error: e.code ?? 'operator-error', detail: e.message });
+  }
+}

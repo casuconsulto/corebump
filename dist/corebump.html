@@ -33287,6 +33287,8 @@ function createObservableSession({
   const hypothesisLedger = createHypothesisLedger({ runId });
   let stepCount = 0;
   let lastQuantum = 0;
+  let procedureQueue = []; // llm procedure steps {inputs, untilQuantum}
+  let pendingSteer = [];
 
   const machine = new ReactiveMachine({
     gameId,
@@ -33367,6 +33369,7 @@ function createObservableSession({
       // that fills forever. each steer becomes thinking + event.
       while (hub.steerQueue.length) {
         const steer = hub.steerQueue.shift();
+        pendingSteer.push(steer.text);
         thinkingLedger.record({
           degree: 'glance',
           text: `human steer received: ${steer.text}`,
@@ -33408,11 +33411,94 @@ function createObservableSession({
       return { step: stepCount, quantum: q, ...result };
     },
 
+    // tiered callback payload for llm operator (bounded, custody:
+    // hashes/labels only, no rom bytes or decoded text).
+    operatorPayload(reason = 'checkpoint') {
+      const state = hub.machineState();
+      return {
+        kind: 'corebump.reactive-callback', reason, runId, gameId, romHash,
+        clock: state.clock, budget: state.budget, steps: stepCount,
+        tiers: {
+          hooks: state.hooks.slice(0, 40),
+          hypotheses: state.hypotheses.slice(0, 20),
+          thinking: thinkingLedger.entries.slice(-10)
+            .map((e) => ({ degree: e.degree, text: e.compressed })),
+          logTail: hub.run.ordered().slice(-20),
+        },
+        humanSteer: [...pendingSteer],
+      };
+    },
+
+    takeSteer() { const out = [...pendingSteer]; pendingSteer = []; return out; },
+
+    // apply validated llm actions: thinking/hypotheses/hooks/
+    // procedure. procedure inputs override explore cycle until done.
+    applyOperatorActions(actions = {}, { quantum = lastQuantum, humanMs = null } = {}) {
+      const applied = [];
+      if (actions.thinking) {
+        thinkingLedger.record({
+          degree: actions.degree ?? 'reflect', text: actions.thinking,
+          hook: 'llm-operator', reason: 'callback', trigger: 'callback',
+          quantum, humanMs: humanMs ?? stepCount * 1000,
+        });
+        hub.recordEvent('thinking', { quantum, label: `llm thinking: ${actions.thinking.slice(0, 120)}` });
+        applied.push('thinking');
+      }
+      for (const h of actions.hypotheses ?? []) {
+        try {
+          proposeHypothesis(hypothesisLedger, { id: h.id, claim: h.claim, source: 'llm-operator' });
+          hub.recordEvent('hypothesis', { quantum, label: `hypothesis ${h.id} proposed by llm (unverified)` });
+          applied.push(`hypothesis:${h.id}`);
+        } catch { /* duplicate id: ledger keeps first */ }
+      }
+      for (const h of actions.hooks ?? []) {
+        machine.commitDefinition({
+          name: h.name, kind: h.kind, priority: h.priority ?? 1,
+          cooldownQuanta: h.cooldownQuanta ?? 600,
+          reads: ['session.quantum'],
+          effects: h.kind === 'thinking' ? ['thinking.callback']
+            : h.kind === 'sentinel' ? ['sentinel.wait'] : ['log'],
+          ...(h.kind === 'thinking' ? { thinkingDegree: 'reflect' } : {}),
+          when: (api) => api.read('session.quantum') % (h.cooldownQuanta ?? 600) < 60,
+          action: 'llm-hook',
+        });
+        hub.recordEvent('hook', { quantum, label: `llm hook ${h.name} committed (${h.kind})` });
+        applied.push(`hook:${h.name}`);
+      }
+      if (actions.procedure?.steps?.length) {
+        let at = quantum;
+        procedureQueue = actions.procedure.steps.map((step) => {
+          at += step.quanta; return { inputs: step.inputs, untilQuantum: at };
+        });
+        hub.recordEvent('callback', {
+          quantum,
+          label: `llm procedure ${actions.procedure.name}: ${actions.procedure.steps.map((x) => x.inputs.join('+')).join(' -> ')}`,
+        });
+        applied.push(`procedure:${actions.procedure.name}`);
+      }
+      if (actions.verdict) {
+        hub.recordEvent('verdict', { quantum, label: `llm verdict: ${actions.verdict.slice(0, 160)}` });
+        applied.push('verdict');
+      }
+      return applied;
+    },
+
     // reactive machine replaces the human controller: deterministic
     // explore pattern over canonical field suffixes, so any core's
     // manifest works. stub operator pattern, labeled as such; an
     // llm operator would choose procedures instead of this cycle.
     inputValues(fields = [], quantum = lastQuantum) {
+      while (procedureQueue.length && quantum > procedureQueue[0].untilQuantum) {
+        procedureQueue.shift();
+      }
+      if (procedureQueue.length) {
+        const active = new Set(procedureQueue[0].inputs);
+        const values = {};
+        for (const field of fields) {
+          values[field] = active.has(field.split('.').at(-1)) ? 1 : 0;
+        }
+        return values;
+      }
       const phase = Math.floor(quantum / 45) % 8;
       const active = new Set([
         ['dpad.right'], ['dpad.right', 'a'], ['dpad.down'],
@@ -34582,6 +34668,32 @@ function createShell(root, options = {}) {
     keyboardPressed.clear(); touchPressed.clear();
     spectateStatus.textContent = '■ controller returned to human (input source: human); session state retained';
   }
+  let operatorBusy = false, operatorSteps = 0;
+  async function callLlmOperator(charter = null) {
+    if (operatorBusy || !spectatorSession?.authenticated) return null;
+    operatorBusy = true;
+    try {
+      const steer = observableSession.takeSteer();
+      const r = await fetch('/api/reactive/operator', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          payload: observableSession.operatorPayload(charter ? 'ask' : 'checkpoint'),
+          steer, charter,
+        }),
+      });
+      const decision = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(decision.detail ?? decision.error ?? `operator http ${r.status}`);
+      const applied = observableSession.applyOperatorActions(decision.actions, {
+        quantum: runtime?.quantumIndex?.() ?? 0, humanMs: Date.now(),
+      });
+      spectateStatus.textContent = `◆ llm operator via 343 harness (${decision.model}): ${applied.join(', ') || 'no actions'}${decision.steerActedOn ? ' · steer acted on' : ''}`;
+      return decision;
+    } catch (e) {
+      spectateStatus.textContent = `✕ llm operator unavailable: ${e.message} (stub explore cycle continues, labeled)`;
+      return null;
+    } finally { operatorBusy = false; renderSpectate(); }
+  }
   function startObserving() {
     if (!runtime) {
       spectateStatus.textContent = '✕ no rom loaded: load the rom you are using first, then hand controller to reactive machine';
@@ -34599,6 +34711,8 @@ function createShell(root, options = {}) {
       if (spectatorSession?.authenticated) {
         try { spectatorSync = spectatorHub.join(spectatorSession.principal); } catch { /* keep last sync */ }
       }
+      operatorSteps += 1;
+      if (operatorSteps % 15 === 0) void callLlmOperator();
       renderSpectate();
     }, 1000);
   }
@@ -34643,7 +34757,9 @@ function createShell(root, options = {}) {
     try {
       spectatorHub.steer(spectatorSession.principal, spectateInput.value);
       spectateInput.value = '';
-      spectateStatus.textContent='✓ feedback queued as human steer';
+      observableSession.step({ quantum: runtime?.quantumIndex?.() ?? null, humanMs: Date.now() });
+      spectateStatus.textContent='✓ feedback queued as human steer, asking llm operator';
+      void callLlmOperator();
     } catch(e){ spectateStatus.textContent=`✕ ${e.message}`; }
     renderSpectate();
   }
@@ -34654,7 +34770,7 @@ function createShell(root, options = {}) {
     catch(e){ spectateStatus.textContent=`✕ ${e.message}`; } renderSpectate();
   });
   spectateButtons.spawn.addEventListener('click', async () => {
-    try { await spectatorHub.spawnLlmBranch(spectatorSession.principal,{charter:spectateInput.value}); spectateStatus.textContent='✓ llm branch verdict returned'; }
+    try { const d = await callLlmOperator(spectateInput.value || 'explore'); if (d) spectateStatus.textContent=`✓ llm operator verdict via 343 harness: ${d.actions.verdict ?? d.actions.thinking ?? 'actions applied'}`; }
     catch(e){ spectateStatus.textContent=`✕ ${e.message}`; } renderSpectate();
   });
   renderSpectate();

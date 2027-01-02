@@ -1122,6 +1122,32 @@ export function createShell(root, options = {}) {
     keyboardPressed.clear(); touchPressed.clear();
     spectateStatus.textContent = '■ controller returned to human (input source: human); session state retained';
   }
+  let operatorBusy = false, operatorSteps = 0;
+  async function callLlmOperator(charter = null) {
+    if (operatorBusy || !spectatorSession?.authenticated) return null;
+    operatorBusy = true;
+    try {
+      const steer = observableSession.takeSteer();
+      const r = await fetch('/api/reactive/operator', {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          payload: observableSession.operatorPayload(charter ? 'ask' : 'checkpoint'),
+          steer, charter,
+        }),
+      });
+      const decision = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(decision.detail ?? decision.error ?? `operator http ${r.status}`);
+      const applied = observableSession.applyOperatorActions(decision.actions, {
+        quantum: runtime?.quantumIndex?.() ?? 0, humanMs: Date.now(),
+      });
+      spectateStatus.textContent = `◆ llm operator via 343 harness (${decision.model}): ${applied.join(', ') || 'no actions'}${decision.steerActedOn ? ' · steer acted on' : ''}`;
+      return decision;
+    } catch (e) {
+      spectateStatus.textContent = `✕ llm operator unavailable: ${e.message} (stub explore cycle continues, labeled)`;
+      return null;
+    } finally { operatorBusy = false; renderSpectate(); }
+  }
   function startObserving() {
     if (!runtime) {
       spectateStatus.textContent = '✕ no rom loaded: load the rom you are using first, then hand controller to reactive machine';
@@ -1139,6 +1165,8 @@ export function createShell(root, options = {}) {
       if (spectatorSession?.authenticated) {
         try { spectatorSync = spectatorHub.join(spectatorSession.principal); } catch { /* keep last sync */ }
       }
+      operatorSteps += 1;
+      if (operatorSteps % 15 === 0) void callLlmOperator();
       renderSpectate();
     }, 1000);
   }
@@ -1183,7 +1211,9 @@ export function createShell(root, options = {}) {
     try {
       spectatorHub.steer(spectatorSession.principal, spectateInput.value);
       spectateInput.value = '';
-      spectateStatus.textContent='✓ feedback queued as human steer';
+      observableSession.step({ quantum: runtime?.quantumIndex?.() ?? null, humanMs: Date.now() });
+      spectateStatus.textContent='✓ feedback queued as human steer, asking llm operator';
+      void callLlmOperator();
     } catch(e){ spectateStatus.textContent=`✕ ${e.message}`; }
     renderSpectate();
   }
@@ -1194,7 +1224,7 @@ export function createShell(root, options = {}) {
     catch(e){ spectateStatus.textContent=`✕ ${e.message}`; } renderSpectate();
   });
   spectateButtons.spawn.addEventListener('click', async () => {
-    try { await spectatorHub.spawnLlmBranch(spectatorSession.principal,{charter:spectateInput.value}); spectateStatus.textContent='✓ llm branch verdict returned'; }
+    try { const d = await callLlmOperator(spectateInput.value || 'explore'); if (d) spectateStatus.textContent=`✓ llm operator verdict via 343 harness: ${d.actions.verdict ?? d.actions.thinking ?? 'actions applied'}`; }
     catch(e){ spectateStatus.textContent=`✕ ${e.message}`; } renderSpectate();
   });
   renderSpectate();

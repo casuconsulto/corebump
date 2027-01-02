@@ -35,6 +35,8 @@ export function createObservableSession({
   const hypothesisLedger = createHypothesisLedger({ runId });
   let stepCount = 0;
   let lastQuantum = 0;
+  let procedureQueue = []; // llm procedure steps {inputs, untilQuantum}
+  let pendingSteer = [];
 
   const machine = new ReactiveMachine({
     gameId,
@@ -115,6 +117,7 @@ export function createObservableSession({
       // that fills forever. each steer becomes thinking + event.
       while (hub.steerQueue.length) {
         const steer = hub.steerQueue.shift();
+        pendingSteer.push(steer.text);
         thinkingLedger.record({
           degree: 'glance',
           text: `human steer received: ${steer.text}`,
@@ -156,11 +159,94 @@ export function createObservableSession({
       return { step: stepCount, quantum: q, ...result };
     },
 
+    // tiered callback payload for llm operator (bounded, custody:
+    // hashes/labels only, no rom bytes or decoded text).
+    operatorPayload(reason = 'checkpoint') {
+      const state = hub.machineState();
+      return {
+        kind: 'corebump.reactive-callback', reason, runId, gameId, romHash,
+        clock: state.clock, budget: state.budget, steps: stepCount,
+        tiers: {
+          hooks: state.hooks.slice(0, 40),
+          hypotheses: state.hypotheses.slice(0, 20),
+          thinking: thinkingLedger.entries.slice(-10)
+            .map((e) => ({ degree: e.degree, text: e.compressed })),
+          logTail: hub.run.ordered().slice(-20),
+        },
+        humanSteer: [...pendingSteer],
+      };
+    },
+
+    takeSteer() { const out = [...pendingSteer]; pendingSteer = []; return out; },
+
+    // apply validated llm actions: thinking/hypotheses/hooks/
+    // procedure. procedure inputs override explore cycle until done.
+    applyOperatorActions(actions = {}, { quantum = lastQuantum, humanMs = null } = {}) {
+      const applied = [];
+      if (actions.thinking) {
+        thinkingLedger.record({
+          degree: actions.degree ?? 'reflect', text: actions.thinking,
+          hook: 'llm-operator', reason: 'callback', trigger: 'callback',
+          quantum, humanMs: humanMs ?? stepCount * 1000,
+        });
+        hub.recordEvent('thinking', { quantum, label: `llm thinking: ${actions.thinking.slice(0, 120)}` });
+        applied.push('thinking');
+      }
+      for (const h of actions.hypotheses ?? []) {
+        try {
+          proposeHypothesis(hypothesisLedger, { id: h.id, claim: h.claim, source: 'llm-operator' });
+          hub.recordEvent('hypothesis', { quantum, label: `hypothesis ${h.id} proposed by llm (unverified)` });
+          applied.push(`hypothesis:${h.id}`);
+        } catch { /* duplicate id: ledger keeps first */ }
+      }
+      for (const h of actions.hooks ?? []) {
+        machine.commitDefinition({
+          name: h.name, kind: h.kind, priority: h.priority ?? 1,
+          cooldownQuanta: h.cooldownQuanta ?? 600,
+          reads: ['session.quantum'],
+          effects: h.kind === 'thinking' ? ['thinking.callback']
+            : h.kind === 'sentinel' ? ['sentinel.wait'] : ['log'],
+          ...(h.kind === 'thinking' ? { thinkingDegree: 'reflect' } : {}),
+          when: (api) => api.read('session.quantum') % (h.cooldownQuanta ?? 600) < 60,
+          action: 'llm-hook',
+        });
+        hub.recordEvent('hook', { quantum, label: `llm hook ${h.name} committed (${h.kind})` });
+        applied.push(`hook:${h.name}`);
+      }
+      if (actions.procedure?.steps?.length) {
+        let at = quantum;
+        procedureQueue = actions.procedure.steps.map((step) => {
+          at += step.quanta; return { inputs: step.inputs, untilQuantum: at };
+        });
+        hub.recordEvent('callback', {
+          quantum,
+          label: `llm procedure ${actions.procedure.name}: ${actions.procedure.steps.map((x) => x.inputs.join('+')).join(' -> ')}`,
+        });
+        applied.push(`procedure:${actions.procedure.name}`);
+      }
+      if (actions.verdict) {
+        hub.recordEvent('verdict', { quantum, label: `llm verdict: ${actions.verdict.slice(0, 160)}` });
+        applied.push('verdict');
+      }
+      return applied;
+    },
+
     // reactive machine replaces the human controller: deterministic
     // explore pattern over canonical field suffixes, so any core's
     // manifest works. stub operator pattern, labeled as such; an
     // llm operator would choose procedures instead of this cycle.
     inputValues(fields = [], quantum = lastQuantum) {
+      while (procedureQueue.length && quantum > procedureQueue[0].untilQuantum) {
+        procedureQueue.shift();
+      }
+      if (procedureQueue.length) {
+        const active = new Set(procedureQueue[0].inputs);
+        const values = {};
+        for (const field of fields) {
+          values[field] = active.has(field.split('.').at(-1)) ? 1 : 0;
+        }
+        return values;
+      }
       const phase = Math.floor(quantum / 45) % 8;
       const active = new Set([
         ['dpad.right'], ['dpad.right', 'a'], ['dpad.down'],

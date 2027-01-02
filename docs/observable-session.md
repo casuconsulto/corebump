@@ -22,10 +22,16 @@ hub, stepped 1/s from the running game's quantum. default game is
 bundled rights-clean homebrew Libbet and the Magic Floor (zlib);
 rom identity is hash only in spectator state.
 
-operator: stub operator, labeled in tab. nim-cheap inference is
-not configured in the shell, so spawn verdicts say stub and no llm
-verdict is fabricated. limits: session lives in the browser tab
-(hidden tab throttles timers), no server-side baseline run yet,
-input pattern is a deterministic stub explore cycle over canonical
-fields until an llm operator chooses procedures; feedback steer
-is recorded as thinking input, not yet acted on in-game.
+operator: real llm via 343 harness only (no direct provider
+bypass). shell posts tiered callback payload + human steer to
+server `POST /api/reactive/operator` (auth session, spectate
+spawn/feedback scope, custody scan, 120 calls/hour budget);
+server routes to harness `COREBUMP_HARNESS_URL` (ec2 tunnel
+http://127.0.0.1:18085) model `COREBUMP_OPERATOR_MODEL`
+(default nvidia/qwen/qwen4-35b-a3b, nim pool inside harness).
+llm returns thinking/hypotheses/hooks/procedure/verdict json;
+procedure inputs drive controller, steer acted on and named.
+operator calls on steer/spawn and every 15 steps. harness
+unavailable = named refusal in tab, stub explore cycle continues
+labeled, no llm verdict fabricated. limits: session lives in
+browser tab, no server-side baseline run yet.
