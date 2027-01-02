@@ -368,3 +368,29 @@ test('sprites: mode 1 obj2 behind bg1p1, ahead of bg1p0', () => {
   assert.equal(countWhite(setup(true)), 0, 'bg1p1 covers obj2');
   assert.equal(countWhite(setup(false)), 64, 'obj2 covers bg1p0');
 });
+
+test('sprites: color math reaches palettes 4-7 only, 0-3 exempt', () => {
+  // dkc blue sprite edges (oz 2027-01-01): fixed-color math
+  // tinting exempt sprite palettes. white sprite + blue fixed
+  // add: palette 0 stays white, palette 5 saturates blue
+  // channel already maxed so use subtract blue: palette 5
+  // white -> yellow, palette 0 stays white.
+  const setup = (palette) => scene(({ ppu, vram, cgram, oam }) => {
+    ppu.obsel = 3 << 5;
+    ppu.tm = 0x10;
+    setColor(cgram, 128 + palette * 16 + 1, 255, 255, 255);
+    for (let tile = 0; tile < 256; tile += 1) solidTile(vram, tile * 16, 1);
+    bigSprite(oam, 0, 100, 100, 0x20 | (palette << 1));
+    ppu.cgwsel = 0; // fixed color operand
+    ppu.cgadsub = 0x90; // subtract, math on obj layer
+    ppu.fixedColor = 31 << 10; // blue
+  });
+  const pixelAt = (frame) => {
+    const at = (110 * frame.video.width + 110) * 3;
+    return [...frame.video.pixels.subarray(at, at + 3)];
+  };
+  assert.deepEqual(pixelAt(setup(0)), [255, 255, 255]);
+  assert.deepEqual(pixelAt(setup(3)), [255, 255, 255]);
+  assert.deepEqual(pixelAt(setup(4)), [255, 255, 0]);
+  assert.deepEqual(pixelAt(setup(7)), [255, 255, 0]);
+});

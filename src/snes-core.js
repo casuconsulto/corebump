@@ -441,6 +441,23 @@ const SNES_ORDER_MODE1 = [3, 5, 7, 2, 4, 6, 1, 9, 0, 8];
 const SNES_ORDER_MODE2 = [3, 5, 2, 7, 1, 4, 0, 6];
 const SNES_ORDER_MODE6 = [3, 5, 2, 1, 4, 0];
 const SNES_ORDER_MODE7 = [3, 5, 2, 4, 1, 0];
+// plane-byte expansion: byte -> 8 nibbles, column c at bits
+// c*4, value = bit (7-c). or-ing shifted expansions decodes a
+// tile row in depth table lookups instead of depth*8 bit tests
+// (renderBgLine was 30% of quantum under profile, oz battery
+// perf 2027-01-01).
+const SNES_PLANE_EXPAND = (() => {
+  const table = new Uint32Array(256);
+  for (let byte = 0; byte < 256; byte += 1) {
+    let packed = 0;
+    for (let column = 0; column < 8; column += 1) {
+      packed |= ((byte >> (7 - column)) & 1) << (column * 4);
+    }
+    table[byte] = packed;
+  }
+  return table;
+})();
+
 const SNES_ORDERS = [
   SNES_ORDER_MODE0, SNES_ORDER_MODE1, SNES_ORDER_MODE2,
   SNES_ORDER_MODE2, SNES_ORDER_MODE2, SNES_ORDER_MODE2,
@@ -502,6 +519,7 @@ export class SnesCore {
       expandBrightness: -1,
       tileRow: new Uint8Array(8),
       bgColorLut: new Int32Array(16),
+      composeEntries: new Int8Array(16),
     };
     this.state = this.freshState(null, new Uint8Array(0));
   }
@@ -1688,14 +1706,28 @@ export class SnesCore {
       {
         const at = ((charBase + tile * depth * 4) & 0x7fff) * 2
           + rowWithinY * 2;
-        for (let column = 0; column < 8; column += 1) {
-          const bit = 7 - column;
-          let value = 0;
-          for (let plane = 0; plane < depth; plane += 1) {
-            const planeAt = at + Math.floor(plane / 2) * 16 + (plane & 1);
-            value |= ((vram[planeAt & 0xffff] >> bit) & 1) << plane;
+        if (depth === 8) {
+          for (let column = 0; column < 8; column += 1) {
+            const bit = 7 - column;
+            let value = 0;
+            for (let plane = 0; plane < 8; plane += 1) {
+              const planeAt = at + Math.floor(plane / 2) * 16 + (plane & 1);
+              value |= ((vram[planeAt & 0xffff] >> bit) & 1) << plane;
+            }
+            tileRow[column] = value;
           }
-          tileRow[column] = value;
+        } else {
+        let packed = SNES_PLANE_EXPAND[vram[at & 0xffff]];
+        if (depth >= 2) {
+          packed |= SNES_PLANE_EXPAND[vram[(at + 1) & 0xffff]] << 1;
+        }
+        if (depth >= 4) {
+          packed |= SNES_PLANE_EXPAND[vram[(at + 16) & 0xffff]] << 2;
+          packed |= SNES_PLANE_EXPAND[vram[(at + 17) & 0xffff]] << 3;
+        }
+        for (let column = 0; column < 8; column += 1) {
+          tileRow[column] = (packed >> (column * 4)) & 0x0f;
+        }
         }
       }
       if (depth !== 8 && palette !== lutPalette) {
@@ -1859,16 +1891,12 @@ export class SnesCore {
           const vram = this.state.ppuMem.vram;
           const at = ((halfBase + tile * 16) & 0x7fff) * 2
             + (withinY % 8) * 2;
-          const b0 = vram[at & 0xffff];
-          const b1 = vram[(at + 1) & 0xffff];
-          const b2 = vram[(at + 16) & 0xffff];
-          const b3 = vram[(at + 17) & 0xffff];
+          const packed = SNES_PLANE_EXPAND[vram[at & 0xffff]]
+            | (SNES_PLANE_EXPAND[vram[(at + 1) & 0xffff]] << 1)
+            | (SNES_PLANE_EXPAND[vram[(at + 16) & 0xffff]] << 2)
+            | (SNES_PLANE_EXPAND[vram[(at + 17) & 0xffff]] << 3);
           for (let column = 0; column < 8; column += 1) {
-            const bit = 7 - column;
-            rowValues[column] = ((b0 >> bit) & 1)
-              | (((b1 >> bit) & 1) << 1)
-              | (((b2 >> bit) & 1) << 2)
-              | (((b3 >> bit) & 1) << 3);
+            rowValues[column] = (packed >> (column * 4)) & 0x0f;
           }
         }
         for (let column = 0; column < 8; column += 1) {
@@ -1879,7 +1907,12 @@ export class SnesCore {
             : tileColumn * 8 + column;
           const screenX = spriteX + spriteColumn;
           if (screenX < 0 || screenX >= 256) continue;
-          const color = this.cgramColor(128 + palette * 16 + value);
+          // color math reaches only sprite palettes 4-7
+          // (cgram 192-255); palettes 0-3 are exempt. flag
+          // eligibility in bit 15 (dkc blue sprite edges:
+          // fixed-color math tinting exempt palettes).
+          const color = this.cgramColor(128 + palette * 16 + value)
+            | (palette >= 4 ? 0x8000 : 0);
           for (let repeat = 0; repeat < scale; repeat += 1) {
             const outX = screenX * scale + repeat;
             if (scratch.objColor[classBase + outX] === -1) {
@@ -1994,7 +2027,10 @@ export class SnesCore {
           if ((enable & 0x10) === 0) continue;
           if ((maskEnable & 0x10) !== 0 && scratch.masks[4 * 512 + x] !== 0) continue;
           const color = scratch.objColor[entry * 512 + x];
-          if (color !== -1) return color | (4 << 15);
+          if (color !== -1) {
+            return (color & 0x7fff) | (4 << 15)
+              | ((color & 0x8000) !== 0 ? 1 << 18 : 0);
+          }
         } else {
           const layer = (entry - 4) >> 1;
           const priority = (entry - 4) & 1;
@@ -2023,12 +2059,13 @@ export class SnesCore {
     // common game line. prefilter order by enable/mask once.
     if (!pseudoHires && (ppu.cgadsub & 0x3f) === 0
       && ((ppu.cgwsel >> 6) & 3) === 0) {
-      const entries = [];
+      const entries = scratch.composeEntries;
+      let entryCount = 0;
       for (const entry of order) {
         if (entry < 4) {
-          if ((ppu.tm & 0x10) !== 0) entries.push(entry);
+          if ((ppu.tm & 0x10) !== 0) entries[entryCount++] = entry;
         } else if ((ppu.tm & (1 << ((entry - 4) >> 1))) !== 0) {
-          entries.push(entry);
+          entries[entryCount++] = entry;
         }
       }
       const bgColor = scratch.bgColor;
@@ -2037,12 +2074,12 @@ export class SnesCore {
       const masks = scratch.masks;
       for (let x = 0; x < outWidth; x += 1) {
         let color = backdropColor;
-        for (let i = 0; i < entries.length; i += 1) {
+        for (let i = 0; i < entryCount; i += 1) {
           const entry = entries[i];
           if (entry < 4) {
             if ((ppu.tmw & 0x10) !== 0 && masks[4 * 512 + x] !== 0) continue;
             const candidate = objColor[entry * 512 + x];
-            if (candidate !== -1) { color = candidate; break; }
+            if (candidate !== -1) { color = candidate & 0x7fff; break; }
           } else {
             const layer = (entry - 4) >> 1;
             if ((ppu.tmw & (1 << layer)) !== 0
@@ -2077,7 +2114,7 @@ export class SnesCore {
         subColor = compose(ppu.ts, ppu.tsw, x) & 0x7fff;
       } else {
         const main = compose(ppu.tm, ppu.tmw, x);
-        const mainLayer = main >> 15;
+        const mainLayer = (main >> 15) & 7;
         let color = main & 0x7fff;
         const colorWindow = needColorWindow
           && scratch.masks[5 * 512 + x] !== 0;
@@ -2088,7 +2125,8 @@ export class SnesCore {
         const preventMode = (ppu.cgwsel >> 4) & 3;
         const prevented = preventMode === 3 || (preventMode === 1 && !colorWindow)
           || (preventMode === 2 && colorWindow);
-        const mathEnabled = ((ppu.cgadsub >> mainLayer) & 1) !== 0;
+        const mathEnabled = ((ppu.cgadsub >> mainLayer) & 1) !== 0
+          && (mainLayer !== 4 || (main & (1 << 18)) !== 0);
         if (mathEnabled && !prevented && !clipped) {
           const useSub = (ppu.cgwsel & 2) !== 0;
           const sub = useSub ? compose(ppu.ts, ppu.tsw, x) : 0;
@@ -3007,12 +3045,11 @@ export class SnesCore {
       if (iplIdle || audio.halted) {
         this.advanceSpcTimers(remaining);
         audio.spcCycles += remaining;
-        return;
+        return cycles;
       }
-      const before = audio.spcCycles;
-      this.spcStep();
-      remaining -= audio.spcCycles - before;
+      remaining -= this.spcStep();
     }
+    return cycles - remaining;
   }
 
   spcStep() {
@@ -4004,9 +4041,14 @@ export class SnesCore {
       // a cycle; an instruction straddling the accumulated time
       // carries negative remainder debt against future master time.
       state.spcRemainder += step;
-      while (state.spcRemainder >= 21) {
-        const cycles = this.spcStep();
-        state.spcRemainder -= cycles * 21;
+      if (state.spcRemainder >= 21) {
+        // bulk run: ipl-idle/halted fast paths advance timers in
+        // one step instead of per-instruction polling (battery
+        // perf); consumed may overshoot, debt carries as before.
+        const consumed = this.runSpcCycles(
+          Math.floor(state.spcRemainder / 21),
+        );
+        state.spcRemainder -= consumed * 21;
       }
       state.dspSampleAcc += step;
       while (state.dspSampleAcc >= 672) {

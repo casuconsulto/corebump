@@ -963,7 +963,9 @@ same layer. obj priority classes are 3, 2, 1, 0 front to back.
 the main screen pixel is the frontmost opaque layer pixel enabled
 in tm and not window-masked, else the backdrop (cgram color 0).
 the sub screen pixel likewise from ts. color math, when enabled
-for the main pixel's layer (cgadsub) and not prevented by the
+for the main pixel's layer (cgadsub; sprite pixels only from
+palettes 4-7, palettes 0-3 exempt — amended 2027-01-01, dkc
+blue sprite edges) and not prevented by the
 color window: result = main +/- (sub screen pixel if cgwsel bit 1
 and sub pixel is not backdrop-transparent... declared: sub backdrop
 counts as its color; else fixed color), clamped per channel to
