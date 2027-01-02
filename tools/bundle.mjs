@@ -79,6 +79,7 @@ export const BUNDLE_FILES = [
   'src/thinking-watching.js',
   'src/input-procedures.js',
   'src/spectator-feedback.js',
+  'src/auth-client.js',
   'src/shell.js',
 ];
 

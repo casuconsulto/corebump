@@ -42,6 +42,7 @@ import { fileURLToPath } from 'node:url';
 import { CORE_REGISTRY, routeCoreForMedia } from '../src/cores.js';
 import { descriptorForLibraryName } from '../src/dir-library.js';
 import { ingestZip, looksLikeZip } from '../src/zip-ingest.js';
+import { AuthSessions, authConfig, handleAuthRoute } from './auth-session.mjs';
 import {
   LIBRARY_DB_FILENAME, applyScanToDb, cacheFromDb, entryFromDb,
   locationFromDb, openLibraryDb, readCatalogFromDb,
@@ -362,12 +363,14 @@ export function createCorebumpServer({
   bundlePath = join(ROOT, 'dist/corebump.html'),
   refreshMs = DEFAULT_REFRESH_MS,
   watchDebounceMs = DEFAULT_WATCH_DEBOUNCE_MS,
+  auth = new AuthSessions({ config: authConfig() }),
 } = {}) {
   const catalog = new ServerLibraryCatalog(libraryDir, { refreshMs, watchDebounceMs, dbPath: libraryDb });
   catalog.start();
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     try {
+      if (url.pathname.startsWith('/auth/') && await handleAuthRoute(auth, request, response, url)) return;
       if (url.pathname === '/api/library/catalog') {
         const snap = catalog.snapshot();
         response.writeHead(200, { 'content-type': 'application/json' });
@@ -433,6 +436,7 @@ export function createCorebumpServer({
   });
   server.on('close', () => catalog.close());
   server.libraryCatalog = catalog;
+  server.authSessions = auth;
   return server;
 }
 
