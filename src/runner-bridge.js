@@ -40,6 +40,7 @@ import {
   resolveAtlasLayers,
   verifyAtlasEntry,
 } from './atlas-layers.js';
+import { readAtlasEntryLive } from './atlas.js';
 import { sha256Hex } from './hash.js';
 import { Runtime, runtimeAssemblyForCore } from './runtime.js';
 import { normalizeScenario, parseScenarioPlain, runScenario } from './scenario.js';
@@ -142,12 +143,17 @@ function custodyCleanVerdict(verdict) {
 export class AtlasRunner {
   // romBytes are constructor-local: they enter here, on the user's
   // machine, and no method returns them.
-  constructor({ coreId, romBytes }) {
+  constructor({ coreId, romBytes, persistentBytes = undefined }) {
     if (!romBytes || romBytes.length === 0) {
       throw runnerError('bad-runner', 'runner needs rom bytes loaded locally');
     }
     this.coreId = coreId;
     this.romBytes = Uint8Array.from(romBytes);
+    // holder-local save bytes, same custody as the rom: they seed
+    // every fresh runtime (pokemon checkpoints live in the save)
+    // and no protocol message returns them.
+    this.persistentBytes = persistentBytes ? Uint8Array.from(persistentBytes) : undefined;
+    this.pack = null; // candidate pack metadata {id, generation, titles}
     this.romHash = sha256Hex(this.romBytes);
     this.opened = false;
     this.entries = new Map(); // canonical id -> entry (unverified at birth)
@@ -158,7 +164,7 @@ export class AtlasRunner {
     this.bytesGrantedTotal = 0;
     // validate the media loads on this core before any session.
     const probe = this.makeRuntime();
-    probe.loadMedia(this.romBytes);
+    probe.loadMedia(this.romBytes, { persistentBytes: this.persistentBytes });
   }
 
   makeRuntime() {
@@ -188,6 +194,8 @@ export class AtlasRunner {
       case 'differential': reply = this.differential(message); break;
       case 'snapshot': reply = this.snapshot(message); break;
       case 'propose-label': reply = this.proposeLabel(message); break;
+      case 'ingest-claims': reply = this.ingestClaims(message); break;
+      case 'observe-entries': reply = this.observeEntries(message); break;
       case 'verify': reply = this.verify(message); break;
       case 'analyze': reply = this.analyze(); break;
       case 'run-script': reply = this.runScript(message); break;
@@ -251,6 +259,7 @@ export class AtlasRunner {
       romBytes: this.romBytes,
       atlas: this.resolvedAtlas(),
       seedSnapshots,
+      persistentBytes: this.persistentBytes,
     });
     return { type: 'verdict', verdict: custodyCleanVerdict(verdict) };
   }
@@ -262,6 +271,7 @@ export class AtlasRunner {
       romBytes: this.romBytes,
       baselineScript,
       variantScript,
+      persistentBytes: this.persistentBytes,
     });
     return { type: 'differential-result', ...result };
   }
@@ -271,7 +281,7 @@ export class AtlasRunner {
   snapshot({ script = [], label = '' }) {
     this.requireOpen();
     const runtime = this.makeRuntime();
-    runtime.loadMedia(this.romBytes);
+    runtime.loadMedia(this.romBytes, { persistentBytes: this.persistentBytes });
     for (const frame of script) runtime.step(frame);
     this.snapshotCounter += 1;
     const snapshotId = `runner-snapshot-${this.snapshotCounter}`;
@@ -302,6 +312,97 @@ export class AtlasRunner {
     return { type: 'label-proposed', entry: claim };
   }
 
+  // candidate pack ingestion: claims from any provenance tier
+  // land unverified exactly as ingestAtlasClaim makes them. pack
+  // metadata rides the export; entries earn status only through
+  // verify, locally.
+  ingestClaims({ pack = null, claims = [] }) {
+    this.requireOpen();
+    if (pack) {
+      this.pack = {
+        id: pack.id ?? null,
+        generation: pack.generation ?? null,
+        titles: pack.titles ?? [],
+      };
+    }
+    const landed = [];
+    for (const claim of claims) {
+      const entry = ingestAtlasClaim({
+        source: claim.sourceKind ?? claim.provenance?.sourceKind ?? 'llm-label',
+        id: claim.id,
+        ourLabel: claim.label,
+        sourceLabel: claim.sourceLabel ?? claim.provenance?.detail?.sourceLabel ?? null,
+        sourceDetail: claim.sourceDetail ?? claim.provenance?.source ?? 'runner bridge claim',
+        machineAddress: claim.machineAddress ?? null,
+        machineBank: claim.machineBank ?? null,
+        stateSchemaPath: claim.stateSchemaPath ?? null,
+        type: claim.type ?? 'byte',
+        claim: claim.claim ?? '',
+        aliases: claim.aliases ?? [],
+        confidence: claim.confidence ?? claim.provenance?.detail?.confidence ?? null,
+        pokeable: claim.pokeable !== false,
+      });
+      const withPlan = {
+        ...entry,
+        verification: {
+          status: 'unverified',
+          ...(claim.verification?.observe ? { observe: claim.verification.observe } : {}),
+          ...(claim.verification?.poke ? { poke: claim.verification.poke } : {}),
+          ...(claim.verification?.fidelity ? { fidelity: claim.verification.fidelity } : {}),
+        },
+      };
+      this.entries.set(withPlan.id, withPlan);
+      landed.push(withPlan);
+    }
+    return { type: 'claims-ingested', pack: this.pack, entries: landed };
+  }
+
+  // probe + observe: run an input script locally from the save
+  // seed, report candidate values and their transitions. values
+  // and transitions cross; state does not.
+  observeEntries({ script = [], entryIds = null }) {
+    this.requireOpen();
+    const entries = entryIds
+      ? entryIds.map((id) => {
+        const entry = this.entries.get(id);
+        if (!entry) throw runnerError('unknown-entry', `no proposed entry in this session: ${id}`);
+        return entry;
+      })
+      : [...this.entries.values()];
+    const runtime = this.makeRuntime();
+    runtime.loadMedia(this.romBytes, { persistentBytes: this.persistentBytes });
+    const tracks = new Map(entries.map((entry) => [entry.id, {
+      entry,
+      transitions: [readAtlasEntryLive(runtime, entry).stateSchemaValue],
+    }]));
+    for (const frame of script) {
+      runtime.step(frame);
+      for (const track of tracks.values()) {
+        const value = readAtlasEntryLive(runtime, track.entry).stateSchemaValue;
+        if (value !== track.transitions[track.transitions.length - 1]) {
+          track.transitions.push(value);
+        }
+      }
+    }
+    return {
+      type: 'observation',
+      quantum: runtime.quantumIndex(),
+      stateHash: runtime.stateHash(),
+      values: [...tracks.values()].map(({ entry, transitions }) => {
+        const live = readAtlasEntryLive(runtime, entry);
+        return {
+          id: entry.id,
+          label: entry.label,
+          value: live.stateSchemaValue,
+          machineValue: live.machineValue,
+          pointersAgree: live.machineValue === live.stateSchemaValue,
+          transitions,
+          status: entry.verification.status,
+        };
+      }),
+    };
+  }
+
   verify({
     entryId,
     observeScript = [],
@@ -322,6 +423,7 @@ export class AtlasRunner {
       pokeSetupScript,
       pokeValue,
       pokeSettleScript,
+      persistentBytes: this.persistentBytes,
     });
     this.evidence.set(entryId, evidence);
     const promoted = promoteAtlasEntry(entry, evidence);
@@ -443,6 +545,7 @@ export class AtlasRunner {
         version: RUNNER_BRIDGE_API_VERSION,
         coreId: this.coreId,
         romHash: this.romHash,
+        pack: this.pack,
         entries: [...this.entries.values()],
         evidence: Object.fromEntries(this.evidence),
         custodyLog: this.custodyLog,
@@ -471,6 +574,8 @@ export function createRunnerClient(transport) {
     differential: (baselineScript, variantScript) => send({ type: 'differential', baselineScript, variantScript }),
     snapshot: (script, label) => send({ type: 'snapshot', script, label }),
     proposeLabel: (entry) => send({ type: 'propose-label', entry }),
+    ingestClaims: (pack, claims) => send({ type: 'ingest-claims', pack, claims }),
+    observeEntries: (script = [], entryIds = null) => send({ type: 'observe-entries', script, entryIds }),
     verify: (request) => send({ type: 'verify', ...request }),
     analyze: () => send({ type: 'analyze' }),
     runScript: (script, reason = '') => send({ type: 'run-script', script, reason }),

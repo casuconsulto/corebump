@@ -52,7 +52,9 @@ export function observeMachine(runtime, atlas, options = {}) {
       : null;
     const value = entry.stateSchemaPath
       ? resolveStateSchemaPath(state, entry.stateSchemaPath)
-      : base64ToBytes(state.memory)[entry.machineAddress];
+      : state.memory
+        ? base64ToBytes(state.memory)[entry.machineAddress]
+        : null;
     values.push({
       id: entry.id,
       label: entry.label,

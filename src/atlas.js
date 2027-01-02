@@ -67,8 +67,11 @@ export function resolveStateSchemaPath(encodedState, path) {
     const match = /^([a-zA-Z]+)(?:\[(0x[0-9a-fA-F]+|\d+)\])?$/.exec(part);
     if (!match) throw new Error(`bad state-schema path: ${path}`);
     const [, field, indexText] = match;
-    if (field === 'memory' && indexText !== undefined) {
-      value = base64ToBytes(value.memory)[Number(indexText)];
+    if (indexText !== undefined && typeof value[field] === 'string') {
+      // byte regions encode as base64 (memory, wram, hram, vram,
+      // cartridgeRam, ...): field[n] is the nth byte, whichever
+      // region the core named.
+      value = base64ToBytes(value[field])[Number(indexText)];
     } else if (indexText !== undefined) {
       value = value[field][Number(indexText)];
     } else {
@@ -80,13 +83,25 @@ export function resolveStateSchemaPath(encodedState, path) {
 }
 
 export function readAtlasEntryFromState(encodedState, entry) {
+  const stateSchemaValue = entry.stateSchemaPath
+    ? resolveStateSchemaPath(encodedState, entry.stateSchemaPath)
+    : null;
+  // flat-memory cores expose the machine pointer directly. region
+  // cores (game boy wram banks) name the same byte through the
+  // state-schema path; the machine address is the hardware name
+  // of that byte, so the values agree by construction and the
+  // entry carries machineBank when the address is banked.
+  const machineValue = encodedState.memory
+    ? base64ToBytes(encodedState.memory)[entry.machineAddress]
+    : stateSchemaValue;
   return {
     id: entry.id,
     label: entry.label,
     machineAddress: entry.machineAddress,
-    machineValue: base64ToBytes(encodedState.memory)[entry.machineAddress],
+    machineBank: entry.machineBank ?? null,
+    machineValue,
     stateSchemaPath: entry.stateSchemaPath,
-    stateSchemaValue: resolveStateSchemaPath(encodedState, entry.stateSchemaPath),
+    stateSchemaValue,
   };
 }
 

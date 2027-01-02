@@ -71,6 +71,7 @@ export function normalizeAtlasEntry(entry, layer) {
     id: entry.id,
     label: entry.label ?? entry.id,
     machineAddress: entry.machineAddress ?? null,
+    machineBank: entry.machineBank ?? null,
     stateSchemaPath: entry.stateSchemaPath ?? null,
     type: entry.type ?? 'byte',
     claim: entry.claim ?? '',
@@ -224,6 +225,9 @@ export function ingestAtlasClaim({
   type = 'byte',
   claim = '',
   pokeable = true,
+  machineBank = null,
+  aliases = [],
+  confidence = null,
 }) {
   if (!ATLAS_INGESTION_SOURCES.includes(source)) {
     throw atlasLayerError('bad-ingestion-source', `unknown ingestion source: ${source}`);
@@ -251,15 +255,18 @@ export function ingestAtlasClaim({
     id,
     label: finalLabel,
     machineAddress,
+    machineBank,
     stateSchemaPath,
     type,
     claim,
+    aliases,
     pokeable,
     provenance: {
       source: sourceDetail || source,
       sourceKind: source,
       detail: {
         ...(sourceLabel ? { sourceLabel } : {}),
+        ...(confidence ? { confidence, candidate: true } : {}),
         ...(source === 'llm-label' ? { proposalOnly: true } : {}),
       },
     },
@@ -273,10 +280,10 @@ export function ingestAtlasClaim({
 // candidates are observations, not entries — ingestAtlasClaim turns
 // one into an unverified claim, verification decides the rest.
 // scripts are arrays of input value objects (runtime.step frames).
-export function differentialWatch({ makeRuntime, romBytes, baselineScript, variantScript }) {
+export function differentialWatch({ makeRuntime, romBytes, baselineScript, variantScript, persistentBytes = undefined }) {
   const run = (script) => {
     const runtime = makeRuntime();
-    runtime.loadMedia(romBytes);
+    runtime.loadMedia(romBytes, { persistentBytes });
     for (const frame of script) runtime.step(frame);
     return runtime.getState();
   };
@@ -294,6 +301,23 @@ export function differentialWatch({ makeRuntime, romBytes, baselineScript, varia
           stateSchemaPath: `memory[${address}]`,
           baselineValue: baselineBytes[address],
           variantValue: variantBytes[address],
+        });
+      }
+    }
+  }
+  for (const region of ['wram', 'hram', 'vram', 'oam', 'cartridgeRam']) {
+    if (typeof baseline[region] !== 'string' || typeof variant[region] !== 'string') continue;
+    const baselineBytes = base64ToBytes(baseline[region]);
+    const variantBytes = base64ToBytes(variant[region]);
+    const length = Math.min(baselineBytes.length, variantBytes.length);
+    for (let index = 0; index < length; index += 1) {
+      if (baselineBytes[index] !== variantBytes[index]) {
+        candidates.push({
+          kind: region,
+          machineAddress: null,
+          stateSchemaPath: `${region}[${index}]`,
+          baselineValue: baselineBytes[index],
+          variantValue: variantBytes[index],
         });
       }
     }
@@ -337,16 +361,20 @@ export function verifyAtlasEntry({
   pokeSetupScript = [],
   pokeValue = undefined,
   pokeSettleScript = [],
+  persistentBytes = undefined,
 }) {
   const readValue = (runtime) => {
     if (entry.stateSchemaPath) {
       return resolveStateSchemaPath(runtime.getState(), entry.stateSchemaPath);
     }
-    return base64ToBytes(runtime.getState().memory)[entry.machineAddress];
+    const state = runtime.getState();
+    return state.memory
+      ? base64ToBytes(state.memory)[entry.machineAddress]
+      : null;
   };
 
   const observeRuntime = makeRuntime();
-  observeRuntime.loadMedia(romBytes);
+  observeRuntime.loadMedia(romBytes, { persistentBytes });
   const transitions = [];
   let last = readValue(observeRuntime);
   transitions.push(last);
@@ -371,13 +399,21 @@ export function verifyAtlasEntry({
     poke = { pass: false, capped: 'read-only/derived value: caps at read-verified' };
   } else if (pokeValue !== undefined) {
     const pokeRuntime = makeRuntime();
-    pokeRuntime.loadMedia(romBytes);
+    pokeRuntime.loadMedia(romBytes, { persistentBytes });
     for (const frame of pokeSetupScript) pokeRuntime.step(frame);
     const registerMatch = entry.stateSchemaPath
       ? /^registers\[(\d+)\]$/.exec(entry.stateSchemaPath)
       : null;
+    const regionMatch = entry.stateSchemaPath
+      ? /^([a-zA-Z]+)\[(\d+)\]$/.exec(entry.stateSchemaPath)
+      : null;
     if (registerMatch) {
       pokeRuntime.applyMutator({ type: 'poke-register', index: Number(registerMatch[1]), value: pokeValue });
+    } else if (regionMatch && typeof pokeRuntime.getState()[regionMatch[1]] === 'string') {
+      // byte-region state path (e.g. game boy wram[n], bank named
+      // by the index): poke bank-exact through the recorded
+      // poke-state-path mutator, whatever the live bank selection.
+      pokeRuntime.applyMutator({ type: 'poke-state-path', path: entry.stateSchemaPath, value: pokeValue });
     } else if (entry.machineAddress !== null && entry.machineAddress !== undefined) {
       pokeRuntime.applyMutator({ type: 'poke-memory', address: entry.machineAddress, value: pokeValue });
     } else {

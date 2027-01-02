@@ -218,6 +218,25 @@ export class Runtime {
       this.core.pokeRegister(action.index, action.value);
     } else if (action.type === 'poke-memory' && typeof this.core.pokeMemory === 'function') {
       this.core.pokeMemory(action.address, action.value);
+    } else if (action.type === 'poke-state-path') {
+      // byte-region state-schema path (wram[n]): bank-exact where a
+      // machine address alone is bank-ambiguous. snapshot edit +
+      // restore inside this process; recorded like every mutator.
+      const match = /^([a-zA-Z]+)\[(\d+)\]$/.exec(action.path ?? '');
+      if (!match || !Number.isInteger(action.value) || action.value < 0 || action.value > 255) {
+        throw runtimeError('bad-mutator', `poke-state-path needs path field[index] and value 0..255: ${action.path}`);
+      }
+      const snapshot = this.core.snapshot();
+      if (typeof snapshot.state[match[1]] !== 'string') {
+        throw runtimeError('bad-mutator', `state path is not a byte region: ${action.path}`);
+      }
+      const region = base64ToBytes(snapshot.state[match[1]]);
+      if (Number(match[2]) >= region.length) {
+        throw runtimeError('bad-mutator', `state path index out of range: ${action.path}`);
+      }
+      region[Number(match[2])] = action.value;
+      snapshot.state[match[1]] = bytesToBase64(region);
+      this.core.restore(snapshot);
     } else if (action.type === 'reset' && typeof this.core.reset === 'function') {
       this.core.reset();
     } else {

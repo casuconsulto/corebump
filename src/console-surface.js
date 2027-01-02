@@ -196,10 +196,15 @@ export function consolePanels(session, { traceLimit = 50 } = {}) {
   if (session.atlasPack) {
     for (const entry of session.atlasPack.entries) {
       const live = readAtlasEntryLive(session.runtime, entry);
+      const status = entry.verification?.status ?? 'bundled';
+      const confidence = entry.provenance?.detail?.confidence
+        ? ` · ${entry.provenance.detail.confidence} confidence`
+        : '';
+      const bank = entry.machineBank ? ` bank ${entry.machineBank}` : '';
       const row = {
         id: entry.id, kind: 'atlas',
-        label: entry.label,
-        detail: `machine 0x${entry.machineAddress.toString(16)} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue}`,
+        label: `${status === 'unverified' ? '? ' : ''}${entry.label}`,
+        detail: `machine 0x${entry.machineAddress.toString(16)}${bank} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue} · ${status}${confidence}`,
         snippet: `machine.pokeAtlas('${entry.id}', ${live.stateSchemaValue})`,
       };
       watch.push(row);

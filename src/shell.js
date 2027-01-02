@@ -19,6 +19,7 @@
 // is labeled as a shell library feature built on snapshots.
 
 import { FIXTURE_ATLAS_PACK, readAtlasEntryFromSnapshot, readAtlasEntryLive } from './atlas.js';
+import { pokemonAtlasPackFor } from './pokemon-atlas.js';
 import { DEFAULT_ASSEMBLY_PROFILE, runtimeAssemblyFromProfile } from './assembly.js';
 import {
   CORE_REGISTRY,
@@ -1523,11 +1524,11 @@ export function createShell(root, options = {}) {
     render(blankFrame());
   }
 
+  let activeAtlasPack = null;
   let atlasPanelKey = null;
   function updateAtlasPanel() {
-    const key = !runtime ? 'none'
-      : descriptor.id !== FIXTURE_ATLAS_PACK.coreId ? `no-pack:${descriptor.id}`
-        : null;
+    const pack = activeAtlasPack;
+    const key = !runtime ? 'none' : pack ? null : `no-pack:${descriptor.id}`;
     if (key !== null && key === atlasPanelKey) return;
     atlasPanelKey = key;
     atlasLive.textContent = '';
@@ -1536,22 +1537,30 @@ export function createShell(root, options = {}) {
       atlasLive.append(shellElement('li', null, 'no rom loaded.'));
       return;
     }
-    if (descriptor.id !== FIXTURE_ATLAS_PACK.coreId) {
-      atlasStatus.textContent = `○ no atlas data pack for ${descriptor.system} in this bundle; bundled pack covers the chip-8 fixture. runner/analyzer build new packs.`;
+    if (!pack) {
+      atlasStatus.textContent = `○ no atlas data pack for ${descriptor.system} in this bundle; packs cover the chip-8 fixture and pokemon gen 1/2 candidates. runner/analyzer build new packs.`;
       atlasLive.append(shellElement(
         'li',
         null,
-        `no atlas data pack for ${descriptor.system} in this bundle; the bundled pack covers the chip-8 fixture.`,
+        `no atlas data pack for ${descriptor.system} in this bundle yet.`,
       ));
       return;
     }
-    atlasStatus.textContent = `● ${FIXTURE_ATLAS_PACK.id} v${FIXTURE_ATLAS_PACK.version} · ${FIXTURE_ATLAS_PACK.entries.length} entries · observe+poke via state-schema path`;
-    for (const entry of FIXTURE_ATLAS_PACK.entries) {
+    const candidate = pack.tier === 'registry';
+    atlasStatus.textContent = candidate
+      ? `? ${pack.id} v${pack.version} · ${pack.entries.length} unverified candidates (registry tier) · observe + poke verification runs locally; poke throwaway only, never save after`
+      : `● ${pack.id} v${pack.version} · ${pack.entries.length} entries · observe+poke via state-schema path`;
+    for (const entry of pack.entries) {
       const live = readAtlasEntryLive(runtime, entry);
       const item = shellElement('li');
       const snippet = `machine.pokeAtlas('${entry.id}', ${live.stateSchemaValue})`;
+      const status = entry.verification?.status ?? 'bundled';
+      const confidence = entry.provenance?.detail?.confidence
+        ? ` · ${entry.provenance.detail.confidence} confidence`
+        : '';
+      const bank = entry.machineBank ? ` bank ${entry.machineBank}` : '';
       const chip = shellElement('button', 'corebump-row-chip',
-        `◎ ${entry.label}: machine 0x${entry.machineAddress.toString(16)} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue}${live.machineValue === live.stateSchemaValue ? ' · pointers agree ✓' : ' · pointers disagree ✕'}`);
+        `${status === 'unverified' ? '?' : '◎'} ${entry.label}: machine 0x${entry.machineAddress.toString(16)}${bank} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue} · ${status}${confidence}`);
       chip.type = 'button';
       chip.title = `insert into repl: ${snippet}`;
       chip.addEventListener('click', () => {
@@ -1802,7 +1811,7 @@ export function createShell(root, options = {}) {
   function attachToolSession() {
     toolSession = new ToolSession(runtime, {
       checkpointInterval: checkpointIntervalFor(descriptor.id),
-      atlasPack: descriptor.id === FIXTURE_ATLAS_PACK.coreId ? FIXTURE_ATLAS_PACK : null,
+      atlasPack: activeAtlasPack,
       permissions: ['log.console', 'log.file', 'log.stream'],
       sinks: {
         'log.file': fileLogEntries,
@@ -1916,6 +1925,11 @@ export function createShell(root, options = {}) {
     runtime = nextRuntime;
     romBytes = Uint8Array.from(bytes);
     romName = name ?? `rom${nextDescriptor.mediaExtensions[0]}`;
+    activeAtlasPack = pokemonAtlasPackFor({
+      coreId: nextDescriptor.id,
+      title: result.cartridge?.title ?? '',
+      romHash: result.romHash,
+    }) ?? (nextDescriptor.id === FIXTURE_ATLAS_PACK.coreId ? FIXTURE_ATLAS_PACK : null);
     sessionSkin = null;
     sessionLayoutOverrides = null;
     saveDirty = false;
@@ -2004,8 +2018,8 @@ export function createShell(root, options = {}) {
     lastSavedSnapshot = snapshot;
     saveDirty = false;
     updateCockpit(true);
-    if (descriptor.id === FIXTURE_ATLAS_PACK.coreId) {
-      const savedValues = FIXTURE_ATLAS_PACK.entries.map((entry) => {
+    if (activeAtlasPack) {
+      const savedValues = activeAtlasPack.entries.map((entry) => {
         const reading = readAtlasEntryFromSnapshot(snapshot, entry);
         return `${entry.label}: machine = ${reading.machineValue}, ${entry.stateSchemaPath} = ${reading.stateSchemaValue}`;
       });
@@ -2033,8 +2047,10 @@ export function createShell(root, options = {}) {
       coreId: nextDescriptor.id,
       seed: record.session.header.seed,
     }));
+    let resumedInspected = null;
     try {
       const inspected = nextRuntime.inspectMedia(record.romBytes);
+      resumedInspected = inspected;
       const persistentBytes = record.persistentBytes
         ?? loadPersistentBytes(storage, inspected.romHash, inspected.persistentBytesLength);
       nextRuntime.loadMedia(record.romBytes, {
@@ -2055,6 +2071,11 @@ export function createShell(root, options = {}) {
     runtime = nextRuntime;
     romBytes = record.romBytes;
     romName = record.romName;
+    activeAtlasPack = pokemonAtlasPackFor({
+      coreId: nextDescriptor.id,
+      title: resumedInspected?.cartridge?.title ?? '',
+      romHash: resumedInspected?.romHash ?? null,
+    }) ?? (nextDescriptor.id === FIXTURE_ATLAS_PACK.coreId ? FIXTURE_ATLAS_PACK : null);
     lastSavedSnapshot = record.snapshot;
     sessionSkin = null;
     sessionLayoutOverrides = null;

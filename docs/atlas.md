@@ -57,3 +57,11 @@ every source lands unverified via `ingestAtlasClaim`:
 stretch status: community map import and llm labeling landed as the
 ingestion sources above (claims only, never auto-promoted — that part
 is a blocker-shaped invariant, not stretch).
+
+## pokemon candidate packs
+
+first real-game lane: `docs/pokemon-atlas.md` — gen1/gen2 player
+position/map, badges, party candidates with provenance and
+confidence, holder-local observe+poke verification, map+evidence
+export only. byte-region state paths (`wram[n]`) are bank-exact
+dual pointers; differential watching nominates moved region bytes.

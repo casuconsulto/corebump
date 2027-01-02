@@ -181,7 +181,7 @@ export function evaluateCondition(ast, context) {
 
 // ---- actions --------------------------------------------------------
 
-const EFFECTS = ['machine.poke-register', 'machine.poke-memory', 'session.pause', ...LOG_SINKS];
+const EFFECTS = ['machine.poke-register', 'machine.poke-memory', 'machine.poke-state-path', 'session.pause', ...LOG_SINKS];
 
 export const act = Object.freeze({
   pokeRegister: (index, value) => deepFreeze({
@@ -189,6 +189,9 @@ export const act = Object.freeze({
   }),
   pokeMemory: (address, value) => deepFreeze({
     kind: 'poke-memory', address, value, effects: ['machine.poke-memory'], mutating: true,
+  }),
+  pokeStatePath: (path, value) => deepFreeze({
+    kind: 'poke-state-path', path, value, effects: ['machine.poke-state-path'], mutating: true,
   }),
   pause: () => deepFreeze({ kind: 'pause', effects: ['session.pause'], mutating: false }),
   log: (sink, message, data = null) => {
@@ -419,13 +422,22 @@ export class ToolSession {
     return this.record('poke', { ephemeral: true, mutator: { type: 'poke-memory', address, value } });
   }
 
-  // poke through an atlas entry: registers[n] state path pokes the
-  // register; otherwise the machine address is poked and labeled.
+  pokeStatePath(path, value) {
+    this.runtime.applyMutator({ type: 'poke-state-path', path, value });
+    return this.record('poke', { ephemeral: true, mutator: { type: 'poke-state-path', path, value } });
+  }
+
+  // poke through an atlas entry: registers[n] pokes the register,
+  // byte-region paths (wram[n]) poke bank-exact through the state
+  // schema, otherwise the machine address is poked and labeled.
   pokeAtlas(entryId, value) {
     const entry = this.atlasPack?.entries.find((candidate) => candidate.id === entryId);
     if (!entry) throw toolError('unknown-atlas-entry', `no atlas entry: ${entryId}`);
-    const registerMatch = /^registers\[(\d+)\]$/.exec(entry.stateSchemaPath);
+    const registerMatch = /^registers\[(\d+)\]$/.exec(entry.stateSchemaPath ?? '');
     if (registerMatch) return this.pokeRegister(Number(registerMatch[1]), value);
+    if (/^[a-zA-Z]+\[\d+\]$/.test(entry.stateSchemaPath ?? '')) {
+      return this.pokeStatePath(entry.stateSchemaPath, value);
+    }
     return this.pokeMemory(entry.machineAddress, value);
   }
 
@@ -435,7 +447,9 @@ export class ToolSession {
     if (!event) throw toolError('unknown-poke', `no poke event with id ${eventId}`);
     const action = event.mutator.type === 'poke-register'
       ? act.pokeRegister(event.mutator.index, event.mutator.value)
-      : act.pokeMemory(event.mutator.address, event.mutator.value);
+      : event.mutator.type === 'poke-state-path'
+        ? act.pokeStatePath(event.mutator.path, event.mutator.value)
+        : act.pokeMemory(event.mutator.address, event.mutator.value);
     const binding = this.bind({ hook, condition, action, label: label ?? `promoted poke ${eventId}` });
     this.record('poke-promoted', { pokeEventId: eventId, bindingId: binding.id });
     return binding;
@@ -454,6 +468,8 @@ export class ToolSession {
       this.runtime.applyMutator({ type: 'poke-register', index: action.index, value: action.value });
     } else if (action.kind === 'poke-memory') {
       this.runtime.applyMutator({ type: 'poke-memory', address: action.address, value: action.value });
+    } else if (action.kind === 'poke-state-path') {
+      this.runtime.applyMutator({ type: 'poke-state-path', path: action.path, value: action.value });
     } else if (action.kind === 'pause') {
       this.paused = true;
       const surfaced = {
@@ -475,6 +491,7 @@ export class ToolSession {
       action.callback({
         pokeRegister: (index, value) => { guard('machine.poke-register'); this.pokeRegister(index, value); },
         pokeMemory: (address, value) => { guard('machine.poke-memory'); this.pokeMemory(address, value); },
+        pokeStatePath: (path, value) => { guard('machine.poke-state-path'); this.pokeStatePath(path, value); },
         pause: () => { guard('session.pause'); this.applyAction(act.pause(), binding); },
         log: (sink, message, data) => { guard(sink); this.emitLog(sink, message, data); },
         quantum: this.quantum(),
@@ -715,6 +732,7 @@ export function createDevConsole(session) {
     get paused() { return session.paused; },
     pokeRegister: (index, value) => session.pokeRegister(index, value),
     pokeMemory: (address, value) => session.pokeMemory(address, value),
+    pokeStatePath: (path, value) => session.pokeStatePath(path, value),
     pokeAtlas: (entryId, value) => session.pokeAtlas(entryId, value),
     promotePoke: (eventId, options) => session.promotePoke(eventId, options),
     step: (frame) => session.step(frame),

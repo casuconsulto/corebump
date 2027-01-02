@@ -488,14 +488,14 @@ function declarativeActionToTools(action) {
 // route, failures by name, and the replay (session header + event
 // log) so any verdict can be re-run bit-exactly.
 export function runScenario(ast, options) {
-  const { romBytes, atlas, seedSnapshots = {}, permissions = [] } = options;
+  const { romBytes, atlas, seedSnapshots = {}, permissions = [], persistentBytes = undefined } = options;
   let normalized = normalizeScenario(ast);
   if (atlas) normalized = canonicalizeScenario(normalized, atlas);
   if (normalized.apparatus.romHash && sha256Hex(romBytes) !== normalized.apparatus.romHash) {
     throw scenarioError('rom-mismatch', 'rom hash does not match scenario apparatus pin');
   }
   const runtime = new Runtime(runtimeAssemblyForCore(normalized.apparatus.coreId));
-  runtime.loadMedia(romBytes);
+  runtime.loadMedia(romBytes, { persistentBytes });
   if (normalized.apparatus.seedSnapshot) {
     const snapshot = seedSnapshots[normalized.apparatus.seedSnapshot.id];
     if (!snapshot) {

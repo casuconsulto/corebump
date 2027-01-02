@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // local atlas runner: user-side process holding the rom.
 //
-//   node tools/atlas-runner.mjs --rom <path> --core <core-id> [--port n] [--token t]
+//   node tools/atlas-runner.mjs --rom <path> --core <core-id> [--save <path>] [--port n] [--token t]
 //
 // prints the pairing token and rom hash pin; an llm client opens a
 // session with core id + hash, sends suites/scripts/labels, and
@@ -176,11 +176,12 @@ function parseArgs(argv) {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = parseArgs(process.argv.slice(2));
   if (!args.rom || !args.core) {
-    console.error('usage: node tools/atlas-runner.mjs --rom <path> --core <core-id> [--port n] [--token t]');
+    console.error('usage: node tools/atlas-runner.mjs --rom <path> --core <core-id> [--save <path>] [--port n] [--token t]');
     process.exit(2);
   }
   const romBytes = readFileSync(args.rom);
-  const runner = new AtlasRunner({ coreId: args.core, romBytes });
+  const persistentBytes = args.save ? readFileSync(args.save) : undefined;
+  const runner = new AtlasRunner({ coreId: args.core, romBytes, persistentBytes });
   const token = args.token ?? randomBytes(18).toString('base64url');
   const port = Number(args.port ?? 0);
   const server = createRunnerServer({ runner, token });
@@ -193,7 +194,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
       coreId: runner.coreId,
       romHash: runner.romHash,
       pairingToken: token,
-      custody: 'rom bytes stay in this process; give the client the hash pin + token, never the rom',
+      custody: 'rom/save bytes stay in this process; give the client the hash pin + token, never the rom',
     }, null, 2));
   });
 }

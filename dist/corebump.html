@@ -19887,6 +19887,25 @@ class Runtime {
       this.core.pokeRegister(action.index, action.value);
     } else if (action.type === 'poke-memory' && typeof this.core.pokeMemory === 'function') {
       this.core.pokeMemory(action.address, action.value);
+    } else if (action.type === 'poke-state-path') {
+      // byte-region state-schema path (wram[n]): bank-exact where a
+      // machine address alone is bank-ambiguous. snapshot edit +
+      // restore inside this process; recorded like every mutator.
+      const match = /^([a-zA-Z]+)\[(\d+)\]$/.exec(action.path ?? '');
+      if (!match || !Number.isInteger(action.value) || action.value < 0 || action.value > 255) {
+        throw runtimeError('bad-mutator', `poke-state-path needs path field[index] and value 0..255: ${action.path}`);
+      }
+      const snapshot = this.core.snapshot();
+      if (typeof snapshot.state[match[1]] !== 'string') {
+        throw runtimeError('bad-mutator', `state path is not a byte region: ${action.path}`);
+      }
+      const region = base64ToBytes(snapshot.state[match[1]]);
+      if (Number(match[2]) >= region.length) {
+        throw runtimeError('bad-mutator', `state path index out of range: ${action.path}`);
+      }
+      region[Number(match[2])] = action.value;
+      snapshot.state[match[1]] = bytesToBase64(region);
+      this.core.restore(snapshot);
     } else if (action.type === 'reset' && typeof this.core.reset === 'function') {
       this.core.reset();
     } else {
@@ -21108,8 +21127,11 @@ function resolveStateSchemaPath(encodedState, path) {
     const match = /^([a-zA-Z]+)(?:\[(0x[0-9a-fA-F]+|\d+)\])?$/.exec(part);
     if (!match) throw new Error(`bad state-schema path: ${path}`);
     const [, field, indexText] = match;
-    if (field === 'memory' && indexText !== undefined) {
-      value = base64ToBytes(value.memory)[Number(indexText)];
+    if (indexText !== undefined && typeof value[field] === 'string') {
+      // byte regions encode as base64 (memory, wram, hram, vram,
+      // cartridgeRam, ...): field[n] is the nth byte, whichever
+      // region the core named.
+      value = base64ToBytes(value[field])[Number(indexText)];
     } else if (indexText !== undefined) {
       value = value[field][Number(indexText)];
     } else {
@@ -21121,13 +21143,25 @@ function resolveStateSchemaPath(encodedState, path) {
 }
 
 function readAtlasEntryFromState(encodedState, entry) {
+  const stateSchemaValue = entry.stateSchemaPath
+    ? resolveStateSchemaPath(encodedState, entry.stateSchemaPath)
+    : null;
+  // flat-memory cores expose the machine pointer directly. region
+  // cores (game boy wram banks) name the same byte through the
+  // state-schema path; the machine address is the hardware name
+  // of that byte, so the values agree by construction and the
+  // entry carries machineBank when the address is banked.
+  const machineValue = encodedState.memory
+    ? base64ToBytes(encodedState.memory)[entry.machineAddress]
+    : stateSchemaValue;
   return {
     id: entry.id,
     label: entry.label,
     machineAddress: entry.machineAddress,
-    machineValue: base64ToBytes(encodedState.memory)[entry.machineAddress],
+    machineBank: entry.machineBank ?? null,
+    machineValue,
     stateSchemaPath: entry.stateSchemaPath,
-    stateSchemaValue: resolveStateSchemaPath(encodedState, entry.stateSchemaPath),
+    stateSchemaValue,
   };
 }
 
@@ -21213,6 +21247,7 @@ function normalizeAtlasEntry(entry, layer) {
     id: entry.id,
     label: entry.label ?? entry.id,
     machineAddress: entry.machineAddress ?? null,
+    machineBank: entry.machineBank ?? null,
     stateSchemaPath: entry.stateSchemaPath ?? null,
     type: entry.type ?? 'byte',
     claim: entry.claim ?? '',
@@ -21366,6 +21401,9 @@ function ingestAtlasClaim({
   type = 'byte',
   claim = '',
   pokeable = true,
+  machineBank = null,
+  aliases = [],
+  confidence = null,
 }) {
   if (!ATLAS_INGESTION_SOURCES.includes(source)) {
     throw atlasLayerError('bad-ingestion-source', `unknown ingestion source: ${source}`);
@@ -21393,15 +21431,18 @@ function ingestAtlasClaim({
     id,
     label: finalLabel,
     machineAddress,
+    machineBank,
     stateSchemaPath,
     type,
     claim,
+    aliases,
     pokeable,
     provenance: {
       source: sourceDetail || source,
       sourceKind: source,
       detail: {
         ...(sourceLabel ? { sourceLabel } : {}),
+        ...(confidence ? { confidence, candidate: true } : {}),
         ...(source === 'llm-label' ? { proposalOnly: true } : {}),
       },
     },
@@ -21415,10 +21456,10 @@ function ingestAtlasClaim({
 // candidates are observations, not entries — ingestAtlasClaim turns
 // one into an unverified claim, verification decides the rest.
 // scripts are arrays of input value objects (runtime.step frames).
-function differentialWatch({ makeRuntime, romBytes, baselineScript, variantScript }) {
+function differentialWatch({ makeRuntime, romBytes, baselineScript, variantScript, persistentBytes = undefined }) {
   const run = (script) => {
     const runtime = makeRuntime();
-    runtime.loadMedia(romBytes);
+    runtime.loadMedia(romBytes, { persistentBytes });
     for (const frame of script) runtime.step(frame);
     return runtime.getState();
   };
@@ -21436,6 +21477,23 @@ function differentialWatch({ makeRuntime, romBytes, baselineScript, variantScrip
           stateSchemaPath: `memory[${address}]`,
           baselineValue: baselineBytes[address],
           variantValue: variantBytes[address],
+        });
+      }
+    }
+  }
+  for (const region of ['wram', 'hram', 'vram', 'oam', 'cartridgeRam']) {
+    if (typeof baseline[region] !== 'string' || typeof variant[region] !== 'string') continue;
+    const baselineBytes = base64ToBytes(baseline[region]);
+    const variantBytes = base64ToBytes(variant[region]);
+    const length = Math.min(baselineBytes.length, variantBytes.length);
+    for (let index = 0; index < length; index += 1) {
+      if (baselineBytes[index] !== variantBytes[index]) {
+        candidates.push({
+          kind: region,
+          machineAddress: null,
+          stateSchemaPath: `${region}[${index}]`,
+          baselineValue: baselineBytes[index],
+          variantValue: variantBytes[index],
         });
       }
     }
@@ -21479,16 +21537,20 @@ function verifyAtlasEntry({
   pokeSetupScript = [],
   pokeValue = undefined,
   pokeSettleScript = [],
+  persistentBytes = undefined,
 }) {
   const readValue = (runtime) => {
     if (entry.stateSchemaPath) {
       return resolveStateSchemaPath(runtime.getState(), entry.stateSchemaPath);
     }
-    return base64ToBytes(runtime.getState().memory)[entry.machineAddress];
+    const state = runtime.getState();
+    return state.memory
+      ? base64ToBytes(state.memory)[entry.machineAddress]
+      : null;
   };
 
   const observeRuntime = makeRuntime();
-  observeRuntime.loadMedia(romBytes);
+  observeRuntime.loadMedia(romBytes, { persistentBytes });
   const transitions = [];
   let last = readValue(observeRuntime);
   transitions.push(last);
@@ -21513,13 +21575,21 @@ function verifyAtlasEntry({
     poke = { pass: false, capped: 'read-only/derived value: caps at read-verified' };
   } else if (pokeValue !== undefined) {
     const pokeRuntime = makeRuntime();
-    pokeRuntime.loadMedia(romBytes);
+    pokeRuntime.loadMedia(romBytes, { persistentBytes });
     for (const frame of pokeSetupScript) pokeRuntime.step(frame);
     const registerMatch = entry.stateSchemaPath
       ? /^registers\[(\d+)\]$/.exec(entry.stateSchemaPath)
       : null;
+    const regionMatch = entry.stateSchemaPath
+      ? /^([a-zA-Z]+)\[(\d+)\]$/.exec(entry.stateSchemaPath)
+      : null;
     if (registerMatch) {
       pokeRuntime.applyMutator({ type: 'poke-register', index: Number(registerMatch[1]), value: pokeValue });
+    } else if (regionMatch && typeof pokeRuntime.getState()[regionMatch[1]] === 'string') {
+      // byte-region state path (e.g. game boy wram[n], bank named
+      // by the index): poke bank-exact through the recorded
+      // poke-state-path mutator, whatever the live bank selection.
+      pokeRuntime.applyMutator({ type: 'poke-state-path', path: entry.stateSchemaPath, value: pokeValue });
     } else if (entry.machineAddress !== null && entry.machineAddress !== undefined) {
       pokeRuntime.applyMutator({ type: 'poke-memory', address: entry.machineAddress, value: pokeValue });
     } else {
@@ -21602,6 +21672,366 @@ function importAtlasSuperset(pack) {
     id: `${pack.fromLayer}.shared`,
     entries: pack.entries,
   });
+}
+
+// ----- src/pokemon-atlas.js -----
+// pokemon inspection atlas: first candidate packs (oz call
+// 2027-01-01, atlas pokemon first). every entry is an unverified
+// candidate claim with provenance, never a bundled fact: the
+// holder runs observe + poke verification locally against their
+// own rom/save (tools/pokemon-atlas.mjs, runner bridge), and
+// only evidence naming the exact rom hash promotes an entry.
+// labels are ours; source symbols are recorded as provenance
+// only. no rom or save bytes live here or cross any wire.
+
+
+const POKEMON_ATLAS_API_VERSION = 1;
+
+function wramPath(generation, address) {
+  if (address < 0xd000) return `wram[${address - 0xc000}]`;
+  // gen2 color core: wram is 8 banks; d000-dfff entries name bank 1
+  // explicitly so the state-schema path is bank-exact.
+  return generation === 2
+    ? `wram[${4096 + (address - 0xd000)}]`
+    : `wram[${address - 0xc000}]`;
+}
+
+function candidate(generation, {
+  id, label, address, claim, sourceKind, source, sourceLabel, confidence, observe, poke,
+}) {
+  return Object.freeze({
+    id,
+    label,
+    machineAddress: address,
+    machineBank: generation === 2 && address >= 0xd000 ? 1 : null,
+    stateSchemaPath: wramPath(generation, address),
+    type: 'byte',
+    claim,
+    aliases: [],
+    pokeable: true,
+    provenance: {
+      layer: 'registry',
+      source,
+      sourceKind,
+      detail: { sourceLabel, confidence, candidate: true },
+    },
+    verification: {
+      status: 'unverified',
+      observe,
+      poke,
+      fidelity: 'candidate: dual pointer (machine address + state-schema path); '
+        + 'region cores name the same byte through both, so agreement is by '
+        + 'construction — transitions and poke read-back are the evidence',
+    },
+  });
+}
+
+const GEN1_SOURCE = 'pret pokered disassembly symbol claims, cross-checked in search; '
+  + 'address is the fact, label rewritten';
+const GEN2_SOURCE = 'pret pokegold disassembly symbol claims, cross-checked in search; '
+  + 'address is the fact, label rewritten';
+const GEN2_MAP_SOURCE = 'symbol-name hypothesis with model-memory address; '
+  + 'differential movement run is the discriminator — if this byte stays '
+  + 'silent while a neighbor in d400-d4ff moves, the claim is wrong and '
+  + 'the moved neighbor replaces it';
+
+function partyEntries(generation, countAddress, speciesAddress, source) {
+  const entries = [candidate(generation, {
+    id: `pokemon.gen${generation}.party.count`,
+    label: 'party size',
+    address: countAddress,
+    claim: 'number of pokemon currently in the party, 0-6',
+    sourceKind: 'disassembly-label',
+    source,
+    sourceLabel: 'wPartyCount',
+    confidence: 'high',
+    observe: 'party screen open: value equals visible party size; catching/releasing moves it by one',
+    poke: 'throwaway session: poke a different count 0-6, read back before opening any menu; never save after',
+  })];
+  for (let slot = 0; slot < 6; slot += 1) {
+    entries.push(candidate(generation, {
+      id: `pokemon.gen${generation}.party.species.${slot + 1}`,
+      label: `party slot ${slot + 1} species id`,
+      address: speciesAddress + slot,
+      claim: `internal species id in party slot ${slot + 1}; 0xff or 0 beyond party size`,
+      sourceKind: 'disassembly-label',
+      source,
+      sourceLabel: `wPartySpecies[${slot}]`,
+      confidence: 'high',
+      observe: 'party screen open: slots below party size hold nonzero species ids, slots at/after it do not',
+      poke: 'throwaway session: poke a species id, read back; never save after',
+    }));
+  }
+  return entries;
+}
+
+const GEN1_PACK = Object.freeze({
+  id: 'corebump.atlas.pokemon.gen1-candidates',
+  version: 1,
+  generation: 1,
+  coreId: 'corebump.gameboy',
+  titles: ['POKEMON RED', 'POKEMON BLUE', 'POKEMON YELLOW'],
+  tier: 'registry',
+  romHash: null,
+  entries: Object.freeze([
+    candidate(1, {
+      id: 'pokemon.gen1.player.map',
+      label: 'current map id',
+      address: 0xd35e,
+      claim: 'id of the map the player is currently on',
+      sourceKind: 'disassembly-label',
+      source: GEN1_SOURCE,
+      sourceLabel: 'wCurMap',
+      confidence: 'high',
+      observe: 'walk through a doorway/connection: value changes exactly at the warp, stable while walking one map',
+      poke: 'throwaway session: poke another map id, read back before moving; never save after',
+    }),
+    candidate(1, {
+      id: 'pokemon.gen1.player.y',
+      label: 'player y position (tiles)',
+      address: 0xd361,
+      claim: 'player tile y coordinate on the current map',
+      sourceKind: 'disassembly-label',
+      source: GEN1_SOURCE,
+      sourceLabel: 'wYCoord',
+      confidence: 'high',
+      observe: 'walk one tile south/north in the overworld: value moves +1/-1 per tile, x unchanged',
+      poke: 'throwaway session: poke y+1, read back before moving; never save after',
+    }),
+    candidate(1, {
+      id: 'pokemon.gen1.player.x',
+      label: 'player x position (tiles)',
+      address: 0xd362,
+      claim: 'player tile x coordinate on the current map',
+      sourceKind: 'disassembly-label',
+      source: GEN1_SOURCE,
+      sourceLabel: 'wXCoord',
+      confidence: 'high',
+      observe: 'walk one tile east/west in the overworld: value moves +1/-1 per tile, y unchanged',
+      poke: 'throwaway session: poke x+1, read back before moving; never save after',
+    }),
+    candidate(1, {
+      id: 'pokemon.gen1.badges',
+      label: 'gym badges bitmask',
+      address: 0xd356,
+      claim: 'bitmask of obtained gym badges, one bit per badge',
+      sourceKind: 'disassembly-label',
+      source: GEN1_SOURCE,
+      sourceLabel: 'wObtainedBadges',
+      confidence: 'high',
+      observe: 'trainer card open: set bits equal visible badges; winning a badge sets exactly one new bit',
+      poke: 'throwaway session: poke a badge bitmask, read back; never save after',
+    }),
+    ...partyEntries(1, 0xd163, 0xd164, GEN1_SOURCE),
+  ]),
+});
+
+const GEN2_PACK = Object.freeze({
+  id: 'corebump.atlas.pokemon.gen2-gold-silver-candidates',
+  version: 1,
+  generation: 2,
+  coreId: 'corebump.gameboy-color',
+  titles: ['POKEMON_GLDAAUE', 'POKEMON_SLVAAXE', 'POKEMON GOLD', 'POKEMON SILVER'],
+  tier: 'registry',
+  romHash: null,
+  entries: Object.freeze([
+    candidate(2, {
+      id: 'pokemon.gen2.player.map-group',
+      label: 'current map group',
+      address: 0xd42a,
+      claim: 'group id of the map the player is currently on (low-confidence address)',
+      sourceKind: 'llm-label',
+      source: GEN2_MAP_SOURCE,
+      sourceLabel: 'wMapGroup',
+      confidence: 'low',
+      observe: 'walk through a doorway/connection: value changes at warps between regions, stable on one map; differential run must nominate this byte',
+      poke: 'throwaway session only after observe passes: poke, read back before moving; never save after',
+    }),
+    candidate(2, {
+      id: 'pokemon.gen2.player.map-number',
+      label: 'current map number',
+      address: 0xd42b,
+      claim: 'map number within the current map group (low-confidence address)',
+      sourceKind: 'llm-label',
+      source: GEN2_MAP_SOURCE,
+      sourceLabel: 'wMapNumber',
+      confidence: 'low',
+      observe: 'walk through a doorway: value changes exactly at the warp; differential run must nominate this byte',
+      poke: 'throwaway session only after observe passes: poke, read back before moving; never save after',
+    }),
+    candidate(2, {
+      id: 'pokemon.gen2.player.y',
+      label: 'player y position (tiles)',
+      address: 0xd42c,
+      claim: 'player tile y coordinate on the current map (low-confidence address)',
+      sourceKind: 'llm-label',
+      source: GEN2_MAP_SOURCE,
+      sourceLabel: 'wYCoord',
+      confidence: 'low',
+      observe: 'walk one tile south/north: value moves +1/-1 per tile; differential idle-vs-walk must nominate this byte',
+      poke: 'throwaway session only after observe passes: poke y+1, read back; never save after',
+    }),
+    candidate(2, {
+      id: 'pokemon.gen2.player.x',
+      label: 'player x position (tiles)',
+      address: 0xd42d,
+      claim: 'player tile x coordinate on the current map (low-confidence address)',
+      sourceKind: 'llm-label',
+      source: GEN2_MAP_SOURCE,
+      sourceLabel: 'wXCoord',
+      confidence: 'low',
+      observe: 'walk one tile east/west: value moves +1/-1 per tile; differential idle-vs-walk must nominate this byte',
+      poke: 'throwaway session only after observe passes: poke x+1, read back; never save after',
+    }),
+    candidate(2, {
+      id: 'pokemon.gen2.badges.johto',
+      label: 'johto badges bitmask',
+      address: 0xd57c,
+      claim: 'bitmask of obtained johto gym badges, one bit per badge',
+      sourceKind: 'disassembly-label',
+      source: GEN2_SOURCE,
+      sourceLabel: 'wJohtoBadges',
+      confidence: 'high',
+      observe: 'trainer card open: set bits equal visible johto badges',
+      poke: 'throwaway session: poke a badge bitmask, read back; never save after',
+    }),
+    candidate(2, {
+      id: 'pokemon.gen2.badges.kanto',
+      label: 'kanto badges bitmask',
+      address: 0xd57d,
+      claim: 'bitmask of obtained kanto gym badges, one bit per badge',
+      sourceKind: 'disassembly-label',
+      source: GEN2_SOURCE,
+      sourceLabel: 'wKantoBadges',
+      confidence: 'high',
+      observe: 'trainer card open: set bits equal visible kanto badges (0 before kanto)',
+      poke: 'throwaway session: poke a badge bitmask, read back; never save after',
+    }),
+    ...partyEntries(2, 0xd9e8, 0xd9e9, GEN2_SOURCE),
+  ]),
+});
+
+const POKEMON_ATLAS_PACKS = Object.freeze([GEN1_PACK, GEN2_PACK]);
+
+function titleSkeleton(title) {
+  return String(title ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+function pokemonAtlasPackFor({ coreId = null, title = '', romHash = null } = {}) {
+  const skeleton = titleSkeleton(title);
+  if (!skeleton) return null;
+  const pack = POKEMON_ATLAS_PACKS.find((entry) => (
+    (!coreId || entry.coreId === coreId)
+    && entry.titles.some((known) => titleSkeleton(known) === skeleton)
+  ));
+  if (!pack) return null;
+  return romHash ? { ...pack, romHash } : pack;
+}
+
+// claims as the ingestion layer makes them: unverified, provenance
+// tiered, labels ours. bundled construction refuses these until
+// observe + poke evidence exists.
+function pokemonAtlasClaims(pack) {
+  return pack.entries.map((entry) => {
+    const claim = ingestAtlasClaim({
+      source: entry.provenance.sourceKind,
+      id: entry.id,
+      ourLabel: entry.label,
+      sourceLabel: entry.provenance.detail.sourceLabel,
+      sourceDetail: entry.provenance.source,
+      machineAddress: entry.machineAddress,
+      machineBank: entry.machineBank,
+      stateSchemaPath: entry.stateSchemaPath,
+      type: entry.type,
+      claim: entry.claim,
+      aliases: [...entry.aliases],
+      confidence: entry.provenance.detail.confidence,
+      pokeable: entry.pokeable,
+    });
+    return {
+      ...claim,
+      provenance: { ...entry.provenance, layer: 'registry' },
+      verification: { ...entry.verification },
+    };
+  });
+}
+
+function pokemonAtlasPlan(pack) {
+  return {
+    packId: pack.id,
+    generation: pack.generation,
+    coreId: pack.coreId,
+    titles: [...pack.titles],
+    custody: 'rom and save stay on the holder machine; only this plan, '
+      + 'candidate values, transitions, and evidence cross',
+    checkpoints: [
+      'overworld, able to walk one tile in each direction without a warp or ledge',
+      'trainer card open (badges) and party screen open (party count/species)',
+      'a doorway or map connection for the map-identity transition',
+    ],
+    steps: [
+      { kind: 'probe', text: 'read every candidate at a checkpoint; values must be plausible (party 0-6, badges bitmask, coordinates inside the map)' },
+      { kind: 'observe', text: 'walk one tile each direction and through one warp; coordinate/map transitions must match each entry observe text exactly' },
+      { kind: 'differential', text: 'baseline idle vs one-direction walk from the same seed; the moved candidate addresses must be nominated, and no candidate may stay silent while a neighbor moves instead' },
+      { kind: 'poke', text: 'throwaway session only, one entry at a time, read back before the next step; never save after a poke' },
+      { kind: 'export', text: 'map + evidence json (rom hash pin, entries, transitions, custody log); rom/save/snapshot bytes never export' },
+    ],
+    promotion: 'observe pass earns read-verified; observe + poke pass earns '
+      + 'observe-and-poke; bundled still requires observe-and-poke evidence '
+      + 'naming the exact rom hash',
+    entries: pack.entries.map((entry) => ({
+      id: entry.id,
+      label: entry.label,
+      machineAddress: entry.machineAddress,
+      machineBank: entry.machineBank,
+      stateSchemaPath: entry.stateSchemaPath,
+      status: entry.verification.status,
+      confidence: entry.provenance.detail.confidence,
+      sourceKind: entry.provenance.sourceKind,
+      sourceLabel: entry.provenance.detail.sourceLabel,
+    })),
+  };
+}
+
+function renderPokemonAtlasPlan(plan) {
+  const lines = [
+    `pokemon atlas plan: ${plan.packId} (gen ${plan.generation}, ${plan.coreId})`,
+    plan.custody,
+    'checkpoints:',
+    ...plan.checkpoints.map((checkpoint) => `  - ${checkpoint}`),
+    'steps:',
+    ...plan.steps.map((step, index) => `  ${index + 1}. ${step.kind}: ${step.text}`),
+    `promotion: ${plan.promotion}`,
+    'candidates (all unverified):',
+    ...plan.entries.map((entry) => (
+      `  ${entry.id} — ${entry.label}: 0x${entry.machineAddress.toString(16)}`
+      + `${entry.machineBank ? ` bank ${entry.machineBank}` : ''} (${entry.stateSchemaPath})`
+      + ` [${entry.status}, ${entry.confidence} confidence, ${entry.sourceKind}, source symbol ${entry.sourceLabel}]`
+    )),
+  ];
+  return lines.join('\n');
+}
+
+function probePokemonAtlas(runtime, pack) {
+  return {
+    packId: pack.id,
+    generation: pack.generation,
+    coreId: pack.coreId,
+    romHash: runtime.romHash ?? pack.romHash ?? null,
+    quantum: runtime.quantumIndex(),
+    values: pack.entries.map((entry) => {
+      const live = readAtlasEntryLive(runtime, entry);
+      return {
+        id: entry.id,
+        label: entry.label,
+        value: live.stateSchemaValue,
+        machineValue: live.machineValue,
+        pointersAgree: live.machineValue === live.stateSchemaValue,
+        status: entry.verification.status,
+        confidence: entry.provenance.detail.confidence,
+      };
+    }),
+  };
 }
 
 // ----- src/assembly.js -----
@@ -22064,7 +22494,7 @@ function evaluateCondition(ast, context) {
 
 // ---- actions --------------------------------------------------------
 
-const EFFECTS = ['machine.poke-register', 'machine.poke-memory', 'session.pause', ...LOG_SINKS];
+const EFFECTS = ['machine.poke-register', 'machine.poke-memory', 'machine.poke-state-path', 'session.pause', ...LOG_SINKS];
 
 const act = Object.freeze({
   pokeRegister: (index, value) => deepFreeze({
@@ -22072,6 +22502,9 @@ const act = Object.freeze({
   }),
   pokeMemory: (address, value) => deepFreeze({
     kind: 'poke-memory', address, value, effects: ['machine.poke-memory'], mutating: true,
+  }),
+  pokeStatePath: (path, value) => deepFreeze({
+    kind: 'poke-state-path', path, value, effects: ['machine.poke-state-path'], mutating: true,
   }),
   pause: () => deepFreeze({ kind: 'pause', effects: ['session.pause'], mutating: false }),
   log: (sink, message, data = null) => {
@@ -22302,13 +22735,22 @@ class ToolSession {
     return this.record('poke', { ephemeral: true, mutator: { type: 'poke-memory', address, value } });
   }
 
-  // poke through an atlas entry: registers[n] state path pokes the
-  // register; otherwise the machine address is poked and labeled.
+  pokeStatePath(path, value) {
+    this.runtime.applyMutator({ type: 'poke-state-path', path, value });
+    return this.record('poke', { ephemeral: true, mutator: { type: 'poke-state-path', path, value } });
+  }
+
+  // poke through an atlas entry: registers[n] pokes the register,
+  // byte-region paths (wram[n]) poke bank-exact through the state
+  // schema, otherwise the machine address is poked and labeled.
   pokeAtlas(entryId, value) {
     const entry = this.atlasPack?.entries.find((candidate) => candidate.id === entryId);
     if (!entry) throw toolError('unknown-atlas-entry', `no atlas entry: ${entryId}`);
-    const registerMatch = /^registers\[(\d+)\]$/.exec(entry.stateSchemaPath);
+    const registerMatch = /^registers\[(\d+)\]$/.exec(entry.stateSchemaPath ?? '');
     if (registerMatch) return this.pokeRegister(Number(registerMatch[1]), value);
+    if (/^[a-zA-Z]+\[\d+\]$/.test(entry.stateSchemaPath ?? '')) {
+      return this.pokeStatePath(entry.stateSchemaPath, value);
+    }
     return this.pokeMemory(entry.machineAddress, value);
   }
 
@@ -22318,7 +22760,9 @@ class ToolSession {
     if (!event) throw toolError('unknown-poke', `no poke event with id ${eventId}`);
     const action = event.mutator.type === 'poke-register'
       ? act.pokeRegister(event.mutator.index, event.mutator.value)
-      : act.pokeMemory(event.mutator.address, event.mutator.value);
+      : event.mutator.type === 'poke-state-path'
+        ? act.pokeStatePath(event.mutator.path, event.mutator.value)
+        : act.pokeMemory(event.mutator.address, event.mutator.value);
     const binding = this.bind({ hook, condition, action, label: label ?? `promoted poke ${eventId}` });
     this.record('poke-promoted', { pokeEventId: eventId, bindingId: binding.id });
     return binding;
@@ -22337,6 +22781,8 @@ class ToolSession {
       this.runtime.applyMutator({ type: 'poke-register', index: action.index, value: action.value });
     } else if (action.kind === 'poke-memory') {
       this.runtime.applyMutator({ type: 'poke-memory', address: action.address, value: action.value });
+    } else if (action.kind === 'poke-state-path') {
+      this.runtime.applyMutator({ type: 'poke-state-path', path: action.path, value: action.value });
     } else if (action.kind === 'pause') {
       this.paused = true;
       const surfaced = {
@@ -22358,6 +22804,7 @@ class ToolSession {
       action.callback({
         pokeRegister: (index, value) => { guard('machine.poke-register'); this.pokeRegister(index, value); },
         pokeMemory: (address, value) => { guard('machine.poke-memory'); this.pokeMemory(address, value); },
+        pokeStatePath: (path, value) => { guard('machine.poke-state-path'); this.pokeStatePath(path, value); },
         pause: () => { guard('session.pause'); this.applyAction(act.pause(), binding); },
         log: (sink, message, data) => { guard(sink); this.emitLog(sink, message, data); },
         quantum: this.quantum(),
@@ -22598,6 +23045,7 @@ function createDevConsole(session) {
     get paused() { return session.paused; },
     pokeRegister: (index, value) => session.pokeRegister(index, value),
     pokeMemory: (address, value) => session.pokeMemory(address, value),
+    pokeStatePath: (path, value) => session.pokeStatePath(path, value),
     pokeAtlas: (entryId, value) => session.pokeAtlas(entryId, value),
     promotePoke: (eventId, options) => session.promotePoke(eventId, options),
     step: (frame) => session.step(frame),
@@ -22874,10 +23322,15 @@ function consolePanels(session, { traceLimit = 50 } = {}) {
   if (session.atlasPack) {
     for (const entry of session.atlasPack.entries) {
       const live = readAtlasEntryLive(session.runtime, entry);
+      const status = entry.verification?.status ?? 'bundled';
+      const confidence = entry.provenance?.detail?.confidence
+        ? ` · ${entry.provenance.detail.confidence} confidence`
+        : '';
+      const bank = entry.machineBank ? ` bank ${entry.machineBank}` : '';
       const row = {
         id: entry.id, kind: 'atlas',
-        label: entry.label,
-        detail: `machine 0x${entry.machineAddress.toString(16)} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue}`,
+        label: `${status === 'unverified' ? '? ' : ''}${entry.label}`,
+        detail: `machine 0x${entry.machineAddress.toString(16)}${bank} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue} · ${status}${confidence}`,
         snippet: `machine.pokeAtlas('${entry.id}', ${live.stateSchemaValue})`,
       };
       watch.push(row);
@@ -23166,7 +23619,9 @@ function observeMachine(runtime, atlas, options = {}) {
       : null;
     const value = entry.stateSchemaPath
       ? resolveStateSchemaPath(state, entry.stateSchemaPath)
-      : base64ToBytes(state.memory)[entry.machineAddress];
+      : state.memory
+        ? base64ToBytes(state.memory)[entry.machineAddress]
+        : null;
     values.push({
       id: entry.id,
       label: entry.label,
@@ -23778,14 +24233,14 @@ function declarativeActionToTools(action) {
 // route, failures by name, and the replay (session header + event
 // log) so any verdict can be re-run bit-exactly.
 function runScenario(ast, options) {
-  const { romBytes, atlas, seedSnapshots = {}, permissions = [] } = options;
+  const { romBytes, atlas, seedSnapshots = {}, permissions = [], persistentBytes = undefined } = options;
   let normalized = normalizeScenario(ast);
   if (atlas) normalized = canonicalizeScenario(normalized, atlas);
   if (normalized.apparatus.romHash && sha256Hex(romBytes) !== normalized.apparatus.romHash) {
     throw scenarioError('rom-mismatch', 'rom hash does not match scenario apparatus pin');
   }
   const runtime = new Runtime(runtimeAssemblyForCore(normalized.apparatus.coreId));
-  runtime.loadMedia(romBytes);
+  runtime.loadMedia(romBytes, { persistentBytes });
   if (normalized.apparatus.seedSnapshot) {
     const snapshot = seedSnapshots[normalized.apparatus.seedSnapshot.id];
     if (!snapshot) {
@@ -29842,11 +30297,11 @@ function createShell(root, options = {}) {
     render(blankFrame());
   }
 
+  let activeAtlasPack = null;
   let atlasPanelKey = null;
   function updateAtlasPanel() {
-    const key = !runtime ? 'none'
-      : descriptor.id !== FIXTURE_ATLAS_PACK.coreId ? `no-pack:${descriptor.id}`
-        : null;
+    const pack = activeAtlasPack;
+    const key = !runtime ? 'none' : pack ? null : `no-pack:${descriptor.id}`;
     if (key !== null && key === atlasPanelKey) return;
     atlasPanelKey = key;
     atlasLive.textContent = '';
@@ -29855,22 +30310,30 @@ function createShell(root, options = {}) {
       atlasLive.append(shellElement('li', null, 'no rom loaded.'));
       return;
     }
-    if (descriptor.id !== FIXTURE_ATLAS_PACK.coreId) {
-      atlasStatus.textContent = `○ no atlas data pack for ${descriptor.system} in this bundle; bundled pack covers the chip-8 fixture. runner/analyzer build new packs.`;
+    if (!pack) {
+      atlasStatus.textContent = `○ no atlas data pack for ${descriptor.system} in this bundle; packs cover the chip-8 fixture and pokemon gen 1/2 candidates. runner/analyzer build new packs.`;
       atlasLive.append(shellElement(
         'li',
         null,
-        `no atlas data pack for ${descriptor.system} in this bundle; the bundled pack covers the chip-8 fixture.`,
+        `no atlas data pack for ${descriptor.system} in this bundle yet.`,
       ));
       return;
     }
-    atlasStatus.textContent = `● ${FIXTURE_ATLAS_PACK.id} v${FIXTURE_ATLAS_PACK.version} · ${FIXTURE_ATLAS_PACK.entries.length} entries · observe+poke via state-schema path`;
-    for (const entry of FIXTURE_ATLAS_PACK.entries) {
+    const candidate = pack.tier === 'registry';
+    atlasStatus.textContent = candidate
+      ? `? ${pack.id} v${pack.version} · ${pack.entries.length} unverified candidates (registry tier) · observe + poke verification runs locally; poke throwaway only, never save after`
+      : `● ${pack.id} v${pack.version} · ${pack.entries.length} entries · observe+poke via state-schema path`;
+    for (const entry of pack.entries) {
       const live = readAtlasEntryLive(runtime, entry);
       const item = shellElement('li');
       const snippet = `machine.pokeAtlas('${entry.id}', ${live.stateSchemaValue})`;
+      const status = entry.verification?.status ?? 'bundled';
+      const confidence = entry.provenance?.detail?.confidence
+        ? ` · ${entry.provenance.detail.confidence} confidence`
+        : '';
+      const bank = entry.machineBank ? ` bank ${entry.machineBank}` : '';
       const chip = shellElement('button', 'corebump-row-chip',
-        `◎ ${entry.label}: machine 0x${entry.machineAddress.toString(16)} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue}${live.machineValue === live.stateSchemaValue ? ' · pointers agree ✓' : ' · pointers disagree ✕'}`);
+        `${status === 'unverified' ? '?' : '◎'} ${entry.label}: machine 0x${entry.machineAddress.toString(16)}${bank} = ${live.machineValue} · ${entry.stateSchemaPath} = ${live.stateSchemaValue} · ${status}${confidence}`);
       chip.type = 'button';
       chip.title = `insert into repl: ${snippet}`;
       chip.addEventListener('click', () => {
@@ -30121,7 +30584,7 @@ function createShell(root, options = {}) {
   function attachToolSession() {
     toolSession = new ToolSession(runtime, {
       checkpointInterval: checkpointIntervalFor(descriptor.id),
-      atlasPack: descriptor.id === FIXTURE_ATLAS_PACK.coreId ? FIXTURE_ATLAS_PACK : null,
+      atlasPack: activeAtlasPack,
       permissions: ['log.console', 'log.file', 'log.stream'],
       sinks: {
         'log.file': fileLogEntries,
@@ -30235,6 +30698,11 @@ function createShell(root, options = {}) {
     runtime = nextRuntime;
     romBytes = Uint8Array.from(bytes);
     romName = name ?? `rom${nextDescriptor.mediaExtensions[0]}`;
+    activeAtlasPack = pokemonAtlasPackFor({
+      coreId: nextDescriptor.id,
+      title: result.cartridge?.title ?? '',
+      romHash: result.romHash,
+    }) ?? (nextDescriptor.id === FIXTURE_ATLAS_PACK.coreId ? FIXTURE_ATLAS_PACK : null);
     sessionSkin = null;
     sessionLayoutOverrides = null;
     saveDirty = false;
@@ -30323,8 +30791,8 @@ function createShell(root, options = {}) {
     lastSavedSnapshot = snapshot;
     saveDirty = false;
     updateCockpit(true);
-    if (descriptor.id === FIXTURE_ATLAS_PACK.coreId) {
-      const savedValues = FIXTURE_ATLAS_PACK.entries.map((entry) => {
+    if (activeAtlasPack) {
+      const savedValues = activeAtlasPack.entries.map((entry) => {
         const reading = readAtlasEntryFromSnapshot(snapshot, entry);
         return `${entry.label}: machine = ${reading.machineValue}, ${entry.stateSchemaPath} = ${reading.stateSchemaValue}`;
       });
@@ -30352,8 +30820,10 @@ function createShell(root, options = {}) {
       coreId: nextDescriptor.id,
       seed: record.session.header.seed,
     }));
+    let resumedInspected = null;
     try {
       const inspected = nextRuntime.inspectMedia(record.romBytes);
+      resumedInspected = inspected;
       const persistentBytes = record.persistentBytes
         ?? loadPersistentBytes(storage, inspected.romHash, inspected.persistentBytesLength);
       nextRuntime.loadMedia(record.romBytes, {
@@ -30374,6 +30844,11 @@ function createShell(root, options = {}) {
     runtime = nextRuntime;
     romBytes = record.romBytes;
     romName = record.romName;
+    activeAtlasPack = pokemonAtlasPackFor({
+      coreId: nextDescriptor.id,
+      title: resumedInspected?.cartridge?.title ?? '',
+      romHash: resumedInspected?.romHash ?? null,
+    }) ?? (nextDescriptor.id === FIXTURE_ATLAS_PACK.coreId ? FIXTURE_ATLAS_PACK : null);
     lastSavedSnapshot = record.snapshot;
     sessionSkin = null;
     sessionLayoutOverrides = null;
@@ -31130,6 +31605,11 @@ globalThis.corebump = {
   GBA_FIXTURE_ROM_BYTES,
   NES_MAPPER_FIXTURE_BYTES,
   FIXTURE_ATLAS_PACK,
+  POKEMON_ATLAS_PACKS,
+  pokemonAtlasPackFor,
+  pokemonAtlasPlan,
+  renderPokemonAtlasPlan,
+  probePokemonAtlas,
   saveSessionToStorage,
   loadSessionFromStorage,
   savePersistentBytes,

@@ -72,6 +72,8 @@ websocket text frames on `/ws`.
 | `differential` | baseline + variant input scripts | candidate locations whose values moved |
 | `snapshot` | input script, label | snapshot id + quantum + state hash |
 | `propose-label` | entry fields | entry landed unverified, `llm-label` provenance, proposal-only |
+| `ingest-claims` | pack metadata + candidate claims | claims landed unverified with provenance tiers; pack rides the export |
+| `observe-entries` | input script, optional entry ids | candidate values + transitions from the save seed; state stays local |
 | `verify` | entry id, observe/poke scripts + values | observe+poke evidence executed locally, earned status |
 | `analyze` | — | static analyzer report json (gb/nes v1) |
 | `run-script` | script body, reason | capped scanned result + log lines; bytes stay |
