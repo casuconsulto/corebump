@@ -62,6 +62,7 @@ export const BUNDLE_FILES = [
   'src/rom-url.js',
   'src/analyzer.js',
   'src/analyzer-entities.js',
+  'src/changed-regions.js',
   'src/play-surface.js',
   'src/frame-delta.js',
   'src/view-hooks.js',
