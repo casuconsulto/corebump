@@ -66,6 +66,13 @@ export function spectatorViewState({ session = null, sync = null, error = null }
       // (stored caveman-compressed working memory, labeled as such).
       ...state.thinking.slice(-3).map((t) =>
         `💭 ${t.degree}: ${t.compressed ?? t.text ?? ''}`),
+      ...(state.awaitingHuman
+        ? [`⏸ output contract violation on ${state.awaitingHuman.hook}: missing ${state.awaitingHuman.missing.join(', ')} — decide or abstain below`]
+        : []),
+      ...(state.blockedHooks?.length
+        ? [`⛔ blocked hooks (output unfixed): ${state.blockedHooks.join(', ')} — override, steer, or llm recommits complete`]
+        : []),
+      ...(state.outputs ?? []).slice(-5).map((o) => o.label),
       state.horizon?.honest ?? 'run history horizon not reported',
       `run ${state.runId} · rom ${state.romHash ?? 'unhashed'} (hash only, never bytes)`,
     ] : ['○ no spectator run joined yet'],

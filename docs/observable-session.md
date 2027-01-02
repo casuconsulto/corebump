@@ -42,7 +42,22 @@ openrouter and 502 on provider cooldown; nemotron-3-ultra-
 also 502 that probe).
 llm returns thinking/hypotheses/hooks/procedure/verdict json;
 procedure inputs drive controller, steer acted on and named.
-operator calls on steer/spawn and every 15 steps. harness
-unavailable = named refusal in tab, stub explore cycle continues
-labeled, no llm verdict fabricated. limits: session lives in
-browser tab, no server-side baseline run yet.
+operator calls on hand-over, steer/spawn, and every 15 steps.
+harness unavailable = named refusal in tab, machine waits with
+neutral inputs labeled, no llm verdict fabricated.
+
+output contract (oz seq 2027-01-02): the llm authors all hooks,
+procedures, and outputs. only tacitus-authored behavior is the
+safety sentinel, labeled tacitus. every trigger produces output
+with tag (llm-named or derived fallback, author-namespaced,
+collision-versioned), plain statement, effect, evidence, and
+thinking excerpt where available. missing fields are violations:
+first pauses the machine and invites human decide/abstain
+(⏸ abstain / ▶ override buttons in spectate tab), next is logged,
+runs, and notifies the llm on its next call, next blocks the hook
+until recommitted complete (human override/steer still works).
+outputs render plain in the spectate log (autoscroll, thinking
+visible, raw record drill-down), are stored in the field guide,
+and evidence-bearing outputs become atlas candidates, unverified.
+limits: session lives in browser tab, no server-side baseline
+run yet.

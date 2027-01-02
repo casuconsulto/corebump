@@ -31235,6 +31235,299 @@ function resetBindings({ prefs, scope, systemId }) {
   return next;
 }
 
+// ----- src/reactive-output.js -----
+// reactive output contract: what the machine does and outputs is
+// decided by the llm operating it, not tacitus defaults. every
+// trigger produces a corresponding output: tag, plain statement,
+// effect, evidence, thinking excerpt where available. missing a
+// required field is a named violation with a cascade (oz seq
+// 2027-01-02): first pauses + human invited decide/abstain, next
+// logged + runs + llm notified, next blocks hook until fixed with
+// human override/input/steer. only tacitus-authored behavior is
+// the safety sentinel, labeled tacitus in its output.
+
+const OUTPUT_AUTHORS = Object.freeze(['llm', 'tacitus', 'human']);
+const REQUIRED_OUTPUT_FIELDS = Object.freeze([
+  'tag', 'statement', 'effect', 'evidence',
+]);
+
+function outError(code, message) {
+  const e = new Error(message); e.code = code; return e;
+}
+
+function slugTag(value) {
+  return String(value ?? '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+}
+
+// derived fallback tag from predicate structure: condition kind +
+// path, else first declared read, else hook name. deterministic,
+// so the same predicate derives the same tag every run.
+function deriveTag(def = {}) {
+  const c = def.condition;
+  if (c && typeof c === 'object') {
+    const path = c.path ?? c.namespaced ?? c.id ?? '';
+    const derived = slugTag(`${c.kind ?? 'condition'} ${c.namespace ?? ''} ${path}`);
+    if (derived) return derived;
+  }
+  if (def.reads?.length) return slugTag(`reads ${def.reads[0]}`);
+  return slugTag(def.name ?? 'trigger') || 'trigger';
+}
+
+// tag registry: author namespace + collision versioning. claiming
+// the same tag for the same owner is stable; a different owner
+// gets tag.v2, v3... never silent reuse.
+class TagRegistry {
+  constructor() { this.claims = new Map(); } // tag -> ownerKey
+
+  claim({ name = null, author = 'llm', def = null, ownerKey = null } = {}) {
+    if (!OUTPUT_AUTHORS.includes(author)) {
+      throw outError('bad-author', `unknown output author: ${author}`);
+    }
+    const base = slugTag(name) || deriveTag(def ?? {});
+    const owner = ownerKey ?? def?.name ?? base;
+    let tag = `${author}:${base}`;
+    let version = 1;
+    while (this.claims.has(tag) && this.claims.get(tag) !== owner) {
+      version += 1;
+      tag = `${author}:${base}.v${version}`;
+    }
+    this.claims.set(tag, owner);
+    return tag;
+  }
+}
+
+function evidencePresent(evidence) {
+  if (evidence == null) return false;
+  if (typeof evidence === 'string') return evidence.trim().length > 0;
+  if (Array.isArray(evidence)) return evidence.length > 0;
+  if (typeof evidence === 'object') return Object.keys(evidence).length > 0;
+  return true;
+}
+
+// validate one output draft. thinking is required only where
+// available, so it is never a missing field. returns missing[].
+function validateOutput(output = {}) {
+  const missing = [];
+  if (!slugTag(String(output.tag ?? '').split(':').at(-1))) missing.push('tag');
+  if (!String(output.statement ?? '').trim()) missing.push('statement');
+  if (!String(output.effect ?? '').trim()) missing.push('effect');
+  if (!evidencePresent(output.evidence)) missing.push('evidence');
+  return { ok: missing.length === 0, missing };
+}
+
+function plainOutputLabel(entry) {
+  const parts = [`[${entry.tag}] ${entry.statement}`];
+  if (entry.effect) parts.push(`effect: ${entry.effect}`);
+  if (entry.thinking) parts.push(`💭 ${entry.thinking}`);
+  if (entry.violation) {
+    parts.push(`⚠ output contract violation #${entry.violation.count} `
+      + `(${entry.violation.stage}): missing ${entry.violation.missing.join(', ')}`);
+  }
+  return parts.join(' · ');
+}
+
+// contract state per hook: violation count drives the cascade.
+// stage 1 pause+invite, stage 2 log+run+notify, stage 3+ block.
+class OutputContract {
+  constructor({ onOutput = null, onViolation = null } = {}) {
+    this.onOutput = onOutput;
+    this.onViolation = onViolation;
+    this.tags = new TagRegistry();
+    this.outputs = [];
+    this.violations = new Map(); // hook -> count
+    this.blocked = new Set();
+    this.awaitingHuman = null; // {hook, missing, draft, run}
+    this.llmNotices = [];
+    this.seq = 0;
+  }
+
+  // resolve + claim the tag for a hook definition. llm name wins,
+  // derived fallback otherwise; author namespaces it.
+  tagFor(def = {}) {
+    return this.tags.claim({
+      name: def.output?.tag ?? def.outputTag ?? null,
+      author: def.author ?? 'llm',
+      def,
+      ownerKey: def.name,
+    });
+  }
+
+  isBlocked(hook) { return this.blocked.has(hook); }
+  violationCount(hook) { return this.violations.get(hook) ?? 0; }
+
+  // gate one trigger. draft is the output the hook declares for
+  // this firing; run() executes the effect. returns
+  // {ran, paused, blocked, entry, violation}.
+  trigger({ hook, author = 'llm', draft = {}, quantum = 0, humanMs = 0, run = null } = {}) {
+    if (this.blocked.has(hook)) {
+      const entry = this.#record({
+        hook, author, quantum, humanMs, blocked: true,
+        tag: draft.tag ?? `${author}:${slugTag(hook)}`,
+        statement: `hook ${hook} is blocked: output contract still unfixed`,
+        effect: 'nothing ran; human can override, provide input, or steer',
+        evidence: { violations: this.violationCount(hook) },
+        thinking: draft.thinking ?? null,
+      });
+      return { ran: false, blocked: true, entry, violation: null };
+    }
+    const { ok, missing } = validateOutput(draft);
+    if (ok) {
+      const result = run ? run() : null;
+      const entry = this.#record({ hook, author, quantum, humanMs, ...draft });
+      return { ran: true, entry, violation: null, result };
+    }
+    const count = this.violationCount(hook) + 1;
+    this.violations.set(hook, count);
+    if (count === 1) {
+      // stage 1: pause, effect held, human invited decide/abstain.
+      this.awaitingHuman = { hook, author, missing, draft, quantum, humanMs, run };
+      const entry = this.#record({
+        hook, author, quantum, humanMs, ...draft,
+        tag: draft.tag ?? `${author}:${slugTag(hook)}`,
+        statement: draft.statement
+          || `machine paused: hook ${hook} fired without a complete output`,
+        effect: 'paused — human invited to decide or abstain',
+        evidence: draft.evidence ?? { missing },
+        violation: { count, stage: 'pause-invite-human', missing },
+      });
+      this.onViolation?.(entry);
+      return { ran: false, paused: true, entry, violation: entry.violation };
+    }
+    if (count === 2) {
+      // stage 2: logged, trigger runs, llm notified next call.
+      const result = run ? run() : null;
+      const entry = this.#record({
+        hook, author, quantum, humanMs, ...draft,
+        tag: draft.tag ?? `${author}:${slugTag(hook)}`,
+        statement: draft.statement || `hook ${hook} fired with incomplete output`,
+        effect: draft.effect || 'trigger ran (effect undeclared)',
+        evidence: draft.evidence ?? { missing },
+        violation: { count, stage: 'log-run-notify-llm', missing },
+      });
+      this.llmNotices.push({
+        hook, missing, count,
+        note: `output contract violation on hook ${hook}: missing `
+          + `${missing.join(', ')}. fix the hook output; next violation blocks it.`,
+      });
+      this.onViolation?.(entry);
+      return { ran: true, entry, violation: entry.violation, result };
+    }
+    // stage 3+: block hook until fixed.
+    this.blocked.add(hook);
+    const entry = this.#record({
+      hook, author, quantum, humanMs, ...draft,
+      tag: draft.tag ?? `${author}:${slugTag(hook)}`,
+      statement: draft.statement || `hook ${hook} blocked: output contract unfixed`,
+      effect: 'hook blocked until output is fixed; human can override, provide input, or steer',
+      evidence: draft.evidence ?? { missing },
+      violation: { count, stage: 'block-hook', missing },
+    });
+    this.llmNotices.push({
+      hook, missing, count,
+      note: `hook ${hook} blocked: output contract missing ${missing.join(', ')}. `
+        + 'recommit the hook with complete output to unblock.',
+    });
+    this.onViolation?.(entry);
+    return { ran: false, blocked: true, entry, violation: entry.violation };
+  }
+
+  // human answers the stage-1 pause (or overrides a block):
+  // abstain discards held effect, override/run executes it,
+  // steer records human input for the llm and resumes.
+  humanDecide(decision, { text = null, quantum = 0, humanMs = 0 } = {}) {
+    if (!['abstain', 'override', 'run', 'steer'].includes(decision)) {
+      throw outError('bad-decision', `unknown human decision: ${decision}`);
+    }
+    const held = this.awaitingHuman;
+    if (!held && decision !== 'override') {
+      return { decided: false, reason: 'no violation awaiting human decision' };
+    }
+    let ran = false;
+    if (held && (decision === 'override' || decision === 'run')) {
+      held.run?.(); ran = true;
+    }
+    if (decision === 'override') {
+      for (const hook of [...this.blocked]) this.blocked.delete(hook);
+    }
+    if (decision === 'steer' && text) {
+      this.llmNotices.push({ hook: held?.hook ?? null, note: `human steer on violation: ${text}` });
+    }
+    const entry = this.#record({
+      hook: held?.hook ?? 'human-override', author: 'human', quantum, humanMs,
+      tag: `human:violation-${decision}`,
+      statement: held
+        ? `human ${decision === 'abstain' ? 'abstained on' : 'decided'} the paused ${held.hook} output violation`
+        : 'human overrode blocked hook(s)',
+      effect: ran ? 'held trigger ran' : 'machine resumed',
+      evidence: { decision, missing: held?.missing ?? [] },
+      thinking: text,
+    });
+    this.awaitingHuman = null;
+    return { decided: true, decision, ran, entry };
+  }
+
+  // llm (or human) recommits a hook with complete output: clears
+  // block + violation count for that hook. incomplete fix refused.
+  fixHook(hook, output = {}) {
+    const { ok, missing } = validateOutput(output);
+    if (!ok) return { fixed: false, missing };
+    this.blocked.delete(hook);
+    this.violations.delete(hook);
+    if (this.awaitingHuman?.hook === hook) this.awaitingHuman = null;
+    return { fixed: true, hook };
+  }
+
+  drainLlmNotices() {
+    const out = [...this.llmNotices];
+    this.llmNotices = [];
+    return out;
+  }
+
+  // evidence-bearing outputs as atlas candidates, unverified.
+  // nothing is promoted here; existing gates decide post-run.
+  atlasCandidates() {
+    return this.outputs
+      .filter((e) => evidencePresent(e.evidence) && !e.violation && !e.blocked)
+      .map((e) => ({
+        id: e.tag, summary: e.statement, entryState: 'unverified',
+        evidence: e.evidence, provenance: `reactive-output:${e.author}`,
+        attempts: [],
+      }));
+  }
+
+  #record(entry) {
+    const stored = {
+      seq: this.seq += 1,
+      kind: 'corebump.reactive-output',
+      thinking: null,
+      ...entry,
+    };
+    stored.label = plainOutputLabel(stored);
+    this.outputs.push(stored);
+    if (this.outputs.length > 1024) {
+      this.outputs.splice(0, this.outputs.length - 1024);
+    }
+    this.onOutput?.(stored);
+    return stored;
+  }
+}
+
+// the one tacitus-authored definition: safety sentinel. fires on
+// budget/no-progress danger only, output complete + labeled.
+function safetySentinelDefinition() {
+  return {
+    name: 'safety-sentinel', kind: 'sentinel', author: 'tacitus',
+    priority: 0, cooldownQuanta: 600, reads: [], effects: ['sentinel.wait'],
+    output: {
+      tag: 'safety-sentinel',
+      statement: 'safety sentinel (tacitus): machine paused itself before wasting budget or spinning without progress',
+      effect: 'paused and waiting for llm or human direction',
+      evidence: { reason: 'safety' },
+    },
+  };
+}
+
 // ----- src/reactive-machine.js -----
 // reactive machine core: growing script of work/thinking/sentinel
 // hooks for llm exploration. definitions are tested against live
@@ -31292,7 +31585,12 @@ function custodyScan(value, path = 'image') {
 }
 
 class ReactiveMachine {
-  constructor({ gameId = 'unmapped', budgets = {}, onThinking = null, onAction = null } = {}) {
+  constructor({ gameId = 'unmapped', budgets = {}, onThinking = null, onAction = null,
+    outputContract = null } = {}) {
+    // output contract (oz 2027-01-02): when present, every trigger
+    // produces tag/statement/effect/evidence/thinking output or a
+    // named violation cascade. absent = legacy machine-core tests.
+    this.outputContract = outputContract;
     this.gameId = gameId;
     this.budgets = { ...DEFAULT_BUDGETS, ...budgets };
     this.onThinking = onThinking;
@@ -31338,6 +31636,7 @@ class ReactiveMachine {
     return Object.freeze({
       priority: 0, cooldownQuanta: 0, cooldownMs: 0, thinkingDegree: 'glance',
       reads: [], effects: [], entryState: null, confidence: null,
+      author: 'llm', output: null,
       ...def,
       reads: Object.freeze([...(def.reads ?? [])]),
       effects: Object.freeze([...(def.effects ?? [])]),
@@ -31362,7 +31661,17 @@ class ReactiveMachine {
       const verdict = this.testDefinition(def, context);
       if (!verdict.ok) throw machineError('definition-test-failed', `definition ${def.name} failed test: ${verdict.message}`);
     }
-    const staged = this.#validate(def);
+    let staged = this.#validate(def);
+    if (this.outputContract) {
+      // tag claimed once at commit: llm name or derived fallback,
+      // author-namespaced, collision-versioned.
+      const tag = this.outputContract.tagFor(staged);
+      // recommitting with complete output fixes a blocked hook.
+      if (staged.output) {
+        this.outputContract.fixHook(staged.name, { ...staged.output, tag });
+      }
+      staged = Object.freeze({ ...staged, outputTag: tag });
+    }
     this.history.push({ version: this.version, definitions: new Map(this.definitions) });
     this.definitions.set(staged.name, staged);
     this.version += 1;
@@ -31442,6 +31751,29 @@ class ReactiveMachine {
   }
 
   #fire(def, context, reason) {
+    if (this.outputContract) {
+      const draft = typeof def.output === 'function'
+        ? def.output(context, reason)
+        : { ...(def.output ?? {}) };
+      draft.tag = def.outputTag ?? draft.tag;
+      const gated = this.outputContract.trigger({
+        hook: def.name, author: def.author ?? 'llm', draft,
+        quantum: this.clock.quantum, humanMs: this.clock.humanMs,
+        run: () => this.#execute(def, context, reason),
+      });
+      if (gated.paused) {
+        this.paused = `output-contract:${def.name}`;
+        return { fired: def.name, kind: def.kind, reason, paused: this.paused,
+          violation: gated.violation, output: gated.entry };
+      }
+      return { fired: def.name, kind: def.kind, reason,
+        blocked: gated.blocked ?? false, violation: gated.violation,
+        output: gated.entry, ...(gated.result ?? {}) };
+    }
+    return this.#execute(def, context, reason);
+  }
+
+  #execute(def, context, reason) {
     this.spent.hookFires += 1;
     this.lastFired.set(def.name, { quantum: this.clock.quantum, humanMs: this.clock.humanMs });
     this.#record('hook-fired', { name: def.name, hookKind: def.kind, reason });
@@ -31492,6 +31824,7 @@ class ReactiveMachine {
     }
 
     const defs = [...this.definitions.values()]
+      .filter((d) => !this.outputContract?.isBlocked(d.name))
       .filter((d) => { const last = this.lastFired.get(d.name) ?? { quantum: -Infinity, humanMs: -Infinity };
         return this.clock.quantum - last.quantum >= d.cooldownQuanta && this.clock.humanMs - last.humanMs >= d.cooldownMs; })
       .sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind]
@@ -31513,11 +31846,21 @@ class ReactiveMachine {
       const thinking = defs.find((d) => d.kind === 'thinking');
       this.noProgressFor = 0;
       if (thinking) return { ...this.#fire(thinking, context, 'no-progress'), clock: { ...this.clock } };
+      if (this.outputContract) {
+        const safety = defs.find((d) => d.name === 'safety-sentinel');
+        if (safety) return { ...this.#fire(safety, context, 'no-progress'), clock: { ...this.clock } };
+        return { fired: null, waiting: 'no llm hooks yet — machine waiting for llm direction', clock: { ...this.clock } };
+      }
       this.#record('sentinel-wait', { name: 'default', reason: 'no-progress' });
       this.#thinking({ name: 'default-sentinel', thinkingDegree: 'glance' }, 'no-progress');
       return { fired: 'default-sentinel', kind: 'sentinel', reason: 'no-progress', clock: { ...this.clock } };
     }
 
+    if (this.outputContract) {
+      // no default sentinel/explore behavior: nothing matched and
+      // no llm hook fired means wait, plainly, no log spam.
+      return { fired: null, waiting: 'nothing matched — waiting for llm direction', clock: { ...this.clock } };
+    }
     const sentinel = defs.find((d) => d.kind === 'sentinel');
     if (sentinel) return { ...this.#fire(sentinel, context, 'fallback'), clock: { ...this.clock } };
     this.#record('sentinel-wait', { name: 'default' });
@@ -31537,6 +31880,9 @@ class ReactiveMachine {
         cooldownQuanta: d.cooldownQuanta, cooldownMs: d.cooldownMs,
         thinkingDegree: d.thinkingDegree, reads: [...d.reads], effects: [...d.effects],
         condition: d.condition ?? null, action: d.action ?? null,
+        author: d.author ?? 'llm',
+        output: d.output && typeof d.output === 'object' ? { ...d.output } : null,
+        outputTag: d.outputTag ?? null,
         entryState: d.entryState, confidence: d.confidence, label: d.label ?? d.name,
         js: typeof d.when === 'function' || typeof d.run === 'function',
       })),
@@ -33265,6 +33611,13 @@ function spectatorViewState({ session = null, sync = null, error = null } = {}) 
       // (stored caveman-compressed working memory, labeled as such).
       ...state.thinking.slice(-3).map((t) =>
         `💭 ${t.degree}: ${t.compressed ?? t.text ?? ''}`),
+      ...(state.awaitingHuman
+        ? [`⏸ output contract violation on ${state.awaitingHuman.hook}: missing ${state.awaitingHuman.missing.join(', ')} — decide or abstain below`]
+        : []),
+      ...(state.blockedHooks?.length
+        ? [`⛔ blocked hooks (output unfixed): ${state.blockedHooks.join(', ')} — override, steer, or llm recommits complete`]
+        : []),
+      ...(state.outputs ?? []).slice(-5).map((o) => o.label),
       state.horizon?.honest ?? 'run history horizon not reported',
       `run ${state.runId} · rom ${state.romHash ?? 'unhashed'} (hash only, never bytes)`,
     ] : ['○ no spectator run joined yet'],
@@ -33315,10 +33668,7 @@ function operatorLabelForStatus(status) {
 // stays in event detail (drill-down), never primary label.
 function plainHookLabel(hook, effect = null, reason = null) {
   const known = {
-    'explore-periodic': 'periodic explore check — machine looked around for anything new',
-    'reflect-on-stall': 'no progress lately — machine stopped to think it over',
-    'sentinel-wait': 'nothing matched — machine is watching and waiting',
-    'default-sentinel': 'nothing matched — machine is watching and waiting',
+    'safety-sentinel': 'safety sentinel (tacitus): machine paused itself before wasting budget or spinning',
   };
   if (known[hook]) return known[hook];
   const name = String(hook ?? 'hook').replace(/[-_]+/g, ' ');
@@ -33332,7 +33682,7 @@ function plainHookLabel(hook, effect = null, reason = null) {
 function stubLlmOperator() {
   return async ({ charter, branchId }) => ({
     verdict: `stub operator: charter "${charter}" noted on ${branchId}; `
-      + 'nim-cheap not configured, no llm verdict produced',
+      + 'server operator not configured, no llm verdict produced',
     evidenceRef: 'stub-operator',
   });
 }
@@ -33353,10 +33703,38 @@ function createObservableSession({
   let pendingSteer = [];
   let currentGame = { gameId, gameTitle, romHash };
   let currentOperatorLabel = operatorLabel
-    ?? (llmOperator ? 'nim-cheap operator' : STUB_OPERATOR_LABEL);
+    ?? (llmOperator ? 'llm operator' : STUB_OPERATOR_LABEL);
 
+  const fieldGuide = new FieldGuide({ scope: 'per-game', gameId });
+  let hub = null;
+  const outputContract = new OutputContract({
+    onOutput: (entry) => {
+      // spectate log plain + thinking visible; raw entry is
+      // drill-down detail. stored in field guide; evidence-bearing
+      // outputs become atlas candidates, unverified.
+      hub?.recordEvent(entry.violation ? 'verdict' : 'hook', {
+        quantum: entry.quantum, humanMs: entry.humanMs,
+        label: entry.label, detail: { output: entry },
+      });
+      try {
+        fieldGuide.add({
+          id: `output-${entry.seq}`, kind: 'note',
+          title: entry.tag, summary: entry.statement,
+          text: entry.label, provenance: `reactive-output:${entry.author}`,
+        });
+      } catch { /* duplicate seq on replay: guide keeps first */ }
+      if (entry.evidence && !entry.violation && !entry.blocked) {
+        try {
+          fieldGuide.recordAtlasCandidate({
+            id: entry.tag, summary: entry.statement,
+            entryState: 'unverified', provenance: `reactive-output:${entry.author}`,
+          });
+        } catch { /* candidate already recorded for this tag */ }
+      }
+    },
+  });
   const machine = new ReactiveMachine({
-    gameId,
+    gameId, outputContract,
     onThinking: ({ hook, degree, reason, clock }) => {
       thinkingLedger.record({
         degree,
@@ -33367,11 +33745,14 @@ function createObservableSession({
       });
       hub.recordEvent('thinking', {
         quantum: clock.quantum, humanMs: clock.humanMs,
-        label: `machine paused to think (${degree}, ${reason === 'no-progress' ? 'nothing was changing' : 'scheduled check'})`,
+        label: `💭 machine thinking (${degree}): watching for scene change, input effect, atlas candidate`, 
         detail: { hook, degree, reason },
       });
     },
     onAction: ({ hook, effect, action, clock }) => {
+      // contract output is the spectate record; no duplicate raw
+      // hook event alongside it.
+      if (outputContract) return;
       hub.recordEvent('hook', {
         quantum: clock.quantum, humanMs: clock.humanMs,
         label: plainHookLabel(hook, effect ?? action),
@@ -33380,48 +33761,29 @@ function createObservableSession({
     },
   });
 
-  const hub = new ReactiveSpectatorHub({
+  hub = new ReactiveSpectatorHub({
     runId, gameId, romHash, machine, hypothesisLedger, thinkingLedger,
     llmOperator: llmOperator ?? stubLlmOperator(),
-    operatorModelClass: llmOperator ? 'nim-cheap' : 'stub',
+    operatorModelClass: llmOperator ? 'llm' : 'stub',
   });
 
-  machine.commitDefinition({
-    name: 'explore-periodic', kind: 'work', priority: 1,
-    cooldownQuanta: 240,
-    reads: ['session.quantum'], effects: ['log'],
-    when: (api) => api.read('session.quantum') % 240 < 60,
-    action: 'explore',
-  });
-  machine.commitDefinition({
-    name: 'reflect-on-stall', kind: 'thinking', thinkingDegree: 'reflect',
-    cooldownQuanta: 600, reads: ['session.quantum'],
-    effects: ['thinking.callback'],
-    when: (api) => api.read('session.quantum') % 600 < 60,
-  });
-  machine.commitDefinition({
-    name: 'sentinel-wait', kind: 'sentinel', cooldownQuanta: 120,
-    reads: [], effects: ['sentinel.wait'],
-  });
+  // only tacitus-authored behavior: safety sentinel, labeled.
+  // llm authors every other hook/procedure/output; until its
+  // first verdict the machine waits and says so plainly.
+  machine.commitDefinition(safetySentinelDefinition());
 
   hub.operatorLabel = currentOperatorLabel;
   hub.sessionSteps = () => stepCount;
-  proposeHypothesis(hypothesisLedger, {
-    id: 'session-observable',
-    claim: 'spectator sees machine hooks, thinking, and budget advance live',
-    source: 'machine',
-  });
   hub.recordEvent('game', {
     quantum: 0,
-    label: gameTitle ? `now watching ${gameTitle}` : 'session waiting for a rom',
+    label: gameTitle
+      ? `now watching ${gameTitle} — waiting for llm to author hooks and outputs`
+      : 'session waiting for a rom — llm authors hooks and outputs once loaded',
     detail: { operator: currentOperatorLabel },
-  });
-  hub.recordEvent('hypothesis', {
-    quantum: 0, label: 'hypothesis session-observable proposed (unverified)',
   });
 
   return {
-    hub, machine, thinkingLedger, hypothesisLedger,
+    hub, machine, thinkingLedger, hypothesisLedger, outputContract, fieldGuide,
     get operatorLabel() { return currentOperatorLabel; },
     get stepCount() { return stepCount; },
 
@@ -33434,7 +33796,7 @@ function createObservableSession({
       currentOperatorLabel = next;
       hub.operatorLabel = currentOperatorLabel;
       hub.operatorModelClass = status?.configured || status?.route
-        ? 'nim-cheap' : 'stub';
+        ? 'llm' : 'stub';
       if (changed) {
         hub.recordEvent('callback', {
           quantum: lastQuantum,
@@ -33494,26 +33856,19 @@ function createObservableSession({
         progressKey: progressKey ?? q,
         session: { quantum: q },
       });
-      if (result.fired) {
+      if (result.fired && !result.output) {
         hub.recordEvent('hook', {
           quantum: q, humanMs: ms,
           label: plainHookLabel(result.fired, null, result.reason),
           detail: { hook: result.fired, kind: result.kind, reason: result.reason },
         });
       }
+      if (result.waiting && stepCount === 1) {
+        hub.recordEvent('callback', { quantum: q, humanMs: ms, label: result.waiting });
+      }
       if (result.paused) {
         hub.recordEvent('budget', {
           quantum: q, humanMs: ms, label: `paused: ${result.paused}`,
-        });
-      }
-      if (stepCount === 3) {
-        recordAttempt(hypothesisLedger, 'session-observable', {
-          method: 'correlation', outcome: 'confirm',
-          evidenceRef: 'spectator-sync-advancing',
-        });
-        hub.recordEvent('verdict', {
-          quantum: q, humanMs: ms,
-          label: 'hypothesis session-observable provisional (correlation attempt)',
         });
       }
       return { step: stepCount, quantum: q, ...result };
@@ -33534,6 +33889,13 @@ function createObservableSession({
           thinking: thinkingLedger.entries.slice(-10)
             .map((e) => ({ degree: e.degree, text: e.compressed })),
           logTail: hub.run.ordered().slice(-20),
+          outputs: outputContract.outputs.slice(-20),
+          contractNotices: outputContract.drainLlmNotices(),
+          blockedHooks: [...outputContract.blocked],
+          awaitingHuman: outputContract.awaitingHuman
+            ? { hook: outputContract.awaitingHuman.hook,
+                missing: outputContract.awaitingHuman.missing }
+            : null,
         },
         humanSteer: [...pendingSteer],
       };
@@ -33563,7 +33925,9 @@ function createObservableSession({
       }
       for (const h of actions.hooks ?? []) {
         machine.commitDefinition({
-          name: h.name, kind: h.kind, priority: h.priority ?? 1,
+          name: h.name, kind: h.kind, author: 'llm',
+          output: h.output ?? null,
+          priority: h.priority ?? 1,
           cooldownQuanta: h.cooldownQuanta ?? 600,
           reads: ['session.quantum'],
           effects: h.kind === 'thinking' ? ['thinking.callback']
@@ -33572,7 +33936,7 @@ function createObservableSession({
           when: (api) => api.read('session.quantum') % (h.cooldownQuanta ?? 600) < 60,
           action: 'llm-hook',
         });
-        hub.recordEvent('hook', { quantum, label: `llm hook ${h.name} committed (${h.kind})` });
+        hub.recordEvent('hook', { quantum, label: `llm hook ${h.name} committed (${h.kind})${h.output ? ` · output [${h.output.tag ?? 'derived tag'}] ${h.output.statement ?? ''}` : ' · ⚠ no output contract declared'}` });
         applied.push(`hook:${h.name}`);
       }
       if (actions.procedure?.steps?.length) {
@@ -33580,47 +33944,61 @@ function createObservableSession({
         procedureQueue = actions.procedure.steps.map((step) => {
           at += step.quanta; return { inputs: step.inputs, untilQuantum: at };
         });
-        hub.recordEvent('callback', {
-          quantum,
-          label: `llm procedure ${actions.procedure.name}: ${actions.procedure.steps.map((x) => x.inputs.join('+')).join(' -> ')}`,
+        outputContract.trigger({
+          hook: `procedure:${actions.procedure.name}`, author: 'llm', quantum,
+          draft: {
+            tag: outputContract.tags.claim({ name: actions.procedure.name, author: 'llm', ownerKey: `procedure:${actions.procedure.name}` }),
+            statement: actions.procedure.statement
+              || `llm procedure ${actions.procedure.name} drives the controller`,
+            effect: actions.procedure.steps.map((x) => x.inputs.join('+')).join(' -> '),
+            evidence: actions.procedure.evidence
+              || { steps: actions.procedure.steps.length },
+            thinking: actions.thinking ?? null,
+          },
         });
         applied.push(`procedure:${actions.procedure.name}`);
       }
       if (actions.verdict) {
-        hub.recordEvent('verdict', { quantum, label: `llm verdict: ${actions.verdict.slice(0, 160)}` });
+        outputContract.trigger({
+          hook: 'llm-verdict', author: 'llm', quantum,
+          draft: {
+            tag: outputContract.tags.claim({ name: 'verdict', author: 'llm', ownerKey: 'llm-verdict' }),
+            statement: actions.verdict.slice(0, 500),
+            effect: 'verdict recorded for spectator and field guide',
+            evidence: { source: 'llm-operator' },
+            thinking: actions.thinking ?? null,
+          },
+        });
         applied.push('verdict');
       }
       return applied;
     },
 
-    // reactive machine replaces the human controller: deterministic
-    // explore pattern over canonical field suffixes, so any core's
-    // manifest works. stub operator pattern, labeled as such; an
-    // llm operator would choose procedures instead of this cycle.
+    // reactive machine replaces the human controller only with
+    // llm-authored procedures. no tacitus explore cycle: with no
+    // procedure queued, inputs are neutral and machine waits.
     inputValues(fields = [], quantum = lastQuantum) {
       while (procedureQueue.length && quantum > procedureQueue[0].untilQuantum) {
         procedureQueue.shift();
       }
-      if (procedureQueue.length) {
-        const active = new Set(procedureQueue[0].inputs);
-        const values = {};
-        for (const field of fields) {
-          values[field] = active.has(field.split('.').at(-1)) ? 1 : 0;
-        }
-        return values;
-      }
-      const phase = Math.floor(quantum / 45) % 8;
-      const active = new Set([
-        ['dpad.right'], ['dpad.right', 'a'], ['dpad.down'],
-        ['dpad.left'], ['dpad.up'], ['a'], ['b'], ['start'],
-      ][phase]);
+      const active = procedureQueue.length
+        ? new Set(procedureQueue[0].inputs) : new Set();
       const values = {};
       for (const field of fields) {
-        const suffix = field.split('.').slice(-2).join('.');
-        const leaf = field.split('.').at(-1);
-        values[field] = active.has(suffix) || active.has(leaf) ? 1 : 0;
+        values[field] = active.has(field.split('.').at(-1)) ? 1 : 0;
       }
       return values;
+    },
+
+    // human answers a contract violation pause/block.
+    humanDecideViolation(decision, text = null) {
+      const result = outputContract.humanDecide(decision, {
+        text, quantum: lastQuantum, humanMs: stepCount * 1000,
+      });
+      if (result.decided && machine.paused?.startsWith('output-contract:')) {
+        machine.resume();
+      }
+      return result;
     },
 
     state() {
@@ -33630,6 +34008,13 @@ function createObservableSession({
         steps: stepCount,
         humanPresent: hub.humanPresent(),
         steerQueued: hub.steerQueue.length,
+        outputs: outputContract.outputs.slice(-10),
+        blockedHooks: [...outputContract.blocked],
+        awaitingHuman: outputContract.awaitingHuman
+          ? { hook: outputContract.awaitingHuman.hook,
+              missing: outputContract.awaitingHuman.missing }
+          : null,
+        fieldGuideEntries: fieldGuide.names().length,
       };
     },
   };
@@ -34843,7 +35228,7 @@ function createShell(root, options = {}) {
   for (const [a,v] of [['autocorrect','off'],['autocapitalize','none'],['autocomplete','off'],['spellcheck','false']]) spectateInput.setAttribute(a,v);
   const spectateButtons = {};
   const spectateRow = shellElement('div', 'corebump-controls corebump-devtools-actions');
-  for (const [action,label] of [['start','▶ hand controller to reactive machine'],['stop','■ take controller back'],['refresh','↻ refresh session'],['login','◆ sign in'],['feedback','✎ send feedback'],['branch','⑂ branch'],['spawn','⚙ spawn llm']]) {
+  for (const [action,label] of [['start','▶ hand controller to reactive machine'],['stop','■ take controller back'],['refresh','↻ refresh session'],['login','◆ sign in'],['feedback','✎ send feedback'],['branch','⑂ branch'],['spawn','⚙ spawn llm'],['abstain','⏸ abstain on violation'],['override','▶ override violation']]) {
     const b = shellElement('button','corebump-chip',label); b.type='button'; b.dataset.spectateAction=action;
     spectateButtons[action]=b; spectateRow.append(b);
   }
@@ -34881,7 +35266,7 @@ function createShell(root, options = {}) {
   function localSpectatorSync() {
     spectatorSync = {
       ...(spectatorSync ?? {}),
-      state: spectatorHub.machineState(),
+      state: observableSession.state(),
       logTail: spectatorHub.run.ordered().slice(-30),
       humanPresent: spectatorHub.humanPresent(),
     };
@@ -34890,7 +35275,7 @@ function createShell(root, options = {}) {
   async function callLlmOperator(charter = null) {
     if (operatorBusy) return null;
     if (!spectatorSession?.authenticated) {
-      spectateStatus.textContent = '✕ llm operator not called: you are not signed in on this surface. sign in, then hand controller to reactive machine again. stub explore cycle is driving meanwhile.';
+      spectateStatus.textContent = '✕ llm operator not called: you are not signed in on this surface. sign in, then hand controller to reactive machine again. machine waits with neutral inputs meanwhile.';
       renderSpectate();
       return null;
     }
@@ -34914,7 +35299,7 @@ function createShell(root, options = {}) {
       spectateStatus.textContent = `◆ llm operator via 343 harness (${decision.model}): ${applied.join(', ') || 'no actions'}${decision.steerActedOn ? ' · steer acted on' : ''}`;
       return decision;
     } catch (e) {
-      spectateStatus.textContent = `✕ llm operator unavailable: ${e.message} (stub explore cycle continues, labeled)`;
+      spectateStatus.textContent = `✕ llm operator unavailable: ${e.message} (machine waits, labeled)`;
       return null;
     } finally { operatorBusy = false; renderSpectate(); }
   }
@@ -34931,7 +35316,7 @@ function createShell(root, options = {}) {
       return;
     }
     spectateStatus.textContent = `▶ input source: reactive machine (human controller disconnected) · ${observableSession.operatorLabel}`;
-    void callLlmOperator('explore the current rom: build hooks, a procedure, and hypotheses from what you can observe');
+    void callLlmOperator('explore the current rom: author hooks with complete output contract (tag, plain statement, effect, evidence, thinking), a procedure, and hypotheses from what you can observe');
     observeTimer = setInterval(() => {
       observableSession.step({
         quantum: runtime?.quantumIndex?.() ?? null,
@@ -34970,6 +35355,12 @@ function createShell(root, options = {}) {
       b.textContent = `${c.mark} ${c.label.replace(/^\S+ /,'')}`;
     }
     spectateButtons.login.style.display = view.authenticated ? 'none' : '';
+    const awaiting = spectatorSync?.state?.awaitingHuman;
+    const blocked = spectatorSync?.state?.blockedHooks?.length;
+    spectateButtons.abstain.disabled = !awaiting;
+    spectateButtons.abstain.title = awaiting ? 'discard held trigger, resume machine' : 'no violation awaiting decision';
+    spectateButtons.override.disabled = !(awaiting || blocked);
+    spectateButtons.override.title = awaiting || blocked ? 'run held trigger / unblock hooks, resume machine' : 'no violation to override';
     if (view.error) spectateStatus.textContent = `✕ ${view.error}`;
     return view;
   }
@@ -35162,6 +35553,20 @@ function createShell(root, options = {}) {
   spectateButtons.start.addEventListener('click', async () => { await refreshSpectator({ renew: true }); startObserving(); });
   spectateButtons.stop.addEventListener('click', stopObserving);
   spectateButtons.refresh.addEventListener('click', () => refreshSpectator({ renew: true }));
+  spectateButtons.abstain.addEventListener('click', () => {
+    const r = observableSession.humanDecideViolation('abstain');
+    spectateStatus.textContent = r.decided
+      ? '⏸ abstained: held trigger discarded, machine resumed'
+      : `✕ ${r.reason}`;
+    localSpectatorSync(); renderSpectate();
+  });
+  spectateButtons.override.addEventListener('click', () => {
+    const r = observableSession.humanDecideViolation('override', spectateInput.value.trim() || null);
+    spectateStatus.textContent = r.decided
+      ? '▶ override: held trigger ran / hooks unblocked, machine resumed'
+      : `✕ ${r.reason}`;
+    localSpectatorSync(); renderSpectate();
+  });
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('observe') === '1') {
     refreshSpectator({ renew: true }).then(() => {
       if (!runtime && libbetEntry) loadRomBytes(libbetEntry.bytes, libbetEntry.name, libbetEntry.coreId);

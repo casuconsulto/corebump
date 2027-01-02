@@ -1102,7 +1102,7 @@ export function createShell(root, options = {}) {
   for (const [a,v] of [['autocorrect','off'],['autocapitalize','none'],['autocomplete','off'],['spellcheck','false']]) spectateInput.setAttribute(a,v);
   const spectateButtons = {};
   const spectateRow = shellElement('div', 'corebump-controls corebump-devtools-actions');
-  for (const [action,label] of [['start','▶ hand controller to reactive machine'],['stop','■ take controller back'],['refresh','↻ refresh session'],['login','◆ sign in'],['feedback','✎ send feedback'],['branch','⑂ branch'],['spawn','⚙ spawn llm']]) {
+  for (const [action,label] of [['start','▶ hand controller to reactive machine'],['stop','■ take controller back'],['refresh','↻ refresh session'],['login','◆ sign in'],['feedback','✎ send feedback'],['branch','⑂ branch'],['spawn','⚙ spawn llm'],['abstain','⏸ abstain on violation'],['override','▶ override violation']]) {
     const b = shellElement('button','corebump-chip',label); b.type='button'; b.dataset.spectateAction=action;
     spectateButtons[action]=b; spectateRow.append(b);
   }
@@ -1140,7 +1140,7 @@ export function createShell(root, options = {}) {
   function localSpectatorSync() {
     spectatorSync = {
       ...(spectatorSync ?? {}),
-      state: spectatorHub.machineState(),
+      state: observableSession.state(),
       logTail: spectatorHub.run.ordered().slice(-30),
       humanPresent: spectatorHub.humanPresent(),
     };
@@ -1149,7 +1149,7 @@ export function createShell(root, options = {}) {
   async function callLlmOperator(charter = null) {
     if (operatorBusy) return null;
     if (!spectatorSession?.authenticated) {
-      spectateStatus.textContent = '✕ llm operator not called: you are not signed in on this surface. sign in, then hand controller to reactive machine again. stub explore cycle is driving meanwhile.';
+      spectateStatus.textContent = '✕ llm operator not called: you are not signed in on this surface. sign in, then hand controller to reactive machine again. machine waits with neutral inputs meanwhile.';
       renderSpectate();
       return null;
     }
@@ -1173,7 +1173,7 @@ export function createShell(root, options = {}) {
       spectateStatus.textContent = `◆ llm operator via 343 harness (${decision.model}): ${applied.join(', ') || 'no actions'}${decision.steerActedOn ? ' · steer acted on' : ''}`;
       return decision;
     } catch (e) {
-      spectateStatus.textContent = `✕ llm operator unavailable: ${e.message} (stub explore cycle continues, labeled)`;
+      spectateStatus.textContent = `✕ llm operator unavailable: ${e.message} (machine waits, labeled)`;
       return null;
     } finally { operatorBusy = false; renderSpectate(); }
   }
@@ -1190,7 +1190,7 @@ export function createShell(root, options = {}) {
       return;
     }
     spectateStatus.textContent = `▶ input source: reactive machine (human controller disconnected) · ${observableSession.operatorLabel}`;
-    void callLlmOperator('explore the current rom: build hooks, a procedure, and hypotheses from what you can observe');
+    void callLlmOperator('explore the current rom: author hooks with complete output contract (tag, plain statement, effect, evidence, thinking), a procedure, and hypotheses from what you can observe');
     observeTimer = setInterval(() => {
       observableSession.step({
         quantum: runtime?.quantumIndex?.() ?? null,
@@ -1229,6 +1229,12 @@ export function createShell(root, options = {}) {
       b.textContent = `${c.mark} ${c.label.replace(/^\S+ /,'')}`;
     }
     spectateButtons.login.style.display = view.authenticated ? 'none' : '';
+    const awaiting = spectatorSync?.state?.awaitingHuman;
+    const blocked = spectatorSync?.state?.blockedHooks?.length;
+    spectateButtons.abstain.disabled = !awaiting;
+    spectateButtons.abstain.title = awaiting ? 'discard held trigger, resume machine' : 'no violation awaiting decision';
+    spectateButtons.override.disabled = !(awaiting || blocked);
+    spectateButtons.override.title = awaiting || blocked ? 'run held trigger / unblock hooks, resume machine' : 'no violation to override';
     if (view.error) spectateStatus.textContent = `✕ ${view.error}`;
     return view;
   }
@@ -1421,6 +1427,20 @@ export function createShell(root, options = {}) {
   spectateButtons.start.addEventListener('click', async () => { await refreshSpectator({ renew: true }); startObserving(); });
   spectateButtons.stop.addEventListener('click', stopObserving);
   spectateButtons.refresh.addEventListener('click', () => refreshSpectator({ renew: true }));
+  spectateButtons.abstain.addEventListener('click', () => {
+    const r = observableSession.humanDecideViolation('abstain');
+    spectateStatus.textContent = r.decided
+      ? '⏸ abstained: held trigger discarded, machine resumed'
+      : `✕ ${r.reason}`;
+    localSpectatorSync(); renderSpectate();
+  });
+  spectateButtons.override.addEventListener('click', () => {
+    const r = observableSession.humanDecideViolation('override', spectateInput.value.trim() || null);
+    spectateStatus.textContent = r.decided
+      ? '▶ override: held trigger ran / hooks unblocked, machine resumed'
+      : `✕ ${r.reason}`;
+    localSpectatorSync(); renderSpectate();
+  });
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('observe') === '1') {
     refreshSpectator({ renew: true }).then(() => {
       if (!runtime && libbetEntry) loadRomBytes(libbetEntry.bytes, libbetEntry.name, libbetEntry.coreId);

@@ -75,6 +75,15 @@ export function validateOperatorActions(raw = {}) {
         name: String(h.name).slice(0, 80), kind: h.kind,
         priority: Math.max(0, Math.min(9, Number(h.priority) || 1)),
         cooldownQuanta: Math.max(60, Math.min(36000, Number(h.cooldownQuanta) || 600)),
+        // output contract authored by llm. missing fields stay
+        // missing: downstream violation, never fabricated here.
+        output: h.output && typeof h.output === 'object' ? {
+          ...(typeof h.output.tag === 'string' ? { tag: h.output.tag.slice(0, 80) } : {}),
+          ...(typeof h.output.statement === 'string' ? { statement: h.output.statement.slice(0, 500) } : {}),
+          ...(typeof h.output.effect === 'string' ? { effect: h.output.effect.slice(0, 500) } : {}),
+          ...(h.output.evidence != null ? { evidence: h.output.evidence } : {}),
+          ...(typeof h.output.thinking === 'string' ? { thinking: h.output.thinking.slice(0, 1000) } : {}),
+        } : null,
       })),
     procedure: null,
     verdict: typeof raw.verdict === 'string' ? raw.verdict.slice(0, 1000) : null,
@@ -89,6 +98,10 @@ export function validateOperatorActions(raw = {}) {
     if (steps.length) {
       actions.procedure = {
         name: String(raw.procedure.name || 'llm-procedure').slice(0, 80), steps,
+        ...(typeof raw.procedure.statement === 'string'
+          ? { statement: raw.procedure.statement.slice(0, 500) } : {}),
+        ...(raw.procedure.evidence != null
+          ? { evidence: raw.procedure.evidence } : {}),
       };
     }
   }
@@ -150,10 +163,16 @@ export class ReactiveOperator {
       + 'hooks/procedures/hypotheses. reply ONLY json: {"thinking":str,'
       + '"degree":"glance|reflect|deep","hypotheses":[{"id":str,"claim":str}],'
       + '"hooks":[{"name":str,"kind":"work|thinking|sentinel","priority":1,'
-      + '"cooldownQuanta":600}],"procedure":{"name":str,"steps":[{"inputs":'
+      + '"cooldownQuanta":600,"output":{"tag":str,"statement":str,'
+      + '"effect":str,"evidence":obj,"thinking":str}}],'
+      + '"procedure":{"name":str,"statement":str,"evidence":obj,"steps":[{"inputs":'
       + '["right","a"],"quanta":45}]},"verdict":str}. inputs leaves: '
       + 'up down left right a b x y l r start select. act on human steer '
-      + 'when present and say how in thinking.';
+      + 'when present and say how in thinking. you author all hooks and '
+      + 'outputs; no default behavior exists. every hook MUST carry output '
+      + 'tag, plain statement, effect, evidence, thinking excerpt: missing '
+      + 'fields are contract violations (pause, then block). contractNotices '
+      + 'in payload name violations to fix by recommitting the hook complete.';
     const user = JSON.stringify({
       charter, humanSteer: steer.slice(0, 10), callbackPayload: payload,
     });

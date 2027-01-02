@@ -10,9 +10,11 @@
 import { ReactiveMachine } from './reactive-machine.js';
 import { ThinkingLedger } from './thinking-watching.js';
 import {
-  createHypothesisLedger, proposeHypothesis, recordAttempt,
+  createHypothesisLedger, proposeHypothesis,
 } from './hypothesis-promotion.js';
 import { ReactiveSpectatorHub } from './spectator-feedback.js';
+import { OutputContract, safetySentinelDefinition } from './reactive-output.js';
+import { FieldGuide } from './field-guide.js';
 
 export const STUB_OPERATOR_LABEL =
   'stub operator (server operator not configured; no llm verdicts)';
@@ -31,10 +33,7 @@ export function operatorLabelForStatus(status) {
 // stays in event detail (drill-down), never primary label.
 export function plainHookLabel(hook, effect = null, reason = null) {
   const known = {
-    'explore-periodic': 'periodic explore check — machine looked around for anything new',
-    'reflect-on-stall': 'no progress lately — machine stopped to think it over',
-    'sentinel-wait': 'nothing matched — machine is watching and waiting',
-    'default-sentinel': 'nothing matched — machine is watching and waiting',
+    'safety-sentinel': 'safety sentinel (tacitus): machine paused itself before wasting budget or spinning',
   };
   if (known[hook]) return known[hook];
   const name = String(hook ?? 'hook').replace(/[-_]+/g, ' ');
@@ -48,7 +47,7 @@ export function plainHookLabel(hook, effect = null, reason = null) {
 export function stubLlmOperator() {
   return async ({ charter, branchId }) => ({
     verdict: `stub operator: charter "${charter}" noted on ${branchId}; `
-      + 'nim-cheap not configured, no llm verdict produced',
+      + 'server operator not configured, no llm verdict produced',
     evidenceRef: 'stub-operator',
   });
 }
@@ -69,10 +68,38 @@ export function createObservableSession({
   let pendingSteer = [];
   let currentGame = { gameId, gameTitle, romHash };
   let currentOperatorLabel = operatorLabel
-    ?? (llmOperator ? 'nim-cheap operator' : STUB_OPERATOR_LABEL);
+    ?? (llmOperator ? 'llm operator' : STUB_OPERATOR_LABEL);
 
+  const fieldGuide = new FieldGuide({ scope: 'per-game', gameId });
+  let hub = null;
+  const outputContract = new OutputContract({
+    onOutput: (entry) => {
+      // spectate log plain + thinking visible; raw entry is
+      // drill-down detail. stored in field guide; evidence-bearing
+      // outputs become atlas candidates, unverified.
+      hub?.recordEvent(entry.violation ? 'verdict' : 'hook', {
+        quantum: entry.quantum, humanMs: entry.humanMs,
+        label: entry.label, detail: { output: entry },
+      });
+      try {
+        fieldGuide.add({
+          id: `output-${entry.seq}`, kind: 'note',
+          title: entry.tag, summary: entry.statement,
+          text: entry.label, provenance: `reactive-output:${entry.author}`,
+        });
+      } catch { /* duplicate seq on replay: guide keeps first */ }
+      if (entry.evidence && !entry.violation && !entry.blocked) {
+        try {
+          fieldGuide.recordAtlasCandidate({
+            id: entry.tag, summary: entry.statement,
+            entryState: 'unverified', provenance: `reactive-output:${entry.author}`,
+          });
+        } catch { /* candidate already recorded for this tag */ }
+      }
+    },
+  });
   const machine = new ReactiveMachine({
-    gameId,
+    gameId, outputContract,
     onThinking: ({ hook, degree, reason, clock }) => {
       thinkingLedger.record({
         degree,
@@ -83,11 +110,14 @@ export function createObservableSession({
       });
       hub.recordEvent('thinking', {
         quantum: clock.quantum, humanMs: clock.humanMs,
-        label: `machine paused to think (${degree}, ${reason === 'no-progress' ? 'nothing was changing' : 'scheduled check'})`,
+        label: `💭 machine thinking (${degree}): watching for scene change, input effect, atlas candidate`, 
         detail: { hook, degree, reason },
       });
     },
     onAction: ({ hook, effect, action, clock }) => {
+      // contract output is the spectate record; no duplicate raw
+      // hook event alongside it.
+      if (outputContract) return;
       hub.recordEvent('hook', {
         quantum: clock.quantum, humanMs: clock.humanMs,
         label: plainHookLabel(hook, effect ?? action),
@@ -96,48 +126,29 @@ export function createObservableSession({
     },
   });
 
-  const hub = new ReactiveSpectatorHub({
+  hub = new ReactiveSpectatorHub({
     runId, gameId, romHash, machine, hypothesisLedger, thinkingLedger,
     llmOperator: llmOperator ?? stubLlmOperator(),
-    operatorModelClass: llmOperator ? 'nim-cheap' : 'stub',
+    operatorModelClass: llmOperator ? 'llm' : 'stub',
   });
 
-  machine.commitDefinition({
-    name: 'explore-periodic', kind: 'work', priority: 1,
-    cooldownQuanta: 240,
-    reads: ['session.quantum'], effects: ['log'],
-    when: (api) => api.read('session.quantum') % 240 < 60,
-    action: 'explore',
-  });
-  machine.commitDefinition({
-    name: 'reflect-on-stall', kind: 'thinking', thinkingDegree: 'reflect',
-    cooldownQuanta: 600, reads: ['session.quantum'],
-    effects: ['thinking.callback'],
-    when: (api) => api.read('session.quantum') % 600 < 60,
-  });
-  machine.commitDefinition({
-    name: 'sentinel-wait', kind: 'sentinel', cooldownQuanta: 120,
-    reads: [], effects: ['sentinel.wait'],
-  });
+  // only tacitus-authored behavior: safety sentinel, labeled.
+  // llm authors every other hook/procedure/output; until its
+  // first verdict the machine waits and says so plainly.
+  machine.commitDefinition(safetySentinelDefinition());
 
   hub.operatorLabel = currentOperatorLabel;
   hub.sessionSteps = () => stepCount;
-  proposeHypothesis(hypothesisLedger, {
-    id: 'session-observable',
-    claim: 'spectator sees machine hooks, thinking, and budget advance live',
-    source: 'machine',
-  });
   hub.recordEvent('game', {
     quantum: 0,
-    label: gameTitle ? `now watching ${gameTitle}` : 'session waiting for a rom',
+    label: gameTitle
+      ? `now watching ${gameTitle} — waiting for llm to author hooks and outputs`
+      : 'session waiting for a rom — llm authors hooks and outputs once loaded',
     detail: { operator: currentOperatorLabel },
-  });
-  hub.recordEvent('hypothesis', {
-    quantum: 0, label: 'hypothesis session-observable proposed (unverified)',
   });
 
   return {
-    hub, machine, thinkingLedger, hypothesisLedger,
+    hub, machine, thinkingLedger, hypothesisLedger, outputContract, fieldGuide,
     get operatorLabel() { return currentOperatorLabel; },
     get stepCount() { return stepCount; },
 
@@ -150,7 +161,7 @@ export function createObservableSession({
       currentOperatorLabel = next;
       hub.operatorLabel = currentOperatorLabel;
       hub.operatorModelClass = status?.configured || status?.route
-        ? 'nim-cheap' : 'stub';
+        ? 'llm' : 'stub';
       if (changed) {
         hub.recordEvent('callback', {
           quantum: lastQuantum,
@@ -210,26 +221,19 @@ export function createObservableSession({
         progressKey: progressKey ?? q,
         session: { quantum: q },
       });
-      if (result.fired) {
+      if (result.fired && !result.output) {
         hub.recordEvent('hook', {
           quantum: q, humanMs: ms,
           label: plainHookLabel(result.fired, null, result.reason),
           detail: { hook: result.fired, kind: result.kind, reason: result.reason },
         });
       }
+      if (result.waiting && stepCount === 1) {
+        hub.recordEvent('callback', { quantum: q, humanMs: ms, label: result.waiting });
+      }
       if (result.paused) {
         hub.recordEvent('budget', {
           quantum: q, humanMs: ms, label: `paused: ${result.paused}`,
-        });
-      }
-      if (stepCount === 3) {
-        recordAttempt(hypothesisLedger, 'session-observable', {
-          method: 'correlation', outcome: 'confirm',
-          evidenceRef: 'spectator-sync-advancing',
-        });
-        hub.recordEvent('verdict', {
-          quantum: q, humanMs: ms,
-          label: 'hypothesis session-observable provisional (correlation attempt)',
         });
       }
       return { step: stepCount, quantum: q, ...result };
@@ -250,6 +254,13 @@ export function createObservableSession({
           thinking: thinkingLedger.entries.slice(-10)
             .map((e) => ({ degree: e.degree, text: e.compressed })),
           logTail: hub.run.ordered().slice(-20),
+          outputs: outputContract.outputs.slice(-20),
+          contractNotices: outputContract.drainLlmNotices(),
+          blockedHooks: [...outputContract.blocked],
+          awaitingHuman: outputContract.awaitingHuman
+            ? { hook: outputContract.awaitingHuman.hook,
+                missing: outputContract.awaitingHuman.missing }
+            : null,
         },
         humanSteer: [...pendingSteer],
       };
@@ -279,7 +290,9 @@ export function createObservableSession({
       }
       for (const h of actions.hooks ?? []) {
         machine.commitDefinition({
-          name: h.name, kind: h.kind, priority: h.priority ?? 1,
+          name: h.name, kind: h.kind, author: 'llm',
+          output: h.output ?? null,
+          priority: h.priority ?? 1,
           cooldownQuanta: h.cooldownQuanta ?? 600,
           reads: ['session.quantum'],
           effects: h.kind === 'thinking' ? ['thinking.callback']
@@ -288,7 +301,7 @@ export function createObservableSession({
           when: (api) => api.read('session.quantum') % (h.cooldownQuanta ?? 600) < 60,
           action: 'llm-hook',
         });
-        hub.recordEvent('hook', { quantum, label: `llm hook ${h.name} committed (${h.kind})` });
+        hub.recordEvent('hook', { quantum, label: `llm hook ${h.name} committed (${h.kind})${h.output ? ` · output [${h.output.tag ?? 'derived tag'}] ${h.output.statement ?? ''}` : ' · ⚠ no output contract declared'}` });
         applied.push(`hook:${h.name}`);
       }
       if (actions.procedure?.steps?.length) {
@@ -296,47 +309,61 @@ export function createObservableSession({
         procedureQueue = actions.procedure.steps.map((step) => {
           at += step.quanta; return { inputs: step.inputs, untilQuantum: at };
         });
-        hub.recordEvent('callback', {
-          quantum,
-          label: `llm procedure ${actions.procedure.name}: ${actions.procedure.steps.map((x) => x.inputs.join('+')).join(' -> ')}`,
+        outputContract.trigger({
+          hook: `procedure:${actions.procedure.name}`, author: 'llm', quantum,
+          draft: {
+            tag: outputContract.tags.claim({ name: actions.procedure.name, author: 'llm', ownerKey: `procedure:${actions.procedure.name}` }),
+            statement: actions.procedure.statement
+              || `llm procedure ${actions.procedure.name} drives the controller`,
+            effect: actions.procedure.steps.map((x) => x.inputs.join('+')).join(' -> '),
+            evidence: actions.procedure.evidence
+              || { steps: actions.procedure.steps.length },
+            thinking: actions.thinking ?? null,
+          },
         });
         applied.push(`procedure:${actions.procedure.name}`);
       }
       if (actions.verdict) {
-        hub.recordEvent('verdict', { quantum, label: `llm verdict: ${actions.verdict.slice(0, 160)}` });
+        outputContract.trigger({
+          hook: 'llm-verdict', author: 'llm', quantum,
+          draft: {
+            tag: outputContract.tags.claim({ name: 'verdict', author: 'llm', ownerKey: 'llm-verdict' }),
+            statement: actions.verdict.slice(0, 500),
+            effect: 'verdict recorded for spectator and field guide',
+            evidence: { source: 'llm-operator' },
+            thinking: actions.thinking ?? null,
+          },
+        });
         applied.push('verdict');
       }
       return applied;
     },
 
-    // reactive machine replaces the human controller: deterministic
-    // explore pattern over canonical field suffixes, so any core's
-    // manifest works. stub operator pattern, labeled as such; an
-    // llm operator would choose procedures instead of this cycle.
+    // reactive machine replaces the human controller only with
+    // llm-authored procedures. no tacitus explore cycle: with no
+    // procedure queued, inputs are neutral and machine waits.
     inputValues(fields = [], quantum = lastQuantum) {
       while (procedureQueue.length && quantum > procedureQueue[0].untilQuantum) {
         procedureQueue.shift();
       }
-      if (procedureQueue.length) {
-        const active = new Set(procedureQueue[0].inputs);
-        const values = {};
-        for (const field of fields) {
-          values[field] = active.has(field.split('.').at(-1)) ? 1 : 0;
-        }
-        return values;
-      }
-      const phase = Math.floor(quantum / 45) % 8;
-      const active = new Set([
-        ['dpad.right'], ['dpad.right', 'a'], ['dpad.down'],
-        ['dpad.left'], ['dpad.up'], ['a'], ['b'], ['start'],
-      ][phase]);
+      const active = procedureQueue.length
+        ? new Set(procedureQueue[0].inputs) : new Set();
       const values = {};
       for (const field of fields) {
-        const suffix = field.split('.').slice(-2).join('.');
-        const leaf = field.split('.').at(-1);
-        values[field] = active.has(suffix) || active.has(leaf) ? 1 : 0;
+        values[field] = active.has(field.split('.').at(-1)) ? 1 : 0;
       }
       return values;
+    },
+
+    // human answers a contract violation pause/block.
+    humanDecideViolation(decision, text = null) {
+      const result = outputContract.humanDecide(decision, {
+        text, quantum: lastQuantum, humanMs: stepCount * 1000,
+      });
+      if (result.decided && machine.paused?.startsWith('output-contract:')) {
+        machine.resume();
+      }
+      return result;
     },
 
     state() {
@@ -346,6 +373,13 @@ export function createObservableSession({
         steps: stepCount,
         humanPresent: hub.humanPresent(),
         steerQueued: hub.steerQueue.length,
+        outputs: outputContract.outputs.slice(-10),
+        blockedHooks: [...outputContract.blocked],
+        awaitingHuman: outputContract.awaitingHuman
+          ? { hook: outputContract.awaitingHuman.hook,
+              missing: outputContract.awaitingHuman.missing }
+          : null,
+        fieldGuideEntries: fieldGuide.names().length,
       };
     },
   };

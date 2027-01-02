@@ -55,7 +55,12 @@ function custodyScan(value, path = 'image') {
 }
 
 export class ReactiveMachine {
-  constructor({ gameId = 'unmapped', budgets = {}, onThinking = null, onAction = null } = {}) {
+  constructor({ gameId = 'unmapped', budgets = {}, onThinking = null, onAction = null,
+    outputContract = null } = {}) {
+    // output contract (oz 2027-01-02): when present, every trigger
+    // produces tag/statement/effect/evidence/thinking output or a
+    // named violation cascade. absent = legacy machine-core tests.
+    this.outputContract = outputContract;
     this.gameId = gameId;
     this.budgets = { ...DEFAULT_BUDGETS, ...budgets };
     this.onThinking = onThinking;
@@ -101,6 +106,7 @@ export class ReactiveMachine {
     return Object.freeze({
       priority: 0, cooldownQuanta: 0, cooldownMs: 0, thinkingDegree: 'glance',
       reads: [], effects: [], entryState: null, confidence: null,
+      author: 'llm', output: null,
       ...def,
       reads: Object.freeze([...(def.reads ?? [])]),
       effects: Object.freeze([...(def.effects ?? [])]),
@@ -125,7 +131,17 @@ export class ReactiveMachine {
       const verdict = this.testDefinition(def, context);
       if (!verdict.ok) throw machineError('definition-test-failed', `definition ${def.name} failed test: ${verdict.message}`);
     }
-    const staged = this.#validate(def);
+    let staged = this.#validate(def);
+    if (this.outputContract) {
+      // tag claimed once at commit: llm name or derived fallback,
+      // author-namespaced, collision-versioned.
+      const tag = this.outputContract.tagFor(staged);
+      // recommitting with complete output fixes a blocked hook.
+      if (staged.output) {
+        this.outputContract.fixHook(staged.name, { ...staged.output, tag });
+      }
+      staged = Object.freeze({ ...staged, outputTag: tag });
+    }
     this.history.push({ version: this.version, definitions: new Map(this.definitions) });
     this.definitions.set(staged.name, staged);
     this.version += 1;
@@ -205,6 +221,29 @@ export class ReactiveMachine {
   }
 
   #fire(def, context, reason) {
+    if (this.outputContract) {
+      const draft = typeof def.output === 'function'
+        ? def.output(context, reason)
+        : { ...(def.output ?? {}) };
+      draft.tag = def.outputTag ?? draft.tag;
+      const gated = this.outputContract.trigger({
+        hook: def.name, author: def.author ?? 'llm', draft,
+        quantum: this.clock.quantum, humanMs: this.clock.humanMs,
+        run: () => this.#execute(def, context, reason),
+      });
+      if (gated.paused) {
+        this.paused = `output-contract:${def.name}`;
+        return { fired: def.name, kind: def.kind, reason, paused: this.paused,
+          violation: gated.violation, output: gated.entry };
+      }
+      return { fired: def.name, kind: def.kind, reason,
+        blocked: gated.blocked ?? false, violation: gated.violation,
+        output: gated.entry, ...(gated.result ?? {}) };
+    }
+    return this.#execute(def, context, reason);
+  }
+
+  #execute(def, context, reason) {
     this.spent.hookFires += 1;
     this.lastFired.set(def.name, { quantum: this.clock.quantum, humanMs: this.clock.humanMs });
     this.#record('hook-fired', { name: def.name, hookKind: def.kind, reason });
@@ -255,6 +294,7 @@ export class ReactiveMachine {
     }
 
     const defs = [...this.definitions.values()]
+      .filter((d) => !this.outputContract?.isBlocked(d.name))
       .filter((d) => { const last = this.lastFired.get(d.name) ?? { quantum: -Infinity, humanMs: -Infinity };
         return this.clock.quantum - last.quantum >= d.cooldownQuanta && this.clock.humanMs - last.humanMs >= d.cooldownMs; })
       .sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind]
@@ -276,11 +316,21 @@ export class ReactiveMachine {
       const thinking = defs.find((d) => d.kind === 'thinking');
       this.noProgressFor = 0;
       if (thinking) return { ...this.#fire(thinking, context, 'no-progress'), clock: { ...this.clock } };
+      if (this.outputContract) {
+        const safety = defs.find((d) => d.name === 'safety-sentinel');
+        if (safety) return { ...this.#fire(safety, context, 'no-progress'), clock: { ...this.clock } };
+        return { fired: null, waiting: 'no llm hooks yet — machine waiting for llm direction', clock: { ...this.clock } };
+      }
       this.#record('sentinel-wait', { name: 'default', reason: 'no-progress' });
       this.#thinking({ name: 'default-sentinel', thinkingDegree: 'glance' }, 'no-progress');
       return { fired: 'default-sentinel', kind: 'sentinel', reason: 'no-progress', clock: { ...this.clock } };
     }
 
+    if (this.outputContract) {
+      // no default sentinel/explore behavior: nothing matched and
+      // no llm hook fired means wait, plainly, no log spam.
+      return { fired: null, waiting: 'nothing matched — waiting for llm direction', clock: { ...this.clock } };
+    }
     const sentinel = defs.find((d) => d.kind === 'sentinel');
     if (sentinel) return { ...this.#fire(sentinel, context, 'fallback'), clock: { ...this.clock } };
     this.#record('sentinel-wait', { name: 'default' });
@@ -300,6 +350,9 @@ export class ReactiveMachine {
         cooldownQuanta: d.cooldownQuanta, cooldownMs: d.cooldownMs,
         thinkingDegree: d.thinkingDegree, reads: [...d.reads], effects: [...d.effects],
         condition: d.condition ?? null, action: d.action ?? null,
+        author: d.author ?? 'llm',
+        output: d.output && typeof d.output === 'object' ? { ...d.output } : null,
+        outputTag: d.outputTag ?? null,
         entryState: d.entryState, confidence: d.confidence, label: d.label ?? d.name,
         js: typeof d.when === 'function' || typeof d.run === 'function',
       })),

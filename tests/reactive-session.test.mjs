@@ -11,9 +11,10 @@ test('observable session steps advance hooks thinking budget', () => {
   for (let i = 0; i < 5; i += 1) s.step({ quantum: i * 240, humanMs: i * 1000 });
   const sync = s.hub.join(oz);
   assert.equal(sync.state.steps, 5);
-  assert.ok(sync.state.hooks.length >= 3);
-  assert.ok(sync.logTail.length > 2);
-  assert.equal(sync.state.hypotheses[0].state, 'provisional');
+  // safety sentinel only, labeled tacitus; llm authors the rest
+  assert.deepEqual(sync.state.hooks.map((h) => h.name), ['safety-sentinel']);
+  assert.ok(sync.logTail.length > 1);
+  assert.equal(sync.state.hypotheses.length, 0);
   assert.ok(sync.state.budget.quanta < 1e9);
 });
 
@@ -28,14 +29,20 @@ test('human steer consumed live, spawn stub labeled', async () => {
   assert.match(JSON.stringify(ev), /stub operator/);
 });
 
-test('reactive input values drive any manifest, human fields ignored by caller swap', () => {
+test('no llm procedure means neutral inputs, no tacitus explore cycle', () => {
   const s = createObservableSession({});
   const fields = ['dpad.right', 'dpad.up', 'a', 'b', 'start'];
-  const v0 = s.inputValues(fields, 0);
-  assert.equal(v0['dpad.right'], 1);
-  const v1 = s.inputValues(['port1.dpad.down', 'port1.a'], 90);
-  assert.equal(v1['port1.dpad.down'], 1);
-  assert.equal(v1['port1.a'], 0);
+  assert.ok(Object.values(s.inputValues(fields, 0)).every((v) => v === 0));
+  s.applyOperatorActions({
+    thinking: 'try right then a',
+    procedure: { name: 'probe-right', statement: 'probe rightward movement',
+      evidence: { reason: 'unknown room' },
+      steps: [{ inputs: ['right', 'a'], quanta: 45 }] },
+  }, { quantum: 0 });
+  const v = s.inputValues(['port1.dpad.right', 'port1.a', 'port1.b'], 10);
+  assert.equal(v['port1.dpad.right'], 1);
+  assert.equal(v['port1.a'], 1);
+  assert.equal(v['port1.b'], 0);
 });
 
 test('server operator status relabels session from stub to 343 llm', () => {
@@ -56,8 +63,7 @@ test('server operator status relabels session from stub to 343 llm', () => {
 
 test('hook log plain language, no undefined effect', async () => {
   const { plainHookLabel } = await import('../src/reactive-session.js');
-  assert.match(plainHookLabel('explore-periodic', 'explore'), /periodic explore check/);
-  assert.match(plainHookLabel('default-sentinel', null, 'fallback'), /watching and waiting/);
+  assert.match(plainHookLabel('safety-sentinel', null, 'no-progress'), /safety sentinel \(tacitus\)/);
   assert.doesNotMatch(plainHookLabel('watch-door', undefined, 'matched'), /undefined/);
   const s = createObservableSession({});
   for (let i = 0; i < 5; i++) s.step({ quantum: i * 60, humanMs: i * 1000 });
