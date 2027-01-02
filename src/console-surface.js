@@ -284,6 +284,8 @@ export function formatTraceEvent(event) {
   if (event.label) parts.push(event.label);
   if (event.message) parts.push(event.message);
   if (event.code) parts.push(event.code);
+  if (event.type === 'input' && event.repeat > 1) parts.push(`held ×${event.repeat} frame ${event.frame}`);
+  if (event.detail && event.type.startsWith('trace-')) parts.push(event.detail);
   return parts.join(' · ');
 }
 
@@ -354,7 +356,7 @@ export function consolePanels(session, { traceLimit = 50, stateHash = null } = {
       detail: `${event.mutator.type} → named binding, every quantum`,
       snippet: `machine.promotePoke(${event.id})`,
     }));
-  const trace = session.trace().slice(-traceLimit).reverse()
+  const trace = session.trace({ limit: traceLimit, latest: true }).reverse()
     .map((event) => ({
       label: formatTraceEvent(event),
       detail: `${event.source} · ${event.type} · tap chip loads trace filter`,

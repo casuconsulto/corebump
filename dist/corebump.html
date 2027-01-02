@@ -19895,6 +19895,39 @@ function coreDescriptorForFixture(fixtureId) {
 
 const RUNTIME_API_VERSION = 1;
 
+// input events are run-length coalesced: an unchanged frame held for
+// many quanta is one event {type:'input', quantum, frame, repeat},
+// not one event per quantum (oz 2027-01-02: trace({types:['input']})
+// froze on thousands of identical frame "00" rows). press/release
+// edges are exactly the frame changes, so edges are the events.
+// legacy logs without repeat mean repeat 1. replay expands runs, so
+// session truth stays bit-exact.
+function inputRepeat(event) {
+  return event?.type === 'input' && Number.isInteger(event.repeat) && event.repeat > 0
+    ? event.repeat : 1;
+}
+
+// clipped copy of an event log over [fromQuantum, toQuantum):
+// input runs overlapping the window are split at the edges, other
+// events are kept when their quantum falls inside.
+function sliceEventLog(events, fromQuantum = 0, toQuantum = Infinity) {
+  const out = [];
+  for (const event of events) {
+    if (event.type === 'input') {
+      const start = event.quantum;
+      const end = start + inputRepeat(event);
+      const clipStart = Math.max(start, fromQuantum);
+      const clipEnd = Math.min(end, toQuantum);
+      if (clipEnd > clipStart) {
+        out.push({ ...event, quantum: clipStart, repeat: clipEnd - clipStart });
+      }
+    } else if (event.quantum >= fromQuantum && event.quantum < toQuantum) {
+      out.push({ ...event });
+    }
+  }
+  return out;
+}
+
 function runtimeError(code, message) {
   const error = new Error(message);
   error.code = code;
@@ -20041,8 +20074,20 @@ class Runtime {
     const quantum = this.quantumIndex();
     this.core.setInputs(manifest.port, values);
     const output = this.core.runQuantum();
-    this.eventLog.push({ type: 'input', quantum, frame: bytesToHex(frameBytes) });
+    this.recordInput(quantum, bytesToHex(frameBytes));
     return output;
+  }
+
+  recordInput(quantum, frame) {
+    const last = this.eventLog[this.eventLog.length - 1];
+    if (last?.type === 'input' && last.frame === frame
+      && last.quantum + inputRepeat(last) === quantum) {
+      last.repeat = inputRepeat(last) + 1;
+      return last;
+    }
+    const event = { type: 'input', quantum, frame, repeat: 1 };
+    this.eventLog.push(event);
+    return event;
   }
 
   // cooperative quantum halves for sessions that interleave two
@@ -20074,7 +20119,7 @@ class Runtime {
   }
 
   completeQuantum(begun, output) {
-    this.eventLog.push({ type: 'input', quantum: begun.quantum, frame: begun.frame });
+    this.recordInput(begun.quantum, begun.frame);
     return output;
   }
 
@@ -20165,7 +20210,16 @@ class Runtime {
     if (!Array.isArray(events)) {
       throw runtimeError('bad-session', 'event log must be an array');
     }
-    this.eventLog = events.map((event) => JSON.parse(JSON.stringify(event)));
+    this.eventLog = [];
+    for (const raw of events) {
+      const event = JSON.parse(JSON.stringify(raw));
+      if (event.type === 'input') {
+        const repeat = inputRepeat(event);
+        for (let i = 0; i < repeat; i += 1) this.recordInput(event.quantum + i, event.frame);
+      } else {
+        this.eventLog.push(event);
+      }
+    }
     this.traceBase = traceBase ? JSON.parse(JSON.stringify(traceBase)) : null;
   }
 
@@ -20208,8 +20262,17 @@ class Runtime {
         );
       }
       if (event.type === 'input') {
-        runtime.step(hexToBytes(event.frame));
-        hashes.push(runtime.stateHash());
+        const repeat = inputRepeat(event);
+        for (let i = 0; i < repeat; i += 1) {
+          if (runtime.quantumIndex() !== event.quantum + i) {
+            throw runtimeError(
+              'replay-rejected',
+              `input run quantum ${event.quantum + i} does not match replay quantum ${runtime.quantumIndex()}`,
+            );
+          }
+          runtime.step(hexToBytes(event.frame));
+          hashes.push(runtime.stateHash());
+        }
       } else if (event.type === 'mutator') {
         runtime.applyMutator(event.action);
       } else if (event.type === 'persistent-pickup') {
@@ -20489,6 +20552,11 @@ class NetplaySession {
     this.snapshots.set(quantum, {
       snapshot: this.runtime.snapshot(),
       eventLogLength: this.runtime.eventLog.length,
+      // coalesced input run at the tail may grow in place; rollback
+      // must restore its repeat count, not only the log length.
+      eventLogTail: this.runtime.eventLog.length
+        ? JSON.parse(JSON.stringify(this.runtime.eventLog[this.runtime.eventLog.length - 1]))
+        : null,
     });
     for (const action of this.mutatorsByQuantum.get(quantum) ?? []) {
       this.runtime.applyMutator(action);
@@ -20515,6 +20583,9 @@ class NetplaySession {
     this.stats.resimulatedQuanta += target - quantum;
     this.runtime.restore(entry.snapshot);
     this.runtime.eventLog.length = entry.eventLogLength;
+    if (entry.eventLogLength > 0 && entry.eventLogTail) {
+      this.runtime.eventLog[entry.eventLogLength - 1] = JSON.parse(JSON.stringify(entry.eventLogTail));
+    }
     for (let q = quantum; q < target; q += 1) this.stepQuantum(q);
   }
 
@@ -20622,10 +20693,7 @@ class NetplaySession {
     if (this.state === 'desync') return;
     this.state = 'desync';
     const confirmed = Math.min(this.confirmedQuantum(), quantum);
-    const events = [];
-    for (const event of this.runtime.eventLog) {
-      if (event.quantum <= confirmed) events.push(JSON.parse(JSON.stringify(event)));
-    }
+    const events = sliceEventLog(this.runtime.eventLog, 0, confirmed + 1);
     this.desyncArtifact = {
       kind: 'corebump-desync-artifact',
       reason,
@@ -23105,7 +23173,7 @@ class ToolSession {
       kind: 'corebump.trace-segment', version: 1,
       romHash: this.runtime.romHash, coreId: this.runtime.assembly.coreId,
       fromQuantum: this.horizonQuantum, toQuantum: horizon,
-      events: this.runtime.eventLog.filter((e) => e.quantum < horizon),
+      events: sliceEventLog(this.runtime.eventLog, 0, horizon),
       toolEvents: this.toolEvents.filter((e) => e.quantum < horizon),
       checkpoints: quanta.filter((q) => q < horizon)
         .map((q) => ({ quantum: q, snapshot: this.checkpoints.get(q) })),
@@ -23117,7 +23185,7 @@ class ToolSession {
         .then(() => this.traceArchive.put(segment))
         .catch((error) => { this.archiveError = String(error?.message ?? error); });
     }
-    this.runtime.eventLog = this.runtime.eventLog.filter((e) => e.quantum >= horizon);
+    this.runtime.eventLog = sliceEventLog(this.runtime.eventLog, horizon);
     this.toolEvents = this.toolEvents.filter((e) => e.quantum >= horizon);
     for (const q of quanta) if (q < horizon) this.checkpoints.delete(q);
     this.horizonQuantum = horizon;
@@ -23262,13 +23330,19 @@ class ToolSession {
   // truth; tool events are the overlay. filter: { types, fromQuantum,
   // toQuantum, source: 'runtime'|'tool'|'all' }
   trace(filter = {}) {
-    const runtimeEvents = this.runtime.eventLog.map((event) => ({ source: 'runtime', ...event }));
+    const runtimeEvents = sliceEventLog(
+      this.runtime.eventLog,
+      filter.fromQuantum ?? 0,
+      filter.toQuantum === undefined ? Infinity : filter.toQuantum + 1,
+    ).map((event) => ({ source: 'runtime', ...event }));
     const toolEvents = this.toolEvents.map((event) => ({ source: 'tool', ...event }));
     let events = filter.source === 'runtime' ? runtimeEvents
       : filter.source === 'tool' ? toolEvents
         : [...runtimeEvents, ...toolEvents];
     if (filter.types) events = events.filter((event) => filter.types.includes(event.type));
-    if (filter.fromQuantum !== undefined) events = events.filter((e) => e.quantum >= filter.fromQuantum);
+    if (filter.fromQuantum !== undefined) {
+      events = events.filter((e) => e.quantum + (e.type === 'input' ? inputRepeat(e) - 1 : 0) >= filter.fromQuantum);
+    }
     if (filter.toQuantum !== undefined) events = events.filter((e) => e.quantum <= filter.toQuantum);
     if (this.horizonQuantum > 0 && filter.source !== 'runtime'
       && (!filter.types || filter.types.includes('trace-horizon'))) {
@@ -23277,16 +23351,47 @@ class ToolSession {
         detail: `older trace rotated to ${this.traceArchive?.kind ?? 'pruned (no archive)'}; rewind horizon q${this.horizonQuantum}`,
       });
     }
-    return events.sort((a, b) => a.quantum - b.quantum);
+    events = events
+      .map((event, index) => ({ event, index }))
+      .sort((a, b) => (a.event.quantum - b.event.quantum) || (a.index - b.index))
+      .map(({ event }) => event);
+    // bounded by default: a trace query never returns (or renders)
+    // the whole log. page with {limit, cursor}; {latest:true} takes
+    // the newest window. truncation is a labeled marker row with
+    // total/shown/nextCursor, never silent omission.
+    const limit = filter.limit === undefined ? 200 : filter.limit;
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw toolError('bad-trace-limit', `trace limit must be a positive integer, got ${filter.limit}`);
+    }
+    const total = events.length;
+    const cursor = filter.cursor === undefined
+      ? (filter.latest ? Math.max(0, total - limit) : 0)
+      : filter.cursor;
+    if (!Number.isInteger(cursor) || cursor < 0) {
+      throw toolError('bad-trace-cursor', `trace cursor must be a non-negative integer, got ${filter.cursor}`);
+    }
+    const page = events.slice(cursor, cursor + limit);
+    if (total > page.length) {
+      const nextCursor = cursor + page.length < total ? cursor + page.length : null;
+      page.push({
+        source: 'tool', type: 'trace-truncated',
+        quantum: page.length ? page[page.length - 1].quantum : cursor,
+        detail: `trace truncated: showing ${page.length} of ${total} events`
+          + (nextCursor !== null ? `; next page machine.trace({ limit: ${limit}, cursor: ${nextCursor} })` : '; earlier events exist, page with cursor'),
+        total, shown: page.length, truncated: true, cursor, nextCursor,
+      });
+    }
+    return page;
   }
 
   replayPrefix(runtime, events, targetQuantum) {
-    for (const event of events) {
-      if (event.quantum >= targetQuantum) break;
-      if (event.type === 'input') runtime.step(Uint8Array.from(
-        event.frame.match(/../g).map((pair) => parseInt(pair, 16)),
-      ));
-      else if (event.type === 'mutator') runtime.applyMutator(event.action);
+    for (const event of sliceEventLog(events, 0, targetQuantum)) {
+      if (event.type === 'input') {
+        const frame = Uint8Array.from(
+          event.frame.match(/../g).map((pair) => parseInt(pair, 16)),
+        );
+        for (let i = 0; i < inputRepeat(event); i += 1) runtime.step(frame);
+      } else if (event.type === 'mutator') runtime.applyMutator(event.action);
       else if (event.type === 'persistent-pickup') runtime.pickupPersistentStorage();
     }
   }
@@ -23300,7 +23405,7 @@ class ToolSession {
         throw toolError('unknown-checkpoint', `no checkpoint named: ${target} (have: ${[...this.namedCheckpoints.keys()].join(', ') || 'none'})`);
       }
       this.runtime.restore(entry.snapshot);
-      this.runtime.eventLog = this.runtime.eventLog.filter((event) => event.quantum < entry.quantum);
+      this.runtime.eventLog = sliceEventLog(this.runtime.eventLog, 0, entry.quantum);
       for (const quantum of [...this.checkpoints.keys()]) {
         if (quantum > entry.quantum) this.checkpoints.delete(quantum);
       }
@@ -23330,8 +23435,8 @@ class ToolSession {
     }
     const from = checkpointQuanta[0];
     this.runtime.restore(this.checkpoints.get(from));
-    this.runtime.eventLog = events.filter((event) => event.quantum < from);
-    this.replayPrefix(this.runtime, events.filter((event) => event.quantum >= from), targetQuantum);
+    this.runtime.eventLog = sliceEventLog(events, 0, from);
+    this.replayPrefix(this.runtime, sliceEventLog(events, from, targetQuantum), targetQuantum);
     for (const quantum of [...this.checkpoints.keys()]) {
       if (quantum > targetQuantum) this.checkpoints.delete(quantum);
     }
@@ -23524,7 +23629,14 @@ function createDevConsole(session) {
         fn = new Function(...names, `"use strict"; ${code}`);
       }
       const value = fn(...names.map((name) => api[name]));
-      const text = value === undefined ? 'undefined' : JSON.stringify(value, null, 2) ?? String(value);
+      let text = value === undefined ? 'undefined' : JSON.stringify(value, null, 2) ?? String(value);
+      // bounded render: a huge result never freezes the console.
+      // value itself is returned whole; only the rendered text caps,
+      // labeled with the full size.
+      const maxChars = 8000;
+      if (text.length > maxChars) {
+        text = `${text.slice(0, maxChars)}\n… render truncated: ${text.length} chars total, showing ${maxChars}; narrow the query (trace takes {limit, cursor})`;
+      }
       output.push(`> ${code}`, text);
       session.record('console-eval', { code });
       return { ok: true, value, text };
@@ -23823,6 +23935,8 @@ function formatTraceEvent(event) {
   if (event.label) parts.push(event.label);
   if (event.message) parts.push(event.message);
   if (event.code) parts.push(event.code);
+  if (event.type === 'input' && event.repeat > 1) parts.push(`held ×${event.repeat} frame ${event.frame}`);
+  if (event.detail && event.type.startsWith('trace-')) parts.push(event.detail);
   return parts.join(' · ');
 }
 
@@ -23893,7 +24007,7 @@ function consolePanels(session, { traceLimit = 50, stateHash = null } = {}) {
       detail: `${event.mutator.type} → named binding, every quantum`,
       snippet: `machine.promotePoke(${event.id})`,
     }));
-  const trace = session.trace().slice(-traceLimit).reverse()
+  const trace = session.trace({ limit: traceLimit, latest: true }).reverse()
     .map((event) => ({
       label: formatTraceEvent(event),
       detail: `${event.source} · ${event.type} · tap chip loads trace filter`,

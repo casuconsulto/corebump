@@ -136,7 +136,14 @@ test('replay: recorded session replays bit-exact from rom + input stream alone',
   });
   const session = runtime.exportSession();
   assert.equal(session.header.romHash.length, 64);
-  assert.equal(session.events.length, FIXTURE_INPUT_SCRIPT.length + 1);
+  // input runs coalesce: far fewer events than quanta, repeats sum
+  // to the full script length.
+  assert.ok(session.events.length < FIXTURE_INPUT_SCRIPT.length);
+  assert.equal(
+    session.events.filter((e) => e.type === 'input')
+      .reduce((sum, e) => sum + (e.repeat ?? 1), 0),
+    FIXTURE_INPUT_SCRIPT.length,
+  );
 
   const replay = Runtime.replay({
     rom: FIXTURE_ROM_BYTES,

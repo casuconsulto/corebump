@@ -19,6 +19,7 @@
 
 import { bytesToHex, hexToBytes, sha256Hex } from './hash.js';
 import { encodeInputFrame } from './input.js';
+import { sliceEventLog } from './runtime.js';
 
 export const NETPLAY_PROTOCOL_VERSION = 1;
 const INPUT_WINDOW = 8;
@@ -239,6 +240,11 @@ export class NetplaySession {
     this.snapshots.set(quantum, {
       snapshot: this.runtime.snapshot(),
       eventLogLength: this.runtime.eventLog.length,
+      // coalesced input run at the tail may grow in place; rollback
+      // must restore its repeat count, not only the log length.
+      eventLogTail: this.runtime.eventLog.length
+        ? JSON.parse(JSON.stringify(this.runtime.eventLog[this.runtime.eventLog.length - 1]))
+        : null,
     });
     for (const action of this.mutatorsByQuantum.get(quantum) ?? []) {
       this.runtime.applyMutator(action);
@@ -265,6 +271,9 @@ export class NetplaySession {
     this.stats.resimulatedQuanta += target - quantum;
     this.runtime.restore(entry.snapshot);
     this.runtime.eventLog.length = entry.eventLogLength;
+    if (entry.eventLogLength > 0 && entry.eventLogTail) {
+      this.runtime.eventLog[entry.eventLogLength - 1] = JSON.parse(JSON.stringify(entry.eventLogTail));
+    }
     for (let q = quantum; q < target; q += 1) this.stepQuantum(q);
   }
 
@@ -372,10 +381,7 @@ export class NetplaySession {
     if (this.state === 'desync') return;
     this.state = 'desync';
     const confirmed = Math.min(this.confirmedQuantum(), quantum);
-    const events = [];
-    for (const event of this.runtime.eventLog) {
-      if (event.quantum <= confirmed) events.push(JSON.parse(JSON.stringify(event)));
-    }
+    const events = sliceEventLog(this.runtime.eventLog, 0, confirmed + 1);
     this.desyncArtifact = {
       kind: 'corebump-desync-artifact',
       reason,

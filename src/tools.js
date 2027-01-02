@@ -26,7 +26,7 @@
 // are checkpoints, never the record.
 
 import { readAtlasEntryLive, resolveStateSchemaPath } from './atlas.js';
-import { Runtime } from './runtime.js';
+import { Runtime, inputRepeat, sliceEventLog } from './runtime.js';
 
 export const TOOLS_API_VERSION = 1;
 
@@ -580,7 +580,7 @@ export class ToolSession {
       kind: 'corebump.trace-segment', version: 1,
       romHash: this.runtime.romHash, coreId: this.runtime.assembly.coreId,
       fromQuantum: this.horizonQuantum, toQuantum: horizon,
-      events: this.runtime.eventLog.filter((e) => e.quantum < horizon),
+      events: sliceEventLog(this.runtime.eventLog, 0, horizon),
       toolEvents: this.toolEvents.filter((e) => e.quantum < horizon),
       checkpoints: quanta.filter((q) => q < horizon)
         .map((q) => ({ quantum: q, snapshot: this.checkpoints.get(q) })),
@@ -592,7 +592,7 @@ export class ToolSession {
         .then(() => this.traceArchive.put(segment))
         .catch((error) => { this.archiveError = String(error?.message ?? error); });
     }
-    this.runtime.eventLog = this.runtime.eventLog.filter((e) => e.quantum >= horizon);
+    this.runtime.eventLog = sliceEventLog(this.runtime.eventLog, horizon);
     this.toolEvents = this.toolEvents.filter((e) => e.quantum >= horizon);
     for (const q of quanta) if (q < horizon) this.checkpoints.delete(q);
     this.horizonQuantum = horizon;
@@ -737,13 +737,19 @@ export class ToolSession {
   // truth; tool events are the overlay. filter: { types, fromQuantum,
   // toQuantum, source: 'runtime'|'tool'|'all' }
   trace(filter = {}) {
-    const runtimeEvents = this.runtime.eventLog.map((event) => ({ source: 'runtime', ...event }));
+    const runtimeEvents = sliceEventLog(
+      this.runtime.eventLog,
+      filter.fromQuantum ?? 0,
+      filter.toQuantum === undefined ? Infinity : filter.toQuantum + 1,
+    ).map((event) => ({ source: 'runtime', ...event }));
     const toolEvents = this.toolEvents.map((event) => ({ source: 'tool', ...event }));
     let events = filter.source === 'runtime' ? runtimeEvents
       : filter.source === 'tool' ? toolEvents
         : [...runtimeEvents, ...toolEvents];
     if (filter.types) events = events.filter((event) => filter.types.includes(event.type));
-    if (filter.fromQuantum !== undefined) events = events.filter((e) => e.quantum >= filter.fromQuantum);
+    if (filter.fromQuantum !== undefined) {
+      events = events.filter((e) => e.quantum + (e.type === 'input' ? inputRepeat(e) - 1 : 0) >= filter.fromQuantum);
+    }
     if (filter.toQuantum !== undefined) events = events.filter((e) => e.quantum <= filter.toQuantum);
     if (this.horizonQuantum > 0 && filter.source !== 'runtime'
       && (!filter.types || filter.types.includes('trace-horizon'))) {
@@ -752,16 +758,47 @@ export class ToolSession {
         detail: `older trace rotated to ${this.traceArchive?.kind ?? 'pruned (no archive)'}; rewind horizon q${this.horizonQuantum}`,
       });
     }
-    return events.sort((a, b) => a.quantum - b.quantum);
+    events = events
+      .map((event, index) => ({ event, index }))
+      .sort((a, b) => (a.event.quantum - b.event.quantum) || (a.index - b.index))
+      .map(({ event }) => event);
+    // bounded by default: a trace query never returns (or renders)
+    // the whole log. page with {limit, cursor}; {latest:true} takes
+    // the newest window. truncation is a labeled marker row with
+    // total/shown/nextCursor, never silent omission.
+    const limit = filter.limit === undefined ? 200 : filter.limit;
+    if (!Number.isInteger(limit) || limit < 1) {
+      throw toolError('bad-trace-limit', `trace limit must be a positive integer, got ${filter.limit}`);
+    }
+    const total = events.length;
+    const cursor = filter.cursor === undefined
+      ? (filter.latest ? Math.max(0, total - limit) : 0)
+      : filter.cursor;
+    if (!Number.isInteger(cursor) || cursor < 0) {
+      throw toolError('bad-trace-cursor', `trace cursor must be a non-negative integer, got ${filter.cursor}`);
+    }
+    const page = events.slice(cursor, cursor + limit);
+    if (total > page.length) {
+      const nextCursor = cursor + page.length < total ? cursor + page.length : null;
+      page.push({
+        source: 'tool', type: 'trace-truncated',
+        quantum: page.length ? page[page.length - 1].quantum : cursor,
+        detail: `trace truncated: showing ${page.length} of ${total} events`
+          + (nextCursor !== null ? `; next page machine.trace({ limit: ${limit}, cursor: ${nextCursor} })` : '; earlier events exist, page with cursor'),
+        total, shown: page.length, truncated: true, cursor, nextCursor,
+      });
+    }
+    return page;
   }
 
   replayPrefix(runtime, events, targetQuantum) {
-    for (const event of events) {
-      if (event.quantum >= targetQuantum) break;
-      if (event.type === 'input') runtime.step(Uint8Array.from(
-        event.frame.match(/../g).map((pair) => parseInt(pair, 16)),
-      ));
-      else if (event.type === 'mutator') runtime.applyMutator(event.action);
+    for (const event of sliceEventLog(events, 0, targetQuantum)) {
+      if (event.type === 'input') {
+        const frame = Uint8Array.from(
+          event.frame.match(/../g).map((pair) => parseInt(pair, 16)),
+        );
+        for (let i = 0; i < inputRepeat(event); i += 1) runtime.step(frame);
+      } else if (event.type === 'mutator') runtime.applyMutator(event.action);
       else if (event.type === 'persistent-pickup') runtime.pickupPersistentStorage();
     }
   }
@@ -775,7 +812,7 @@ export class ToolSession {
         throw toolError('unknown-checkpoint', `no checkpoint named: ${target} (have: ${[...this.namedCheckpoints.keys()].join(', ') || 'none'})`);
       }
       this.runtime.restore(entry.snapshot);
-      this.runtime.eventLog = this.runtime.eventLog.filter((event) => event.quantum < entry.quantum);
+      this.runtime.eventLog = sliceEventLog(this.runtime.eventLog, 0, entry.quantum);
       for (const quantum of [...this.checkpoints.keys()]) {
         if (quantum > entry.quantum) this.checkpoints.delete(quantum);
       }
@@ -805,8 +842,8 @@ export class ToolSession {
     }
     const from = checkpointQuanta[0];
     this.runtime.restore(this.checkpoints.get(from));
-    this.runtime.eventLog = events.filter((event) => event.quantum < from);
-    this.replayPrefix(this.runtime, events.filter((event) => event.quantum >= from), targetQuantum);
+    this.runtime.eventLog = sliceEventLog(events, 0, from);
+    this.replayPrefix(this.runtime, sliceEventLog(events, from, targetQuantum), targetQuantum);
     for (const quantum of [...this.checkpoints.keys()]) {
       if (quantum > targetQuantum) this.checkpoints.delete(quantum);
     }
@@ -999,7 +1036,14 @@ export function createDevConsole(session) {
         fn = new Function(...names, `"use strict"; ${code}`);
       }
       const value = fn(...names.map((name) => api[name]));
-      const text = value === undefined ? 'undefined' : JSON.stringify(value, null, 2) ?? String(value);
+      let text = value === undefined ? 'undefined' : JSON.stringify(value, null, 2) ?? String(value);
+      // bounded render: a huge result never freezes the console.
+      // value itself is returned whole; only the rendered text caps,
+      // labeled with the full size.
+      const maxChars = 8000;
+      if (text.length > maxChars) {
+        text = `${text.slice(0, maxChars)}\n… render truncated: ${text.length} chars total, showing ${maxChars}; narrow the query (trace takes {limit, cursor})`;
+      }
       output.push(`> ${code}`, text);
       session.record('console-eval', { code });
       return { ok: true, value, text };

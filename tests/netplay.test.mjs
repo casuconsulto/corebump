@@ -8,7 +8,7 @@ import {
   SpectatorSession,
   createTransportPair,
 } from '../src/netplay.js';
-import { Runtime, defaultRuntimeAssembly } from '../src/runtime.js';
+import { Runtime, defaultRuntimeAssembly, sliceEventLog } from '../src/runtime.js';
 
 function runtimeWithFixture(rom = FIXTURE_ROM_BYTES) {
   const runtime = new Runtime(defaultRuntimeAssembly());
@@ -103,7 +103,7 @@ test('rollback under simulated latency and loss converges to merged-input truth'
   assert.notEqual(ctx.a.state, 'desync');
   assert.notEqual(ctx.b.state, 'desync');
   // offline truth: replay a's confirmed event log from rom alone
-  const events = ctx.a.runtime.eventLog.filter((e) => e.quantum <= confirmed);
+  const events = sliceEventLog(ctx.a.runtime.eventLog, 0, confirmed + 1);
   const replay = Runtime.replay({
     rom: FIXTURE_ROM_BYTES,
     header: ctx.a.runtime.sessionHeader(),

@@ -26,6 +26,39 @@ import { decodeInputFrame, encodeInputFrame } from './input.js';
 
 export const RUNTIME_API_VERSION = 1;
 
+// input events are run-length coalesced: an unchanged frame held for
+// many quanta is one event {type:'input', quantum, frame, repeat},
+// not one event per quantum (oz 2027-01-02: trace({types:['input']})
+// froze on thousands of identical frame "00" rows). press/release
+// edges are exactly the frame changes, so edges are the events.
+// legacy logs without repeat mean repeat 1. replay expands runs, so
+// session truth stays bit-exact.
+export function inputRepeat(event) {
+  return event?.type === 'input' && Number.isInteger(event.repeat) && event.repeat > 0
+    ? event.repeat : 1;
+}
+
+// clipped copy of an event log over [fromQuantum, toQuantum):
+// input runs overlapping the window are split at the edges, other
+// events are kept when their quantum falls inside.
+export function sliceEventLog(events, fromQuantum = 0, toQuantum = Infinity) {
+  const out = [];
+  for (const event of events) {
+    if (event.type === 'input') {
+      const start = event.quantum;
+      const end = start + inputRepeat(event);
+      const clipStart = Math.max(start, fromQuantum);
+      const clipEnd = Math.min(end, toQuantum);
+      if (clipEnd > clipStart) {
+        out.push({ ...event, quantum: clipStart, repeat: clipEnd - clipStart });
+      }
+    } else if (event.quantum >= fromQuantum && event.quantum < toQuantum) {
+      out.push({ ...event });
+    }
+  }
+  return out;
+}
+
 function runtimeError(code, message) {
   const error = new Error(message);
   error.code = code;
@@ -172,8 +205,20 @@ export class Runtime {
     const quantum = this.quantumIndex();
     this.core.setInputs(manifest.port, values);
     const output = this.core.runQuantum();
-    this.eventLog.push({ type: 'input', quantum, frame: bytesToHex(frameBytes) });
+    this.recordInput(quantum, bytesToHex(frameBytes));
     return output;
+  }
+
+  recordInput(quantum, frame) {
+    const last = this.eventLog[this.eventLog.length - 1];
+    if (last?.type === 'input' && last.frame === frame
+      && last.quantum + inputRepeat(last) === quantum) {
+      last.repeat = inputRepeat(last) + 1;
+      return last;
+    }
+    const event = { type: 'input', quantum, frame, repeat: 1 };
+    this.eventLog.push(event);
+    return event;
   }
 
   // cooperative quantum halves for sessions that interleave two
@@ -205,7 +250,7 @@ export class Runtime {
   }
 
   completeQuantum(begun, output) {
-    this.eventLog.push({ type: 'input', quantum: begun.quantum, frame: begun.frame });
+    this.recordInput(begun.quantum, begun.frame);
     return output;
   }
 
@@ -296,7 +341,16 @@ export class Runtime {
     if (!Array.isArray(events)) {
       throw runtimeError('bad-session', 'event log must be an array');
     }
-    this.eventLog = events.map((event) => JSON.parse(JSON.stringify(event)));
+    this.eventLog = [];
+    for (const raw of events) {
+      const event = JSON.parse(JSON.stringify(raw));
+      if (event.type === 'input') {
+        const repeat = inputRepeat(event);
+        for (let i = 0; i < repeat; i += 1) this.recordInput(event.quantum + i, event.frame);
+      } else {
+        this.eventLog.push(event);
+      }
+    }
     this.traceBase = traceBase ? JSON.parse(JSON.stringify(traceBase)) : null;
   }
 
@@ -339,8 +393,17 @@ export class Runtime {
         );
       }
       if (event.type === 'input') {
-        runtime.step(hexToBytes(event.frame));
-        hashes.push(runtime.stateHash());
+        const repeat = inputRepeat(event);
+        for (let i = 0; i < repeat; i += 1) {
+          if (runtime.quantumIndex() !== event.quantum + i) {
+            throw runtimeError(
+              'replay-rejected',
+              `input run quantum ${event.quantum + i} does not match replay quantum ${runtime.quantumIndex()}`,
+            );
+          }
+          runtime.step(hexToBytes(event.frame));
+          hashes.push(runtime.stateHash());
+        }
       } else if (event.type === 'mutator') {
         runtime.applyMutator(event.action);
       } else if (event.type === 'persistent-pickup') {
