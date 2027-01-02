@@ -260,3 +260,20 @@ test('entry endpoint + rom by hash12 id', async () => {
     server.close();
   }
 });
+
+test('unreadable deposit dir named in stats, rest of shelf still scans', async () => {
+  const { dir, gb } = fixtureDir();
+  mkdirSync(join(dir, 'locked'));
+  writeFileSync(join(dir, 'locked', 'hidden.gb'), gb);
+  const { chmodSync } = await import('node:fs');
+  chmodSync(join(dir, 'locked'), 0o000);
+  try {
+    const result = await scanServerLibrary(dir);
+    if (process.getuid?.() !== 0) {
+      assert.ok(result.stats.unreadableDirs.some((d) => d.startsWith('locked')), 'named');
+    }
+    assert.ok(result.entries.some((e) => e.hash === sha256Hex(gb)), 'readable roms cataloged');
+  } finally {
+    chmodSync(join(dir, 'locked'), 0o755);
+  }
+});

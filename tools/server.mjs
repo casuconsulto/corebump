@@ -78,7 +78,18 @@ function sha256(bytes) {
 // skipped whole), non-rom/zip names never stat'ed or read.
 async function walkCandidates(dir, descriptors, prefix = '', stats) {
   const out = [];
-  const names = (await readdir(dir)).sort();
+  let names;
+  try {
+    names = (await readdir(dir)).sort();
+  } catch (error) {
+    // unreadable deposit subdir (perms) must not sink the whole
+    // catalog: named in stats, rest of the shelf still scans.
+    // the shelf root itself failing still fails the scan, so
+    // last-known-good is never replaced by an empty catalog.
+    if (!prefix) throw error;
+    stats.unreadableDirs.push(`${prefix}: ${error.code ?? error.message}`);
+    return out;
+  }
   for (const name of names) {
     const full = join(dir, name);
     const rel = prefix ? `${prefix}/${name}` : name;
@@ -157,7 +168,7 @@ async function indexFile(file, descriptors, extensions) {
 // files are reused unread; the returned cache replaces it.
 export async function scanServerLibrary(libraryDir, descriptors = CORE_REGISTRY, cache = new Map()) {
   const extensions = descriptors.flatMap((d) => d.mediaExtensions);
-  const stats = { filesSeen: 0, filesRead: 0, filesReused: 0, filesRemoved: 0, dirsSkipped: 0 };
+  const stats = { filesSeen: 0, filesRead: 0, filesReused: 0, filesRemoved: 0, dirsSkipped: 0, unreadableDirs: [] };
   const files = await walkCandidates(libraryDir, descriptors, '', stats);
   const nextCache = new Map();
   const byHash = new Map();
