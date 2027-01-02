@@ -30657,6 +30657,15 @@ function createShell(root, options = {}) {
   // cockpit toggleable overlay, per-game skin saved-default only,
   // transparent touch overlay, configurable positions.
   let playPrefs = loadPlayPrefs(storage);
+  // speed/keyboard (oz 2027-01-01): rate session-only resets to 1
+  // on load; mappings + audio mode persist.
+  let speedInputPrefs = loadSpeedInputPrefs(storage);
+  const speedSession = createSpeedSession({ audioMode: speedInputPrefs.audioMode });
+  const currentKeyboard = () => effectiveKeyboard({
+    descriptorKeyboard: descriptor.controls.keyboard,
+    prefs: speedInputPrefs,
+    systemId: descriptor.id,
+  });
   const touchOverlayVisible = () => resolveTouchOverlayVisible({
     prefs: playPrefs,
     coarsePointer: Boolean(window.matchMedia?.('(pointer: coarse)')?.matches),
@@ -30787,13 +30796,24 @@ function createShell(root, options = {}) {
   let zipCandidates = [];
   const pauseButton = shellElement('button', null, 'pause');
   const stepButton = shellElement('button', null, 'step one quantum');
+  const rewindButton = shellElement('button', null, '⏪ rewind 60q');
+  const speedPicker = shellElement('select', 'corebump-speed-picker');
+  speedPicker.setAttribute('aria-label', 'speed rate (session only, resets to 1x on load)');
+  for (const rate of SPEED_RATES) {
+    const option = shellElement('option', null, `${rate}× speed`);
+    option.value = String(rate);
+    if (rate === 1) option.selected = true;
+    speedPicker.append(option);
+  }
+  const holdFastForwardButton = shellElement('button', null, '⏩ hold fast-forward');
+  const toggleFastForwardButton = shellElement('button', null, '⏩ fast-forward toggle');
   const saveButton = shellElement('button', null, 'save to local storage');
   const resumeButton = shellElement('button', null, 'resume saved session');
   const clearButton = shellElement('button', null, 'clear saved session');
   const analyzeButton = shellElement('button', null, 'analyze loaded rom');
   const consoleDrawerButton = shellElement('button', null, 'console drawer');
   consoleDrawerButton.setAttribute('aria-expanded', 'false');
-  controls.append(fileInput, fixturePicker, fixtureButton, zipPicker, zipButton, pauseButton, stepButton, saveButton, resumeButton, clearButton, analyzeButton, consoleDrawerButton);
+  controls.append(fileInput, fixturePicker, fixtureButton, zipPicker, zipButton, pauseButton, stepButton, rewindButton, speedPicker, holdFastForwardButton, toggleFastForwardButton, saveButton, resumeButton, clearButton, analyzeButton, consoleDrawerButton);
 
   // library panel (oz steering 2027-01-01): point corebump at a
   // local directory to fill the library; all three mockup views
@@ -31163,7 +31183,110 @@ function createShell(root, options = {}) {
   hiddenConsoleHost.style.display = 'none';
   hiddenConsoleHost.append(consolePanel);
 
-  playView.append(playBar, focusBadge, stage, status, controls, libraryPanel, keyboardHint, accuracyPanel, assemblyPanel);
+  // settings: keyboard remapping + audio at speed. scope global
+  // or this system; override inherits unset actions from global.
+  const settingsPanel = shellElement('section', 'corebump-panel corebump-settings');
+  settingsPanel.append(shellElement('h2', null, '⚙ settings — keyboard + speed'));
+  const settingsControls = shellElement('div', 'corebump-controls');
+  const remapScopePicker = shellElement('select', 'corebump-remap-scope');
+  for (const [value, label] of [['global', 'global bindings'], ['system', 'this system only']]) {
+    const option = shellElement('option', null, label);
+    option.value = value;
+    remapScopePicker.append(option);
+  }
+  const audioModePicker = shellElement('select', 'corebump-audio-mode');
+  audioModePicker.setAttribute('aria-label', 'audio at speed mode');
+  for (const mode of AUDIO_AT_SPEED_MODES) {
+    const option = shellElement('option', null, `audio at speed: ${mode}${mode === 'pitch' ? ' (default, slow-motion stretches)' : ''}`);
+    option.value = mode;
+    if (mode === speedSession.audioMode) option.selected = true;
+    audioModePicker.append(option);
+  }
+  const resetBindingsButton = shellElement('button', null, 'reset bindings for scope');
+  settingsControls.append(remapScopePicker, audioModePicker, resetBindingsButton);
+  const settingsNote = shellElement('p', 'corebump-hint',
+    'speed rate is session-only and resets to 1× on load. remap uses physical key positions; devtools keys (backquote, F8, F10, escape) stay reserved. gamepad remapping waits until it can be confirmed with hardware.');
+  const bindingList = shellElement('ul', 'corebump-binding-list');
+  settingsPanel.append(settingsControls, settingsNote, bindingList);
+  let captureBindingAction = null;
+  let pendingConflict = null;
+  function renderBindings() {
+    bindingList.textContent = '';
+    const scope = remapScopePicker.value;
+    for (const row of bindingRows({
+      descriptorKeyboard: descriptor.controls.keyboard,
+      prefs: speedInputPrefs, systemId: descriptor.id, scope,
+    })) {
+      const item = shellElement('li');
+      const label = shellElement('span', null,
+        `${row.action}: ${row.codes.join(' / ') || 'unbound'}${row.inherited ? ' (inherited)' : ''} `);
+      const button = shellElement('button', null,
+        captureBindingAction === row.action ? 'press a key…' : 'remap');
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        captureBindingAction = row.action;
+        pendingConflict = null;
+        renderBindings();
+      });
+      item.append(label, button);
+      if (pendingConflict?.action === row.action) {
+        const warn = shellElement('span', null,
+          ` ⚠ ${pendingConflict.code} is bound to ${pendingConflict.conflict}. `);
+        const swapButton = shellElement('button', null, 'swap');
+        swapButton.type = 'button';
+        swapButton.addEventListener('click', () => applyBinding(row.action, pendingConflict.code, 'swap'));
+        const clearButton = shellElement('button', null, 'clear other');
+        clearButton.type = 'button';
+        clearButton.addEventListener('click', () => applyBinding(row.action, pendingConflict.code, 'clear'));
+        item.append(warn, swapButton, clearButton);
+      }
+      bindingList.append(item);
+    }
+  }
+  function applyBinding(action, code, resolution = null) {
+    const result = assignBinding({
+      prefs: speedInputPrefs, scope: remapScopePicker.value,
+      systemId: descriptor.id, action, code,
+      descriptorKeyboard: descriptor.controls.keyboard, resolution,
+    });
+    if (!result.ok && result.conflict) {
+      pendingConflict = { action, code, conflict: result.conflict };
+      setStatus(`key conflict: ${result.reason}`);
+      renderBindings();
+      return;
+    }
+    if (!result.ok) {
+      setStatus(`remap refused: ${result.reason}`);
+      captureBindingAction = null;
+      renderBindings();
+      return;
+    }
+    speedInputPrefs = result.prefs;
+    saveSpeedInputPrefs(storage, speedInputPrefs);
+    captureBindingAction = null;
+    pendingConflict = null;
+    keyboardPressed.clear();
+    setStatus(`bound ${action} to ${code} (${remapScopePicker.value === 'system' ? descriptor.system : 'global'}).`);
+    renderBindings();
+  }
+  remapScopePicker.addEventListener('change', renderBindings);
+  resetBindingsButton.addEventListener('click', () => {
+    speedInputPrefs = resetBindings({
+      prefs: speedInputPrefs, scope: remapScopePicker.value, systemId: descriptor.id,
+    });
+    saveSpeedInputPrefs(storage, speedInputPrefs);
+    keyboardPressed.clear();
+    setStatus(`bindings reset for ${remapScopePicker.value === 'system' ? descriptor.system : 'global'} scope.`);
+    renderBindings();
+  });
+  audioModePicker.addEventListener('change', () => {
+    speedSession.audioMode = audioModePicker.value;
+    speedInputPrefs = { ...speedInputPrefs, audioMode: audioModePicker.value };
+    saveSpeedInputPrefs(storage, speedInputPrefs);
+    nextAudioTime = 0;
+    setStatus(`audio at speed: ${audioModePicker.value}${audioModePicker.value === 'pitch' ? ' (slow-motion stretches)' : ''}.`);
+  });
+  playView.append(playBar, focusBadge, stage, status, controls, settingsPanel, libraryPanel, keyboardHint, accuracyPanel, assemblyPanel);
   root.append(title, subtitle, tabBar, playView, consoleView, hiddenConsoleHost);
 
   let undockedWindow = null;
@@ -31811,6 +31934,7 @@ function createShell(root, options = {}) {
     const accuracy = declaration().accuracy;
     subtitle.textContent = `${descriptor.system} core, accuracy tier: ${accuracy.derivedTier} (weakest area wins; per-area labels below). cores in this bundle: ${CORE_REGISTRY.map((entry) => `${entry.system} (${entry.declaration().accuracy.derivedTier})`).join(', ')}.`;
     keyboardHint.textContent = descriptor.controls.hint;
+    renderBindings();
     rebuildAccuracyPanel();
     rebuildTouchGrid();
     render(blankFrame());
@@ -31928,6 +32052,11 @@ function createShell(root, options = {}) {
 
   function playAudio(frame) {
     if (!audioContext || !frame.audio?.samples?.length) return;
+    const speedPlan = audioAtSpeedPlan({
+      mode: speedSession.audioMode,
+      rate: effectiveRate(speedSession),
+      quantumIndex: runtime?.quantumIndex?.() ?? 0,
+    });
     if (audioContext.state === 'suspended') {
       audioContext.resume?.();
       return;
@@ -31963,16 +32092,18 @@ function createShell(root, options = {}) {
         data[index] = convert(sample);
       }
     }
-    if (!nonzero) {
-      // silent quantum: advance the timeline, schedule nothing.
-      nextAudioTime += duration;
+    if (!nonzero || !speedPlan.play) {
+      // silent or dropped/muted-at-speed quantum: advance the
+      // wall-clock timeline, schedule nothing.
+      nextAudioTime += duration * speedPlan.advanceFactor;
       return;
     }
     const source = audioContext.createBufferSource();
     source.buffer = buffer;
+    source.playbackRate.value = speedPlan.playbackRate;
     source.connect(audioContext.destination);
     source.start(nextAudioTime);
-    nextAudioTime += duration;
+    nextAudioTime += duration * speedPlan.advanceFactor;
   }
 
   function currentInputValues() {
@@ -32747,7 +32878,7 @@ function createShell(root, options = {}) {
     stepOnce();
     updateCockpit(true);
   });
-  cockpitRewindButton.addEventListener('click', () => {
+  function rewindSixty() {
     if (!toolSession) return;
     const plan = rewindResumePlan({ wasRunning: running && !toolSession.paused });
     try {
@@ -32769,6 +32900,44 @@ function createShell(root, options = {}) {
       setStatus(`rewind refused: ${error.message}`);
     }
     updateCockpit(true);
+  }
+  cockpitRewindButton.addEventListener('click', rewindSixty);
+  rewindButton.addEventListener('click', rewindSixty);
+  // speed controls: session-only rate, netplay agreement guard.
+  function setSpeedRate(requested) {
+    const plan = speedChangePlan({
+      requestedRate: requested,
+      netplayActive: Boolean(currentRoomCode),
+    });
+    if (!plan.allowed) {
+      setStatus(`speed refused: ${plan.reason}.`);
+      speedPicker.value = String(speedSession.rate);
+      return false;
+    }
+    speedSession.rate = plan.rate;
+    speedPicker.value = String(plan.rate);
+    accumulator = 0;
+    lastTimestamp = null;
+    nextAudioTime = 0;
+    setStatus(`speed ${plan.rate}× (session only; resets to 1× on load). audio: ${speedSession.audioMode}.`);
+    return true;
+  }
+  speedPicker.addEventListener('change', () => setSpeedRate(Number(speedPicker.value)));
+  holdFastForwardButton.addEventListener('pointerdown', () => {
+    if (currentRoomCode) { setStatus('speed refused: netplay speed follows session agreement; local rate change refused.'); return; }
+    speedSession.holdFastForward = true;
+    nextAudioTime = 0;
+  });
+  const releaseHold = () => { speedSession.holdFastForward = false; nextAudioTime = 0; };
+  holdFastForwardButton.addEventListener('pointerup', releaseHold);
+  holdFastForwardButton.addEventListener('pointerleave', releaseHold);
+  toggleFastForwardButton.addEventListener('click', () => {
+    if (currentRoomCode) { setStatus('speed refused: netplay speed follows session agreement; local rate change refused.'); return; }
+    speedSession.toggleFastForward = !speedSession.toggleFastForward;
+    toggleFastForwardButton.textContent = speedSession.toggleFastForward
+      ? '[⏩ fast-forward toggle]' : '⏩ fast-forward toggle';
+    nextAudioTime = 0;
+    setStatus(`fast-forward ${speedSession.toggleFastForward ? 'on (4×)' : 'off'}.`);
   });
   cockpitStateButton.addEventListener('click', () => {
     if (!runtime) return;
@@ -32873,13 +33042,18 @@ function createShell(root, options = {}) {
     downloadText('corebump-log-file.json', JSON.stringify(fileLogEntries, null, 2));
   });
   const gameKeys = createGameKeyHandler({
-    getKeyboard: () => descriptor.controls.keyboard,
+    getKeyboard: () => currentKeyboard(),
     isSessionLoaded: () => runtime !== null,
     isStageFocused: () => stage.dataset.keyboardFocus === 'focused',
     pressed: keyboardPressed,
     onPress: ensureAudio,
   });
   window.addEventListener('keydown', (event) => {
+    if (captureBindingAction) {
+      event.preventDefault();
+      applyBinding(captureBindingAction, event.code);
+      return;
+    }
     if (event.target === consoleInput || isTextEntryTarget(event.target)) return;
     if (event.code === 'Backquote' && event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
@@ -32938,14 +33112,14 @@ function createShell(root, options = {}) {
       return;
     }
     if (lastTimestamp === null) lastTimestamp = timestamp;
-    accumulator += Math.min(timestamp - lastTimestamp, 250);
+    accumulator += Math.min(timestamp - lastTimestamp, 250) * effectiveRate(speedSession);
     lastTimestamp = timestamp;
     if (coreShouldRun({ running, documentHidden: backgroundGate.backgrounded }) && runtime) {
       const frameStart = performance.now();
       cockpitFps = timestamp > 0 && animationFrame.last ? 1000 / Math.max(1, timestamp - animationFrame.last) : cockpitFps;
       animationFrame.last = timestamp;
       const quantumMs = 1000 / declaration().quantum.hz;
-      const plan = planQuanta({ accumulatorMs: accumulator, quantumMs });
+      const plan = planQuanta({ accumulatorMs: accumulator, quantumMs, maxQuanta: maxQuantaForRate(effectiveRate(speedSession)) });
       const quanta = plan.run;
       accumulator = plan.remainderMs;
       const deadline = performance.now() + 12;
