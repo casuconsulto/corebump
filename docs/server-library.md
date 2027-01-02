@@ -34,12 +34,31 @@ refusal, refused entries keep the preferred core's named reason),
 hashes them, and serves:
 
 - `GET /` — the offline bundle, if built
-- `GET /api/library/catalog` — hash-keyed catalog: name, paths,
-  core, system, size, ready/refused with reason named. zip
-  entries enumerated, path names the archive. duplicates
-  collapse by hash with all paths listed.
-- `GET /api/library/rom/<sha256>` — bytes for a cataloged,
+- `GET /api/library/catalog` — catalog read from sqlite: unique
+  id (hash12), hash, name, paths, core, system, size,
+  ready/refused with reason named, metadata. zip entries
+  enumerated, path names the archive. duplicates collapse by
+  hash with all paths listed.
+- `GET /api/library/entry/<id>` — one entry by id (hash12),
+  hash prefix, or full hash; 404 named when absent.
+- `GET /api/library/rom/<id-or-sha256>` — bytes for a cataloged,
   non-refused entry. anything else 404s.
+
+## sqlite index + rom urls
+
+oz, 2027-01-01: the library index is a sqlite database the
+scanner builds from the shelf; every rom gets a unique id a la
+trackist and `/play/<hash12>` autoloads it (refresh reloads the
+same rom; legacy `/play/<slug>-<hash12>` urls still resolve and
+canonicalize to hash12). scanner writes id/hash/paths/system/
+core/refused/metadata (`tools/library-db.mjs`, node:sqlite, no
+dependency); catalog and rom lookup read the db. db defaults to
+`<library-dir>/.corebump-library.db`, relocatable with
+`COREBUMP_LIBRARY_DB` / `--library-db`. the incremental scan
+cache persists in the db, so a restart serves last-known-good
+immediately and reuses unchanged files unread. a read-only shelf
+falls back to an in-memory index, named in the catalog payload
+(`dbError`), never silent.
 
 clicking a ▣ server entry in the shell library fetches its bytes
 into the client core. cores run client-side as always; the

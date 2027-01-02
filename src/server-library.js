@@ -31,6 +31,7 @@ export function normalizeServerCatalog(payload) {
       throw new Error(`server-library-catalog-malformed: bad hash for ${entry.name ?? '?'}`);
     }
     return {
+      id: entry.id ?? entry.hash.slice(0, 12),
       hash: entry.hash,
       name: String(entry.name),
       paths: [...(entry.paths ?? [entry.name])],

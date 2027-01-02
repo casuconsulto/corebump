@@ -519,15 +519,15 @@ export function createShell(root, options = {}) {
   let quantaSinceRender = 0;
   let lastRenderAt = 0;
   const backgroundGate = createBackgroundGate();
-  // rom urls (oz 2027-01-01): load navigates /play/<slug-hash12>,
+  // rom urls (oz 2027-01-01): load navigates /play/<hash12>,
   // paste/refresh autoloads. injectable for tests.
   const navLocation = options.location ?? globalThis.location ?? null;
   const navHistory = options.history ?? globalThis.history ?? null;
   let suppressRomUrlPush = false;
-  function pushRomUrl(name, hash) {
+  function pushRomUrl(hash) {
     if (suppressRomUrlPush || !navLocation || !navHistory?.pushState) return;
     if (!/^https?:$/.test(navLocation.protocol ?? '')) return;
-    const path = romPlayPath(name, hash);
+    const path = romPlayPath(hash);
     if (navLocation.pathname === path) return;
     navHistory.pushState({ romUrl: path }, '', path + (navLocation.search ?? ''));
   }
@@ -1582,7 +1582,7 @@ export function createShell(root, options = {}) {
     const persistentNote = result.persistentBytesLength
       ? ` cartridge ram ${result.persistentBytesLength} bytes${result.cartridge.battery ? ' with battery' : ''}; persistent bytes are shell-owned.`
       : '';
-    pushRomUrl(romName, result.romHash);
+    pushRomUrl(result.romHash);
     setStatus(`loaded ${romName}${titleNote} on the ${nextDescriptor.system} core (${result.romSize} bytes, rom hash ${result.romHash.slice(0, 12)}…).${persistentNote} playing.`);
     return result;
   }
@@ -1888,6 +1888,10 @@ export function createShell(root, options = {}) {
         pendingRomUrl = null;
       }
       return;
+    }
+    const canonicalPath = romPlayPath(entry.hash);
+    if (navLocation && navLocation.pathname !== canonicalPath && navHistory?.replaceState) {
+      navHistory.replaceState({ romUrl: canonicalPath }, '', canonicalPath + (navLocation.search ?? ''));
     }
     pendingRomUrl = null;
     suppressRomUrlPush = true;

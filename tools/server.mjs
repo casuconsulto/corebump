@@ -23,6 +23,13 @@
 // a periodic fallback rescan (COREBUMP_LIBRARY_REFRESH_MS,
 // default 60s) covers watch events the os drops.
 //
+// the index lives in sqlite (tools/library-db.mjs): scanner
+// writes id/hash/paths/system/core/refused/metadata, catalog and
+// rom lookup read the db, restart serves last-known-good from db
+// and reuses the persisted incremental cache. db defaults to
+// <library-dir>/.corebump-library.db; COREBUMP_LIBRARY_DB /
+// --library-db relocates it.
+//
 // run: COREBUMP_LIBRARY_DIR=/path/to/roms node tools/server.mjs
 //      node tools/server.mjs --library-dir /path/to/roms --port 8787
 
@@ -35,6 +42,10 @@ import { fileURLToPath } from 'node:url';
 import { CORE_REGISTRY, routeCoreForMedia } from '../src/cores.js';
 import { descriptorForLibraryName } from '../src/dir-library.js';
 import { ingestZip, looksLikeZip } from '../src/zip-ingest.js';
+import {
+  LIBRARY_DB_FILENAME, applyScanToDb, cacheFromDb, entryFromDb,
+  locationFromDb, openLibraryDb, readCatalogFromDb,
+} from './library-db.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 export const SKIPPED_LIBRARY_DIRS = new Set(['.git', '.hg', '.svn']);
@@ -43,14 +54,20 @@ export const DEFAULT_WATCH_DEBOUNCE_MS = 300;
 
 export function serverLibraryConfig(env = process.env, argv = []) {
   let libraryDir = env.COREBUMP_LIBRARY_DIR || null;
+  let libraryDb = env.COREBUMP_LIBRARY_DB || null;
   let port = Number(env.COREBUMP_PORT || 8787);
   let refreshMs = Number(env.COREBUMP_LIBRARY_REFRESH_MS || DEFAULT_REFRESH_MS);
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--library-dir') libraryDir = argv[++i] ?? null;
+    if (argv[i] === '--library-db') libraryDb = argv[++i] ?? null;
     if (argv[i] === '--port') port = Number(argv[++i]);
     if (argv[i] === '--refresh-ms') refreshMs = Number(argv[++i]);
   }
-  return { libraryDir: libraryDir ? resolve(libraryDir) : null, port, refreshMs };
+  return {
+    libraryDir: libraryDir ? resolve(libraryDir) : null,
+    libraryDb: libraryDb ? resolve(libraryDb) : null,
+    port, refreshMs,
+  };
 }
 
 function sha256(bytes) {
@@ -212,8 +229,12 @@ export class ServerLibraryCatalog {
     refreshMs = DEFAULT_REFRESH_MS,
     watchDebounceMs = DEFAULT_WATCH_DEBOUNCE_MS,
     watchImpl = watch,
+    dbPath = null,
   } = {}) {
     this.libraryDir = libraryDir;
+    this.dbPath = dbPath ?? (libraryDir ? join(libraryDir, LIBRARY_DB_FILENAME) : null);
+    this.db = null;
+    this.dbError = null;
     this.descriptors = descriptors;
     this.refreshMs = refreshMs;
     this.watchDebounceMs = watchDebounceMs;
@@ -229,10 +250,22 @@ export class ServerLibraryCatalog {
 
   start() {
     if (!this.libraryDir) return;
+    try {
+      this.db = openLibraryDb(this.dbPath);
+      // last-known-good + incremental cache survive restart via db
+      this.cache = cacheFromDb(this.db);
+      const fromDb = readCatalogFromDb(this.db);
+      if (fromDb.scannedAt) this.result = fromDb;
+    } catch (error) {
+      // read-only shelf etc: in-memory db, named, catalog still works
+      this.dbError = `library db unavailable at ${this.dbPath} (${error.message}); in-memory index`;
+      this.db = openLibraryDb(':memory:');
+    }
     this.refresh();
     try {
       this.watcher = this.watchImpl(this.libraryDir, { recursive: true }, (_event, filename) => {
         if (filename && String(filename).split(/[\\/]/).some((part) => SKIPPED_LIBRARY_DIRS.has(part))) return;
+        if (filename && String(filename).includes(LIBRARY_DB_FILENAME)) return; // our own db writes
         this.scheduleRefresh();
       });
       this.watcher.on?.('error', (error) => { this.refreshError = `watch: ${error.message}`; });
@@ -261,9 +294,10 @@ export class ServerLibraryCatalog {
     }
     this.scanning = (async () => {
       try {
-        const result = await scanServerLibrary(this.libraryDir, this.descriptors, this.cache);
-        this.result = result;
-        this.cache = result.cache;
+        const scanned = await scanServerLibrary(this.libraryDir, this.descriptors, this.cache);
+        applyScanToDb(this.db, scanned);
+        this.result = readCatalogFromDb(this.db); // catalog reads db
+        this.cache = scanned.cache;
         this.refreshError = null;
       } catch (error) {
         this.refreshError = error.message; // last-known-good stays served
@@ -278,7 +312,7 @@ export class ServerLibraryCatalog {
 
   snapshot() {
     if (!this.libraryDir) {
-      return { configured: false, entries: [], refused: [], scannedAt: null, scanning: false, refreshError: null };
+      return { configured: false, entries: [], refused: [], scannedAt: null, scanning: false, refreshError: null, dbPath: null, dbError: null };
     }
     return {
       configured: true,
@@ -288,18 +322,23 @@ export class ServerLibraryCatalog {
       scanning: this.scanning !== null || this.debounceTimer !== null,
       refreshError: this.refreshError,
       stats: this.result?.stats ?? null,
+      dbPath: this.dbPath,
+      dbError: this.dbError,
     };
   }
 
   locationFor(hash) {
-    return this.result?.locationsByHash.get(hash) ?? null;
+    return this.db ? locationFromDb(this.db, hash) : null;
   }
 
-  entryFor(hash) {
-    return this.result?.entries.find((e) => e.hash === hash) ?? null;
+  // lookup by unique id (hash12), hash prefix, or full hash
+  entryFor(idOrHash) {
+    return this.db ? entryFromDb(this.db, idOrHash) : null;
   }
 
   close() {
+    this.db?.close?.();
+    this.db = null;
     this.watcher?.close?.();
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
     if (this.fallbackTimer) clearInterval(this.fallbackTimer);
@@ -308,11 +347,12 @@ export class ServerLibraryCatalog {
 
 export function createCorebumpServer({
   libraryDir = null,
+  libraryDb = null,
   bundlePath = join(ROOT, 'dist/corebump.html'),
   refreshMs = DEFAULT_REFRESH_MS,
   watchDebounceMs = DEFAULT_WATCH_DEBOUNCE_MS,
 } = {}) {
-  const catalog = new ServerLibraryCatalog(libraryDir, { refreshMs, watchDebounceMs });
+  const catalog = new ServerLibraryCatalog(libraryDir, { refreshMs, watchDebounceMs, dbPath: libraryDb });
   catalog.start();
   const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
@@ -325,13 +365,24 @@ export function createCorebumpServer({
           configured: snap.configured, entries: snap.entries, refused: snap.refused,
           scannedAt: snap.scannedAt, scanning: snap.scanning,
           refreshError: snap.refreshError, stats: snap.stats,
+          dbError: snap.dbError,
         }));
         return;
       }
+      if (url.pathname.startsWith('/api/library/entry/')) {
+        const id = url.pathname.slice('/api/library/entry/'.length);
+        const entry = catalog.entryFor(id);
+        response.writeHead(entry ? 200 : 404, { 'content-type': 'application/json' });
+        response.end(JSON.stringify(entry
+          ? { kind: 'corebump.server-library-entry', version: 1, entry }
+          : { error: 'server-library-entry-not-found', id, scanning: catalog.snapshot().scanning }));
+        return;
+      }
       if (url.pathname.startsWith('/api/library/rom/')) {
-        const hash = url.pathname.slice('/api/library/rom/'.length);
-        const entry = catalog.entryFor(hash);
-        const location = catalog.locationFor(hash);
+        const idOrHash = url.pathname.slice('/api/library/rom/'.length);
+        const entry = catalog.entryFor(idOrHash);
+        const hash = entry?.hash ?? idOrHash;
+        const location = entry ? catalog.locationFor(entry.hash) : null;
         if (!entry || entry.status === 'refused' || !location) {
           response.writeHead(404, { 'content-type': 'application/json' });
           response.end(JSON.stringify({ error: 'server-library-rom-unavailable', hash, scanning: catalog.snapshot().scanning }));
@@ -375,8 +426,8 @@ export function createCorebumpServer({
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { libraryDir, port, refreshMs } = serverLibraryConfig(process.env, process.argv.slice(2));
-  const server = createCorebumpServer({ libraryDir, refreshMs });
+  const { libraryDir, libraryDb, port, refreshMs } = serverLibraryConfig(process.env, process.argv.slice(2));
+  const server = createCorebumpServer({ libraryDir, libraryDb, refreshMs });
   server.listen(port, () => {
     console.log(`corebump server on http://localhost:${port}/ library: ${libraryDir ?? 'not configured (catalog empty, no roms served)'}`);
   });

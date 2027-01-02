@@ -196,3 +196,67 @@ test('watch: deposit appears automatically, catalog serves last-known-good with 
     catalog.close();
   }
 });
+
+test('sqlite index: scanner writes db, catalog reads db, id lookup, restart LKG + cache', async () => {
+  const { dir, gb } = fixtureDir();
+  const hash = sha256Hex(gb);
+  const id = hash.slice(0, 12);
+  const catalog = new ServerLibraryCatalog(dir, { refreshMs: 0, watchDebounceMs: 30 });
+  catalog.start();
+  try {
+    const deadline = Date.now() + 5000;
+    while (!catalog.snapshot().scannedAt && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const snap = catalog.snapshot();
+    const entry = snap.entries.find((e) => e.hash === hash);
+    assert.equal(entry.id, id, 'unique id is hash12');
+    assert.deepEqual(entry.paths.sort(), ['fixture.gb', 'nested/copy.gb']);
+    assert.ok(entry.system && entry.coreId, 'system/core in db');
+    assert.ok(snap.entries.some((e) => e.status === 'refused' && e.reason), 'refused in db');
+    assert.equal(catalog.entryFor(id).hash, hash, 'lookup by hash12 id');
+    assert.equal(catalog.entryFor(hash).id, id, 'lookup by full hash');
+    assert.equal(catalog.entryFor('000000000000'), null);
+    assert.ok(catalog.locationFor(hash).full.endsWith('.gb'));
+  } finally {
+    catalog.close();
+  }
+  // restart: db file persists, LKG served before rescan, cache reused
+  const { existsSync } = await import('node:fs');
+  assert.ok(existsSync(join(dir, '.corebump-library.db')), 'db file on disk');
+  const again = new ServerLibraryCatalog(dir, { refreshMs: 0, watchDebounceMs: 30 });
+  again.start();
+  try {
+    assert.ok(again.snapshot().entries.some((e) => e.id === id), 'LKG from db at start');
+    await again.refresh();
+    assert.equal(again.snapshot().stats.filesRead, 0, 'persisted cache: unchanged reused unread');
+  } finally {
+    again.close();
+  }
+});
+
+test('entry endpoint + rom by hash12 id', async () => {
+  const { dir, gb } = fixtureDir();
+  const hash = sha256Hex(gb);
+  const server = createCorebumpServer({ libraryDir: dir });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    let catalog = await fetchServerCatalog(fetch, base);
+    for (let i = 0; !catalog.scannedAt && i < 100; i += 1) {
+      await new Promise((r) => setTimeout(r, 20));
+      catalog = await fetchServerCatalog(fetch, base);
+    }
+    assert.equal(catalog.entries.find((e) => e.hash === hash).id, hash.slice(0, 12));
+    const entryRes = await fetch(`${base}/api/library/entry/${hash.slice(0, 12)}`);
+    assert.equal(entryRes.status, 200);
+    assert.equal((await entryRes.json()).entry.hash, hash);
+    const missing = await fetch(`${base}/api/library/entry/000000000000`);
+    assert.equal(missing.status, 404);
+    const romRes = await fetch(`${base}/api/library/rom/${hash.slice(0, 12)}`);
+    assert.equal(romRes.status, 200);
+    assert.deepEqual(new Uint8Array(await romRes.arrayBuffer()), gb);
+  } finally {
+    server.close();
+  }
+});
