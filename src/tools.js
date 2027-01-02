@@ -30,6 +30,41 @@ import { Runtime, inputRepeat, sliceEventLog } from './runtime.js';
 
 export const TOOLS_API_VERSION = 1;
 
+// bounded result text: budget applied during serialization, never
+// stringify the whole value then truncate the dump (oz freeze:
+// trace result dumped entire array before inspector budget).
+export function formatEvalValue(value, { maxChars = 4000, maxItems = 32, maxDepth = 3 } = {}) {
+  if (value === undefined) return 'undefined';
+  const seen = new WeakSet();
+  const bound = (node, depth) => {
+    if (typeof node === 'string') return node.length > 200 ? `${node.slice(0, 197)}…` : node;
+    if (node === null || typeof node !== 'object') return node;
+    if (seen.has(node)) return '↺ circular';
+    if (depth >= maxDepth) return Array.isArray(node) ? `array[${node.length}] …` : '{…}';
+    seen.add(node);
+    if (Array.isArray(node) || ArrayBuffer.isView(node)) {
+      const shown = [];
+      const limit = Math.min(node.length, maxItems);
+      for (let index = 0; index < limit; index += 1) shown.push(bound(node[index], depth + 1));
+      if (node.length > limit) shown.push(`… ${node.length - limit} more (${node.length} total, truncated)`);
+      return shown;
+    }
+    const out = {};
+    let count = 0;
+    for (const key in node) {
+      if (!Object.hasOwn(node, key)) continue;
+      if (count >= maxItems) { out['…'] = 'more entries not shown (truncated)'; break; }
+      out[key] = bound(node[key], depth + 1);
+      count += 1;
+    }
+    return out;
+  };
+  let text;
+  try { text = JSON.stringify(bound(value, 0), null, 2) ?? String(value); }
+  catch { text = String(value); }
+  return text.length > maxChars ? `${text.slice(0, maxChars)}\n… truncated at ${maxChars} chars` : text;
+}
+
 export const HOOKS = Object.freeze([
   { id: 'quantum-boundary', label: 'quantum boundary (before step)', cooperative: false },
   { id: 'frame', label: 'frame emitted (after step)', cooperative: false },
@@ -1036,14 +1071,7 @@ export function createDevConsole(session) {
         fn = new Function(...names, `"use strict"; ${code}`);
       }
       const value = fn(...names.map((name) => api[name]));
-      let text = value === undefined ? 'undefined' : JSON.stringify(value, null, 2) ?? String(value);
-      // bounded render: a huge result never freezes the console.
-      // value itself is returned whole; only the rendered text caps,
-      // labeled with the full size.
-      const maxChars = 8000;
-      if (text.length > maxChars) {
-        text = `${text.slice(0, maxChars)}\n… render truncated: ${text.length} chars total, showing ${maxChars}; narrow the query (trace takes {limit, cursor})`;
-      }
+      const text = formatEvalValue(value);
       output.push(`> ${code}`, text);
       session.record('console-eval', { code });
       return { ok: true, value, text };

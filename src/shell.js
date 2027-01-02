@@ -2099,6 +2099,13 @@ export function createShell(root, options = {}) {
   function renderPanelRows(key, rows, emptyText) {
     const section = panelSections[key];
     section.summary.textContent = `${section.label} (${rows.length})`;
+    // budget before populate: construct at most 120 row nodes,
+    // truncation labeled with total (oz freeze on huge panels).
+    if (rows.length > 120) {
+      rows = [...rows.slice(0, 119), {
+        label: '…', detail: `${rows.length - 119} more rows not shown (row budget 120, ${rows.length} total)`,
+      }];
+    }
     section.list.textContent = '';
     if (!rows.length) {
       section.list.append(shellElement('li', null, emptyText));
@@ -2179,7 +2186,7 @@ export function createShell(root, options = {}) {
     const result = devConsole.evalLine(snippet);
     appendConsoleEntry(result.ok ? 'result' : 'error',
       result.ok ? `= ${result.text}` : `✕ ${result.text}`, result.ok ? result.value : undefined);
-    renderConsolePanels();
+    renderConsolePanels({ force: true });
     updateAtlasPanel();
     if (toolSession?.paused) {
       running = false;
@@ -2210,7 +2217,9 @@ export function createShell(root, options = {}) {
   // the console cannot starve the picker or the core.
   let lastAtlasQuantum = -Infinity;
   let lastPanelQuantum = -1;
-  function renderConsolePanels() {
+  let lastPanelRenderKey = null;
+  let lastPanelSession = null;
+  function renderConsolePanels({ force = false } = {}) {
     // session sync: truth comes from the runtime. a loaded rom
     // with a missing/stale tool session (attach failed, previous
     // rom's session) reattaches here instead of claiming no rom
@@ -2231,6 +2240,18 @@ export function createShell(root, options = {}) {
         return;
       }
     }
+    // tab switch cache: same session+quantum+filters already
+    // rendered — switching console->else->back must not rebuild
+    // every panel (oz freeze repopulating). quantum advance or
+    // filter change re-renders; eval/attach force via key change
+    // or explicit force.
+    const renderKey = [toolSession.quantum(), toolSession.bindings.size,
+      toolSession.bindingFires, traceSourceFilter, traceSearch.value,
+      registrySearch.value].join('|');
+    if (!force && renderKey === lastPanelRenderKey
+      && lastPanelSession === toolSession) return;
+    lastPanelRenderKey = renderKey;
+    lastPanelSession = toolSession;
     // one state hash per panel render, shared watch + status:
     // it is a full state encode + sha256, never per-event work.
     // status lands before row rendering so a panel-row failure
@@ -2251,7 +2272,7 @@ export function createShell(root, options = {}) {
     renderPanelRows('summary', panels.summary, 'no session.');
     renderPanelRows('watch', panels.watch, 'nothing watched yet.');
     machineList.textContent = '';
-    for (const row of panels.machine) {
+    for (const row of panels.machine.slice(0, 120)) {
       const item = shellElement('li', row.group ? 'corebump-devtools-group' : null);
       item.textContent = row.group ? row.label : `${row.label} — ${row.detail}`;
       machineList.append(item);

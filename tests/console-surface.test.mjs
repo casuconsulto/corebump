@@ -325,3 +325,20 @@ test('devtools workspace: overflow menu, reorder persists, floors, default tab',
   assert.equal(defaultDevtoolsTab({ hasAtlasPack: false }), 'machine');
   assert.equal(defaultDevtoolsTab({ phone: true, hasAtlasPack: true }), 'registry');
 });
+
+test('inspector budget before populate: huge value bounded rows + text', async () => {
+  const { inspectValue } = await import('../src/console-surface.js');
+  const { formatEvalValue } = await import('../src/tools.js');
+  const huge = Array.from({ length: 100000 }, (_, i) => ({ source: 'runtime', type: 'input', quantum: i, frame: '00' }));
+  const rows = inspectValue(huge);
+  assert.ok(rows.length <= 121, `rows ${rows.length} within budget+truncation`);
+  assert.ok(rows.some((row) => /row budget 120 reached/.test(row.detail)));
+  assert.ok(rows.some((row) => /100000 total/.test(row.detail)));
+  const text = formatEvalValue(huge);
+  assert.ok(text.length <= 4100, `text ${text.length} bounded`);
+  assert.match(text, /more \(100000 total, truncated\)/);
+  const wide = {};
+  for (let i = 0; i < 50000; i += 1) wide[`k${i}`] = i;
+  assert.ok(inspectValue(wide).length <= 121);
+  assert.ok(formatEvalValue(wide).length <= 4100);
+});

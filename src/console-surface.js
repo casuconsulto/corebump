@@ -507,7 +507,12 @@ function inspectPreview(value) {
     const head = [...value.slice(0, 8)].join(', ');
     return `[${head}${value.length > 8 ? ', …' : ''}]`;
   }
-  const keys = Object.keys(value);
+  const keys = [];
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
+    keys.push(key);
+    if (keys.length > 6) break;
+  }
   return `{${keys.slice(0, 6).join(', ')}${keys.length > 6 ? ', …' : ''}}`;
 }
 
@@ -517,6 +522,7 @@ function inspectPreview(value) {
 export function inspectValue(value, { maxDepth = 3, maxRows = 120, rootLabel = 'result' } = {}) {
   const rows = [];
   const seen = new WeakSet();
+  let budgetTruncated = false;
   const walk = (node, label, path, depth) => {
     if (rows.length >= maxRows) return;
     const expandable = node !== null && typeof node === 'object';
@@ -530,29 +536,45 @@ export function inspectValue(value, { maxDepth = 3, maxRows = 120, rootLabel = '
     if (!expandable || circular) return;
     seen.add(node);
     if (depth >= maxDepth) return;
-    const entries = Array.isArray(node) || ArrayBuffer.isView(node)
-      ? [...node.entries()].slice(0, 32)
-      : Object.entries(node).slice(0, 32);
+    // budget before populate: never materialize every entry of a
+    // huge value just to slice 32 off the front (oz freeze).
+    const entries = [];
+    let hasMore = false;
+    if (Array.isArray(node) || ArrayBuffer.isView(node)) {
+      const shown = Math.min(node.length, 32);
+      for (let index = 0; index < shown; index += 1) entries.push([index, node[index]]);
+      hasMore = node.length > shown;
+    } else {
+      for (const key in node) {
+        if (!Object.hasOwn(node, key)) continue;
+        if (entries.length >= 32) { hasMore = true; break; }
+        entries.push([key, node[key]]);
+      }
+    }
     for (const [key, child] of entries) {
       const childPath = Array.isArray(node) || ArrayBuffer.isView(node)
         ? `${path}[${key}]` : `${path}.${key}`;
       walk(child, String(key), childPath, depth + 1);
-      if (rows.length >= maxRows) break;
+      // reserve slots for truncation labels: budget row + total
+      // row must fit inside budget, not after it.
+      if (rows.length >= maxRows - 2) { budgetTruncated = true; break; }
     }
-    const total = Array.isArray(node) || ArrayBuffer.isView(node) ? node.length : Object.keys(node).length;
-    if (total > entries.length && rows.length < maxRows) {
+    if (hasMore && rows.length < maxRows) {
+      const total = Array.isArray(node) || ArrayBuffer.isView(node) ? node.length : null;
       rows.push({
         path: `${path}.…`, label: '…', depth: depth + 1, type: 'truncated',
-        detail: `${total - entries.length} more entries not shown (budget)`,
+        detail: total !== null
+          ? `${total - entries.length} more entries not shown (budget, ${total} total)`
+          : 'more entries not shown (budget)',
         expandable: false, truncated: true,
       });
     }
   };
   walk(value, rootLabel, rootLabel, 0);
-  if (rows.length >= maxRows) {
+  if (budgetTruncated || rows.length >= maxRows) {
     rows.push({
       path: '…', label: '…', depth: 0, type: 'truncated',
-      detail: `row budget ${maxRows} reached`, expandable: false, truncated: true,
+      detail: `row budget ${maxRows} reached — truncated, drill into a narrower path`, expandable: false, truncated: true,
     });
   }
   return rows;
