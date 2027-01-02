@@ -65,6 +65,7 @@ export const BUNDLE_FILES = [
   'src/changed-regions.js',
   'src/analyzer-text.js',
   'src/analyzer-strings.js',
+  'src/analyzer-scene.js',
   'src/play-surface.js',
   'src/frame-delta.js',
   'src/view-hooks.js',
