@@ -234,6 +234,22 @@ export function planQuanta({
   return { run, remainderMs, droppedMs: accumulatorMs - run * quantumMs - remainderMs };
 }
 
+// presentation gate (oz 2027-01-01 ios libbet): audio advanced,
+// frames froze, 2048 fine. libbet framebuffer changes headless;
+// the gate was the suspect: scroll-yield renewed by mobile scroll
+// events (address-bar/rubber-band) could starve render forever
+// while sim+audio ran. scroll yield is now capped: a frame renders
+// at least every 250ms regardless of scrolling.
+export function shouldRenderFrame({
+  stageVisible = true, now = 0, scrollingUntil = 0, lastRenderAt = 0,
+  quantaSinceRender = 1, renderSkip = 1, maxStarveMs = 250,
+} = {}) {
+  if (!stageVisible) return false;
+  if (quantaSinceRender < renderSkip) return false;
+  if (now < scrollingUntil && now - lastRenderAt < maxStarveMs) return false;
+  return true;
+}
+
 export function createTouchKeypadState() {
   const state = {
     mask: 0,
@@ -442,6 +458,7 @@ export function createShell(root, options = {}) {
   let onBattery = false;
   let renderSkip = 1;
   let quantaSinceRender = 0;
+  let lastRenderAt = 0;
   const backgroundGate = createBackgroundGate();
 
   root.textContent = '';
@@ -981,6 +998,7 @@ export function createShell(root, options = {}) {
       // stay on screen together (oz 2027-01-01 tiny-stage report).
       stage.style.aspectRatio = `${width} / ${height}`;
       stage.style.width = `min(100%, 900px, calc(78vh * ${width} / ${height}))`;
+      stage.style.setProperty('--corebump-frame-ratio', String(width / height));
     }
     if (!renderCache.image || renderCache.width !== width || renderCache.height !== height) {
       renderCache.image = context2d.createImageData(width, height);
@@ -1014,6 +1032,7 @@ export function createShell(root, options = {}) {
       image.data[index * 4 + 3] = 255;
     }
     context2d.putImageData(image, 0, 0);
+    lastRenderAt = performance.now();
   }
 
   function blankFrame() {
@@ -1386,7 +1405,9 @@ export function createShell(root, options = {}) {
       renderConsolePlacement(true);
       return null;
     }
-    if (renderFrame && stageVisible && performance.now() >= scrollingUntil) render(frame);
+    if (renderFrame && shouldRenderFrame({
+      stageVisible, now: performance.now(), scrollingUntil, lastRenderAt,
+    })) render(frame);
     playAudio(frame);
     saveDirty = true;
     if (playPrefs.cockpit) updateCockpit();
@@ -1766,8 +1787,15 @@ export function createShell(root, options = {}) {
   renderLibrary();
 
   fullscreenButton.addEventListener('click', () => {
-    if (document.fullscreenElement) document.exitFullscreen?.();
-    else stage.requestFullscreen?.();
+    // ios safari on iphone has no element fullscreen for divs:
+    // pseudo-fullscreen class fills the viewport instead of the
+    // button doing nothing / hiding chrome around a small frame.
+    if (stage.classList.contains('corebump-stage-pseudo-fullscreen')) {
+      stage.classList.remove('corebump-stage-pseudo-fullscreen');
+    } else if (document.fullscreenElement) document.exitFullscreen?.();
+    else if (stage.requestFullscreen) stage.requestFullscreen();
+    else if (stage.webkitRequestFullscreen) stage.webkitRequestFullscreen();
+    else stage.classList.add('corebump-stage-pseudo-fullscreen');
   });
   cockpitButton.addEventListener('click', () => {
     playPrefs = { ...playPrefs, cockpit: !playPrefs.cockpit };
@@ -1972,9 +2000,12 @@ export function createShell(root, options = {}) {
       // quantum meant a heavy core (snes real games) never reached
       // it, canvas froze while sim+audio advanced, and only an
       // alt-tab debt reset let one frame through (oz 2027-01-01).
-      if (lastFrame && quantaSinceRender >= renderSkip) {
+      if (lastFrame && shouldRenderFrame({
+        stageVisible, now: performance.now(), scrollingUntil,
+        lastRenderAt, quantaSinceRender, renderSkip,
+      })) {
         quantaSinceRender = 0;
-        if (stageVisible && performance.now() >= scrollingUntil) render(lastFrame);
+        render(lastFrame);
       }
       cockpitFrameMs = performance.now() - frameStart;
       // adaptive: sustained over-budget (battery throttling) skips

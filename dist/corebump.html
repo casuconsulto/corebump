@@ -14,8 +14,10 @@
   .corebump-stage:focus { outline: 3px solid #e8f0e8; outline-offset: 2px; }
   .corebump-stage[data-keyboard-focus="focused"] { outline: 3px solid #e8f0e8; outline-offset: 2px; }
   .corebump-focus-badge { max-width: 100%; margin: 0.25rem 0; padding: 0.2rem 0.45rem; font-size: 0.75rem; border: 1px solid #e8f0e8; display: inline-block; }
-  .corebump-stage:fullscreen { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
-  .corebump-stage:fullscreen .corebump-canvas { width: auto; max-width: 100%; max-height: 100%; }
+  .corebump-stage:fullscreen, .corebump-stage:-webkit-full-screen, .corebump-stage-pseudo-fullscreen { width: 100vw !important; height: 100dvh !important; display: flex; align-items: center; justify-content: center; background: #000; }
+  .corebump-stage-pseudo-fullscreen { position: fixed; inset: 0; z-index: 9999; }
+  .corebump-stage:fullscreen .corebump-canvas, .corebump-stage:-webkit-full-screen .corebump-canvas, .corebump-stage-pseudo-fullscreen .corebump-canvas { width: min(100vw, calc(100dvh * var(--corebump-frame-ratio, 1))) !important; height: auto; max-width: 100vw; max-height: 100dvh; }
+  .corebump-stage:fullscreen .corebump-touch-overlay, .corebump-stage:-webkit-full-screen .corebump-touch-overlay, .corebump-stage-pseudo-fullscreen .corebump-touch-overlay { inset: auto; width: min(100vw, calc(100dvh * var(--corebump-frame-ratio, 1))); aspect-ratio: var(--corebump-frame-ratio, 1); }
   .corebump-canvas { width: 100%; height: auto; max-width: 100%; aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; display: block; }
   .corebump-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; align-items: center; max-width: 100%; }
   .corebump-controls > * { max-width: 100%; min-width: 0; }
@@ -27388,6 +27390,22 @@ function planQuanta({
   return { run, remainderMs, droppedMs: accumulatorMs - run * quantumMs - remainderMs };
 }
 
+// presentation gate (oz 2027-01-01 ios libbet): audio advanced,
+// frames froze, 2048 fine. libbet framebuffer changes headless;
+// the gate was the suspect: scroll-yield renewed by mobile scroll
+// events (address-bar/rubber-band) could starve render forever
+// while sim+audio ran. scroll yield is now capped: a frame renders
+// at least every 250ms regardless of scrolling.
+function shouldRenderFrame({
+  stageVisible = true, now = 0, scrollingUntil = 0, lastRenderAt = 0,
+  quantaSinceRender = 1, renderSkip = 1, maxStarveMs = 250,
+} = {}) {
+  if (!stageVisible) return false;
+  if (quantaSinceRender < renderSkip) return false;
+  if (now < scrollingUntil && now - lastRenderAt < maxStarveMs) return false;
+  return true;
+}
+
 function createTouchKeypadState() {
   const state = {
     mask: 0,
@@ -27596,6 +27614,7 @@ function createShell(root, options = {}) {
   let onBattery = false;
   let renderSkip = 1;
   let quantaSinceRender = 0;
+  let lastRenderAt = 0;
   const backgroundGate = createBackgroundGate();
 
   root.textContent = '';
@@ -28135,6 +28154,7 @@ function createShell(root, options = {}) {
       // stay on screen together (oz 2027-01-01 tiny-stage report).
       stage.style.aspectRatio = `${width} / ${height}`;
       stage.style.width = `min(100%, 900px, calc(78vh * ${width} / ${height}))`;
+      stage.style.setProperty('--corebump-frame-ratio', String(width / height));
     }
     if (!renderCache.image || renderCache.width !== width || renderCache.height !== height) {
       renderCache.image = context2d.createImageData(width, height);
@@ -28168,6 +28188,7 @@ function createShell(root, options = {}) {
       image.data[index * 4 + 3] = 255;
     }
     context2d.putImageData(image, 0, 0);
+    lastRenderAt = performance.now();
   }
 
   function blankFrame() {
@@ -28540,7 +28561,9 @@ function createShell(root, options = {}) {
       renderConsolePlacement(true);
       return null;
     }
-    if (renderFrame && stageVisible && performance.now() >= scrollingUntil) render(frame);
+    if (renderFrame && shouldRenderFrame({
+      stageVisible, now: performance.now(), scrollingUntil, lastRenderAt,
+    })) render(frame);
     playAudio(frame);
     saveDirty = true;
     if (playPrefs.cockpit) updateCockpit();
@@ -28920,8 +28943,15 @@ function createShell(root, options = {}) {
   renderLibrary();
 
   fullscreenButton.addEventListener('click', () => {
-    if (document.fullscreenElement) document.exitFullscreen?.();
-    else stage.requestFullscreen?.();
+    // ios safari on iphone has no element fullscreen for divs:
+    // pseudo-fullscreen class fills the viewport instead of the
+    // button doing nothing / hiding chrome around a small frame.
+    if (stage.classList.contains('corebump-stage-pseudo-fullscreen')) {
+      stage.classList.remove('corebump-stage-pseudo-fullscreen');
+    } else if (document.fullscreenElement) document.exitFullscreen?.();
+    else if (stage.requestFullscreen) stage.requestFullscreen();
+    else if (stage.webkitRequestFullscreen) stage.webkitRequestFullscreen();
+    else stage.classList.add('corebump-stage-pseudo-fullscreen');
   });
   cockpitButton.addEventListener('click', () => {
     playPrefs = { ...playPrefs, cockpit: !playPrefs.cockpit };
@@ -29126,9 +29156,12 @@ function createShell(root, options = {}) {
       // quantum meant a heavy core (snes real games) never reached
       // it, canvas froze while sim+audio advanced, and only an
       // alt-tab debt reset let one frame through (oz 2027-01-01).
-      if (lastFrame && quantaSinceRender >= renderSkip) {
+      if (lastFrame && shouldRenderFrame({
+        stageVisible, now: performance.now(), scrollingUntil,
+        lastRenderAt, quantaSinceRender, renderSkip,
+      })) {
         quantaSinceRender = 0;
-        if (stageVisible && performance.now() >= scrollingUntil) render(lastFrame);
+        render(lastFrame);
       }
       cockpitFrameMs = performance.now() - frameStart;
       // adaptive: sustained over-budget (battery throttling) skips

@@ -229,8 +229,10 @@ if (typeof document !== 'undefined') {
   .corebump-stage:focus { outline: 3px solid #e8f0e8; outline-offset: 2px; }
   .corebump-stage[data-keyboard-focus="focused"] { outline: 3px solid #e8f0e8; outline-offset: 2px; }
   .corebump-focus-badge { max-width: 100%; margin: 0.25rem 0; padding: 0.2rem 0.45rem; font-size: 0.75rem; border: 1px solid #e8f0e8; display: inline-block; }
-  .corebump-stage:fullscreen { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
-  .corebump-stage:fullscreen .corebump-canvas { width: auto; max-width: 100%; max-height: 100%; }
+  .corebump-stage:fullscreen, .corebump-stage:-webkit-full-screen, .corebump-stage-pseudo-fullscreen { width: 100vw !important; height: 100dvh !important; display: flex; align-items: center; justify-content: center; background: #000; }
+  .corebump-stage-pseudo-fullscreen { position: fixed; inset: 0; z-index: 9999; }
+  .corebump-stage:fullscreen .corebump-canvas, .corebump-stage:-webkit-full-screen .corebump-canvas, .corebump-stage-pseudo-fullscreen .corebump-canvas { width: min(100vw, calc(100dvh * var(--corebump-frame-ratio, 1))) !important; height: auto; max-width: 100vw; max-height: 100dvh; }
+  .corebump-stage:fullscreen .corebump-touch-overlay, .corebump-stage:-webkit-full-screen .corebump-touch-overlay, .corebump-stage-pseudo-fullscreen .corebump-touch-overlay { inset: auto; width: min(100vw, calc(100dvh * var(--corebump-frame-ratio, 1))); aspect-ratio: var(--corebump-frame-ratio, 1); }
   .corebump-canvas { width: 100%; height: auto; max-width: 100%; aspect-ratio: 2 / 1; image-rendering: pixelated; background: #101418; display: block; }
   .corebump-controls { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.75rem 0; align-items: center; max-width: 100%; }
   .corebump-controls > * { max-width: 100%; min-width: 0; }
