@@ -36,12 +36,15 @@ docs/gameboy-color.md).
   changing a settled oz ruling is not an amendment, it is a
   question back to oz.
 - after every major build, oz tests and surfaces issues; the next
-  build starts by opening a new subspec with a semantic slug and
-  working through it in dependency order before implementation.
-  the parent spec (corebump.md in casuconsulto/specs) carries a
-  subspec index with a brief summary and pointer per subspec,
-  appended as the project goes on. a draft subspec is not build
-  authorization; ratification is.
+  build starts by opening a new proposed feature spec with a semantic
+  slug and working through it in dependency order before
+  implementation. specs are discrete, not monolithic: the project
+  directory in casuconsulto/specs has `proposed/`, `pending/`, and
+  `done/` lifecycle directories, one overarching main spec
+  summarizing and indexing all three states, and discrete section
+  specs with expectations, dependencies, and acceptance criteria.
+  proposed is not build authorization; ratified moves to pending;
+  implemented with acceptance evidence moves to done.
 
 ## autonomy contract (ratified)
 
