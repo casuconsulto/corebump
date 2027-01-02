@@ -13,7 +13,7 @@ test('operator routes through 343 harness, nim pin, steer acted', async () => {
       ok: true, status: 200,
       headers: { get: (h) => (h === 'x-harness-provider' ? 'nvidia' : null) },
       json: async () => ({
-        model: 'qwen/qwen3-next-80b-a3b-instruct', usage: { total_tokens: 42 },
+        model: 'nvidia/nemotron-3.5-lightning-30b-a3b', usage: { total_tokens: 42 },
         choices: [{ message: { content: JSON.stringify({
           thinking: 'steer says door, heading right', degree: 'reflect',
           hypotheses: [{ id: 'door-east', claim: 'door is east' }],
@@ -30,7 +30,7 @@ test('operator routes through 343 harness, nim pin, steer acted', async () => {
     steer: ['try the door'],
   });
   assert.match(seen.url, /127\.0\.0\.1:8085\/v1\/chat\/completions$/);
-  assert.equal(seen.body.model, 'qwen/qwen3-next-80b-a3b-instruct');
+  assert.equal(seen.body.model, 'nvidia/nemotron-3.5-lightning-30b-a3b');
   assert.equal(seen.init.headers['x-harness-client'], 'corebump-reactive-operator');
   assert.equal(d.route, '343-harness');
   assert.equal(d.provider, 'nvidia');

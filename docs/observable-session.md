@@ -28,7 +28,12 @@ server `POST /api/reactive/operator` (auth session, spectate
 spawn/feedback scope, custody scan, 120 calls/hour budget);
 server routes to harness `COREBUMP_HARNESS_URL` (ec2 tunnel
 http://127.0.0.1:18085) model `COREBUMP_OPERATOR_MODEL`
-(default qwen/qwen3-next-80b-a3b-instruct, nim pool inside harness).
+(default nvidia/nemotron-3.5-lightning-30b-a3b, nim pool inside
+harness; probe 2027-01-02 structured json 2/2, 29-34s. qwen/
+qwen3-next-80b-a3b-instruct + nemotron-3-super-120b-a12b route
+openrouter and 502 on provider cooldown; nemotron-3-ultra-
+550b-a55b, llama-3.3-70b, deepseek-v3.2, mistral-small-3.2
+also 502 that probe).
 llm returns thinking/hypotheses/hooks/procedure/verdict json;
 procedure inputs drive controller, steer acted on and named.
 operator calls on steer/spawn and every 15 steps. harness

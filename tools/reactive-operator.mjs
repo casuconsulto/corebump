@@ -18,7 +18,7 @@ export function operatorConfig(env = process.env) {
     harnessToken: env.HARNESS_TOKEN || null,
     // entry/model pin inside harness pool: nvidia nim lane,
     // qwen first per nim eval 2026-12-21. env overrides.
-    model: env.COREBUMP_OPERATOR_MODEL || 'qwen/qwen3-next-80b-a3b-instruct',
+    model: env.COREBUMP_OPERATOR_MODEL || 'nvidia/nemotron-3.5-lightning-30b-a3b',
     budget: { ...OPERATOR_BUDGET },
   };
 }
