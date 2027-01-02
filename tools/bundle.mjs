@@ -73,6 +73,7 @@ export const BUNDLE_FILES = [
   'src/trace-archive.js',
   'src/speed-input.js',
   'src/reactive-machine.js',
+  'src/reactive-callbacks.js',
   'src/shell.js',
 ];
 
