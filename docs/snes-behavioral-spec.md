@@ -711,13 +711,19 @@ read 0 where readable.
   order with tile numbers wrapping inside the 16x16 tile grid of
   the half (declared wrap rule).
 - `$2102`/`$2103` oamaddl/oamaddh: oam address, 9 bits plus bit 7
-  of oamaddh = priority rotation enable (declared: when set, sprite
-  priority order rotates starting at the sprite index in oamaddl
-  bits 7-1 — model rule; hardware detail is a spec gap). writing
-  oamaddl or oamaddh during vblank or forced blank reloads the
-  internal oam address from the written value; during active
-  display the reload is deferred to vblank (declared model of the
-  documented behavior).
+  of oamaddh = priority rotation enable. the address is a word
+  address: bit 8 selects the high table, where only the low 4
+  bits index (32 bytes = 16 words). writing either register
+  resets the internal oam address to the last written value.
+  oam reset also reloads the internal address from oamaddr at
+  the beginning of vblank when forced blank is off, and on the
+  forced-blank 1->0 transition of `$2100` bit 7 (amended
+  2027-01-01: the earlier deferred-reload model missed the
+  automatic vblank reset games rely on when dma-ing oam in nmi
+  without rewriting oamaddr — sprites garbled frame after frame).
+  priority rotation first sprite derives from the current
+  internal oam word address, refreshed on oam writes and oam
+  reset: `((word & 0xfe) >> 1) & 0x7f`.
 - `$2104` oamdata: write appends to oam at the internal address and
   increments it, wrapping at 544; writes to the low table
   (`$000`-`$1ff`) are buffered in pairs on hardware (even address

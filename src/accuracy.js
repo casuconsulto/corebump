@@ -577,8 +577,8 @@ export const SNES_ACCURACY_AREAS = [
   {
     id: 'sprites',
     label: 'self-reported',
-    evidence: 'tests/snes-core.test.mjs checks multiple obsel size pairs, flips, per-sprite priority against bg layers, palette and name-table selection, a sprite partly off the left edge, the 33rd sprite on a line dropped with the range flag set, tile-limit time flag, oam pair-latch behavior, and priority rotation under the declared model; tests/snes-sprite-dsp.test.mjs checks obsel name base (16kb units) x name select x name-table bit exact pixels, all eight size pairs incl rectangular 6/7 exact dimensions, and priority classes obj-only across bg modes 0-7.',
-    knownFailures: ['per-line limits are the declared 32 sprites / 34 tiles in index order', 'priority rotation rule is the declared model value (spec gap)', 'large-sprite tile-number wrap is the declared 16x16 grid rule'],
+    evidence: 'tests/snes-core.test.mjs checks multiple obsel size pairs, flips, per-sprite priority against bg layers, palette and name-table selection, a sprite partly off the left edge, the 33rd sprite on a line dropped with the range flag set, tile-limit time flag, oam pair-latch behavior, and priority rotation; tests/snes-sprite-dsp.test.mjs checks obsel name base (16kb units) x name select x name-table bit exact pixels, all eight size pairs incl rectangular 6/7 exact dimensions, priority classes obj-only across bg modes 0-7, obj2 vs bg1 priority compose, oam reset at vblank / forced-blank suppression and exit transition, high-table word addressing wrap, and rotation first-sprite from the internal oam address.',
+    knownFailures: ['per-line limits are the declared 32 sprites / 34 tiles in index order', 'priority rotation oddity when the internal address lands on a sprite record last byte is unmodeled', 'large-sprite tile-number wrap is the declared 16x16 grid rule'],
   },
   {
     id: 'windows-color-math',

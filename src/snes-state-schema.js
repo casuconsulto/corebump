@@ -175,6 +175,9 @@ const STATE_TREE = OBJ({
     inidisp: BYTE, obsel: BYTE, oamAddr: I(511), oamRotation: B,
     oamReloadPending: B, oamReloadValue: I(511),
     oamInternalAddr: I(543), oamPairLatch: BYTE, oamPairPending: B,
+    // priority-rotation first sprite, refreshed by oam writes and
+    // oam reset; additive field, older snapshots decode as 0.
+    oamFirstSprite: { ...I(127), defaultValue: 0 },
     bgmode: BYTE, mosaic: BYTE, bgSc: ARR(4, BYTE),
     bg12nba: BYTE, bg34nba: BYTE, scroll: ARR(8, I(1023)),
     latchPhase: B, vmain: BYTE, vmadd: I(32767), prefetch: ARR(2, BYTE),

@@ -267,3 +267,104 @@ test('sprites: priority classes visible obj-only all bg modes', () => {
     }
   }
 });
+
+function parkCore() {
+  const core = new SnesCore();
+  core.loadMedia(makeLoromImage(Uint8Array.from([0x78, 0x80, 0xfe])));
+  return core;
+}
+
+function poke(core, address, value) {
+  core.pokeMemory(address, value);
+}
+
+function runFrame(core) {
+  core.setInputs('controllers', snesMasksToFrameValues([0, 0]));
+  return core.runQuantum();
+}
+
+test('oam reset: vblank reloads internal address without oamaddr rewrite', () => {
+  // games dma oam in nmi relying on oam reset; a short transfer
+  // must not walk into the high table on later frames.
+  const core = parkCore();
+  poke(core, 0x2100, 0x0f); // forced blank off (transition reset)
+  poke(core, 0x2102, 0x00);
+  poke(core, 0x2103, 0x00);
+  for (let index = 0; index < 8; index += 1) poke(core, 0x2104, 0x40 + index);
+  assert.equal(core.getState().ppu.oamInternalAddr, 8);
+  runFrame(core);
+  assert.equal(core.getState().ppu.oamInternalAddr, 0,
+    'vblank oam reset reloads from oamaddr');
+  // next transfer lands on sprite 0 again, not sprite 2.
+  for (let index = 0; index < 4; index += 1) poke(core, 0x2104, 0x50 + index);
+  const oam = base64ToBytes(core.getState().ppuMem.oam);
+  assert.deepEqual([...oam.slice(0, 4)], [0x50, 0x51, 0x52, 0x53]);
+});
+
+test('oam reset: forced blank suppresses vblank reset, exit resets', () => {
+  const core = parkCore();
+  poke(core, 0x2100, 0x8f); // forced blank on (boot state)
+  poke(core, 0x2102, 0x00);
+  poke(core, 0x2103, 0x00);
+  for (let index = 0; index < 8; index += 1) poke(core, 0x2104, 0x40 + index);
+  runFrame(core);
+  assert.equal(core.getState().ppu.oamInternalAddr, 8,
+    'no oam reset at vblank during forced blank');
+  poke(core, 0x2100, 0x0f);
+  assert.equal(core.getState().ppu.oamInternalAddr, 0,
+    'forced-blank 1->0 transition resets oam address');
+});
+
+test('oam addressing: high table word address wraps low 4 bits', () => {
+  const core = parkCore();
+  poke(core, 0x2103, 0x01);
+  poke(core, 0x2102, 0xff); // word $1ff -> high table word 15
+  poke(core, 0x2104, 0xaa);
+  poke(core, 0x2104, 0xbb);
+  poke(core, 0x2102, 0x10); // word $110 -> high table word 0
+  poke(core, 0x2104, 0xcc);
+  poke(core, 0x2104, 0xdd);
+  const oam = base64ToBytes(core.getState().ppuMem.oam);
+  assert.deepEqual([oam[542], oam[543]], [0xaa, 0xbb]);
+  assert.deepEqual([oam[512], oam[513]], [0xcc, 0xdd]);
+});
+
+test('sprites: priority rotation first sprite from internal oam address', () => {
+  const core = parkCore();
+  poke(core, 0x2103, 0x81); // rotation on, addr high bit
+  poke(core, 0x2102, 0x04); // word $104 -> first sprite 2
+  assert.equal(core.getState().ppu.oamFirstSprite, 2);
+  for (let index = 0; index < 4; index += 1) poke(core, 0x2104, 0x00);
+  assert.equal(core.getState().ppu.oamFirstSprite, 3,
+    'oam writes refresh rotation start');
+  // overlapping sprites: rotated start wins the pixel.
+  const frame = scene(({ ppu, vram, cgram, oam }) => {
+    ppu.tm = 0x10;
+    ppu.oamRotation = true;
+    ppu.oamFirstSprite = 5;
+    solidTile(vram, 0, 1);
+    setColor(cgram, 128 + 16 + 1, 255, 0, 0);
+    oam[0] = 100; oam[1] = 99; oam[2] = 0; oam[3] = 0x00;
+    oam[20] = 100; oam[21] = 99; oam[22] = 0; oam[23] = 0x02;
+  });
+  assert.equal(countWhite(frame), 0, 'sprite 5 evaluated before sprite 0');
+  let red = 0;
+  const pixels = frame.video.pixels;
+  for (let index = 0; index < pixels.length; index += 3) {
+    if (pixels[index] === 255 && pixels[index + 1] === 0) red += 1;
+  }
+  assert.equal(red, 64);
+});
+
+test('sprites: mode 1 obj2 behind bg1p1, ahead of bg1p0', () => {
+  const setup = (bgPriority) => scene(({ ppu, vram, oam }) => {
+    ppu.tm = 0x11; // bg1 + obj
+    for (let index = 0; index < 1024; index += 1) {
+      vram[(0x1000 + index) * 2 + 1] = bgPriority ? 0x20 : 0x00;
+    }
+    solidTile(vram, 0, 1);
+    oam[0] = 100; oam[1] = 99; oam[2] = 0; oam[3] = 0x20;
+  });
+  assert.equal(countWhite(setup(true)), 0, 'bg1p1 covers obj2');
+  assert.equal(countWhite(setup(false)), 64, 'obj2 covers bg1p0');
+});

@@ -539,6 +539,7 @@ export class SnesCore {
         inidisp: 0x8f, obsel: 0, oamAddr: 0, oamRotation: false,
         oamReloadPending: false, oamReloadValue: 0,
         oamInternalAddr: 0, oamPairLatch: 0, oamPairPending: false,
+        oamFirstSprite: 0,
         bgmode: 0, mosaic: 0, bgSc: [0, 0, 0, 0], bg12nba: 0, bg34nba: 0,
         scroll: [0, 0, 0, 0, 0, 0, 0, 0], latchPhase: false,
         vmain: 0, vmadd: 0, prefetch: [0, 0], m7sel: 0,
@@ -1406,7 +1407,15 @@ export class SnesCore {
       return;
     }
     switch (address) {
-      case 0x2100: ppu.inidisp = value; break;
+      case 0x2100: {
+        const wasForcedBlank = (ppu.inidisp & 0x80) !== 0;
+        ppu.inidisp = value;
+        // leaving forced blank triggers oam reset (hardware: the
+        // 1->0 transition of inidisp bit 7 reloads the internal
+        // oam address from oamaddr).
+        if (wasForcedBlank && (value & 0x80) === 0) this.oamAddressReload();
+        break;
+      }
       case 0x2101: ppu.obsel = value; break;
       case 0x2102:
         ppu.oamAddr = (ppu.oamAddr & 0x100) | value;
@@ -1431,6 +1440,7 @@ export class SnesCore {
           state.ppuMem.oam[at] = value;
         }
         ppu.oamInternalAddr = (at + 1) % 544;
+        this.oamRefreshFirstSprite();
         break;
       }
       case 0x2105: ppu.bgmode = value; break;
@@ -1506,16 +1516,48 @@ export class SnesCore {
     }
   }
 
+  // oamaddr is a 9-bit word address: bit 8 selects the high
+  // table, where only the low 4 bits index (32 bytes = 16 words);
+  // the low table is 256 words. internal address here is the
+  // linear byte index 0..543, which cycles low table then high
+  // table then back, matching the hardware increment sequence.
+  oamByteAddress(wordAddress) {
+    return wordAddress < 0x100
+      ? wordAddress * 2
+      : 512 + ((wordAddress & 0x0f) * 2);
+  }
+
+  oamWordAddress(byteAddress) {
+    return byteAddress < 512
+      ? byteAddress >> 1
+      : 0x100 + ((byteAddress - 512) >> 1);
+  }
+
+  // priority rotation: first sprite derives from the current
+  // internal oam word address, refreshed on oam writes and oam
+  // reset (rendering invalidates the internal address itself,
+  // but not this latched priority start).
+  oamRefreshFirstSprite() {
+    const ppu = this.state.ppu;
+    const word = this.oamWordAddress(ppu.oamInternalAddr);
+    ppu.oamFirstSprite = ((word & 0xfe) >> 1) & 0x7f;
+  }
+
+  // oam reset: internal address reloads from the last value
+  // written to $2102/$2103. happens on either register write, at
+  // the beginning of vblank when forced blank is off (games dma
+  // oam in nmi without rewriting oamaddr and rely on this; the
+  // earlier pending-only model let a short oam dma walk into the
+  // high table frame after frame, garbling sprites), and on the
+  // forced-blank 1->0 transition of $2100.
   oamAddressReload() {
     const ppu = this.state.ppu;
-    if (this.inVblank() || (ppu.inidisp & 0x80) !== 0) {
-      ppu.oamInternalAddr = (ppu.oamAddr * 2) % 544;
-      ppu.oamReloadPending = false;
-      ppu.oamReloadValue = 0;
-    } else {
-      ppu.oamReloadPending = true;
-      ppu.oamReloadValue = ppu.oamAddr;
-    }
+    ppu.oamInternalAddr = this.oamByteAddress(ppu.oamAddr);
+    ppu.oamPairLatch = 0;
+    ppu.oamPairPending = false;
+    ppu.oamReloadPending = false;
+    ppu.oamReloadValue = 0;
+    this.oamRefreshFirstSprite();
   }
 
   // ---- ppu rendering --------------------------------------------------
@@ -1766,7 +1808,7 @@ export class SnesCore {
     // hardware address (dkc sprites missing/fragments).
     const baseWord = (ppu.obsel & 7) << 13;
     const secondWord = baseWord + 0x1000 + (((ppu.obsel >> 3) & 3) << 12);
-    const start = ppu.oamRotation ? (ppu.oamAddr >> 1) & 0x7f : 0;
+    const start = ppu.oamRotation ? ppu.oamFirstSprite : 0;
     let spritesOnLine = 0;
     let tilesOnLine = 0;
     let rangeOver = false;
@@ -3892,11 +3934,10 @@ export class SnesCore {
     if (line === this.visibleLines()) {
       state.cpu.nmiFlag = true;
       if ((state.regs.nmitimen & 0x80) !== 0) state.cpu.nmiAsserted = true;
-      if (state.ppu.oamReloadPending) {
-        state.ppu.oamInternalAddr = (state.ppu.oamReloadValue * 2) % 544;
-        state.ppu.oamReloadPending = false;
-        state.ppu.oamReloadValue = 0;
-      }
+      // oam reset at vblank start, unless forced blank is on
+      // (then the internal address keeps walking; leaving forced
+      // blank resets it instead).
+      if ((state.ppu.inidisp & 0x80) === 0) this.oamAddressReload();
       if ((state.regs.nmitimen & 1) !== 0) {
         state.regs.joyAutoPending = this.autoJoyValues();
         state.regs.autoJoyBusyRemaining = 4224;

@@ -34,7 +34,8 @@ complete machine state, no unlabeled private extension:
   memsel, auto-joy visible and pending values with busy window,
   wram port address.
 - memory: 128 kb wram, sram (size from cartridge).
-- ppu: inidisp, obsel, oam address/rotation/reload/pair latch,
+- ppu: inidisp, obsel, oam address/rotation/reload/pair latch/
+  first-sprite (additive, older snapshots decode as 0),
   bgmode, mosaic, bg tilemap/char bases, scroll values and
   shared latch phase, vmain, vmadd, vram prefetch pair, mode 7
   select/matrix/center, cgadd and cgram latches, window
