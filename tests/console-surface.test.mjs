@@ -145,7 +145,7 @@ test('devtools anchors: bottom default, right/left/undocked switchable, remember
     loadDevtoolsPrefs, saveDevtoolsPrefs, parseDevtoolsPrefs,
   } = await import('../src/console-surface.js');
   assert.deepEqual([...DEVTOOLS_ANCHORS], ['bottom', 'right', 'left', 'undocked']);
-  assert.deepEqual([...DEVTOOLS_TABS], ['atlas', 'console', 'watch', 'machine', 'registry', 'trace', 'analyzer']);
+  assert.deepEqual([...DEVTOOLS_TABS], ['atlas', 'console', 'watch', 'spectate', 'machine', 'registry', 'trace', 'analyzer']);
   const state = create();
   assert.equal(state.snapshot().anchor, 'bottom');
   assert.equal(state.openDrawer().placement, 'drawer');
@@ -291,7 +291,7 @@ test('devtools workspace: overflow menu, reorder persists, floors, default tab',
     devtoolsFloor, devtoolsTabOverflow, loadDevtoolsPrefs, saveDevtoolsPrefs,
   } = await import('../src/console-surface.js');
   // side minimum width: tabs overflow to menu, never wrap, active visible
-  const widths = Object.fromEntries(['atlas','console','watch','machine','registry','trace','analyzer'].map((t) => [t, 112]));
+  const widths = Object.fromEntries(['atlas','console','watch','spectate','machine','registry','trace','analyzer'].map((t) => [t, 112]));
   const overflow = devtoolsTabOverflow({ active: 'analyzer', availableWidth: 480, tabWidths: widths });
   assert.equal(overflow.menu, true);
   assert.ok(overflow.visible.includes('analyzer'), 'active tab remains visible');
@@ -303,7 +303,7 @@ test('devtools workspace: overflow menu, reorder persists, floors, default tab',
   const mobile = devtoolsTabOverflow({ active: 'atlas', availableWidth: 320, tabWidths: widths, phone: true });
   assert.equal(mobile.scroll, true);
   assert.equal(mobile.menu, false);
-  assert.equal(mobile.visible.length, 7);
+  assert.equal(mobile.visible.length, 8);
   // reorder persists across reload via prefs
   const state = create();
   state.reorderTab('analyzer', 'atlas');

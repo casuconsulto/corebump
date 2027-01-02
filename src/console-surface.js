@@ -20,7 +20,7 @@ import { readAtlasEntryLive } from './atlas.js';
 
 export const CONSOLE_VIEWS = Object.freeze(['play', 'console']);
 export const DEVTOOLS_ANCHORS = Object.freeze(['bottom', 'right', 'left', 'undocked']);
-export const DEVTOOLS_TABS = Object.freeze(['atlas', 'console', 'watch', 'machine', 'registry', 'trace', 'analyzer']);
+export const DEVTOOLS_TABS = Object.freeze(['atlas', 'console', 'watch', 'spectate', 'machine', 'registry', 'trace', 'analyzer']);
 export const DEVTOOLS_FLOORS_REM = Object.freeze({ side: 30, bottom: 15, phone: 14 });
 export const DEVTOOLS_SHEETS = Object.freeze(['peek', 'half', 'full']);
 export const DEVTOOLS_PREFS_KEY = 'corebump.devtools.prefs.v1';

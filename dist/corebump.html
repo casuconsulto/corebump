@@ -23559,7 +23559,7 @@ function createDevConsole(session) {
 
 const CONSOLE_VIEWS = Object.freeze(['play', 'console']);
 const DEVTOOLS_ANCHORS = Object.freeze(['bottom', 'right', 'left', 'undocked']);
-const DEVTOOLS_TABS = Object.freeze(['atlas', 'console', 'watch', 'machine', 'registry', 'trace', 'analyzer']);
+const DEVTOOLS_TABS = Object.freeze(['atlas', 'console', 'watch', 'spectate', 'machine', 'registry', 'trace', 'analyzer']);
 const DEVTOOLS_FLOORS_REM = Object.freeze({ side: 30, bottom: 15, phone: 14 });
 const DEVTOOLS_SHEETS = Object.freeze(['peek', 'half', 'full']);
 const DEVTOOLS_PREFS_KEY = 'corebump.devtools.prefs.v1';
@@ -33008,6 +33008,65 @@ class ReactiveSpectatorHub {
   }
 }
 
+// ----- src/spectator-view.js -----
+// shell spectator view model: pure derivation from auth session +
+// hub sync. labels carry shape + text, never color alone
+// (protanomaly). controls exist but disabled with named reason
+// when scope or human presence is absent; hub re-checks on action.
+
+
+const SPECTATOR_VIEW_LOG_BOUND = 30;
+
+const ACTIONS = [
+  ['watch', '◉ watch'],
+  ['feedback', '✎ feedback'],
+  ['branch', '⑂ branch'],
+  ['spawn', '⚙ spawn llm branch'],
+];
+
+function spectatorViewState({ session = null, sync = null, error = null } = {}) {
+  const principal = session?.authenticated ? session.principal : null;
+  const scopes = principal?.scopes ?? [];
+  const has = (action) => scopes.includes('*:*') || scopes.includes(SPECTATOR_SCOPES[action]);
+  const humanPresent = Boolean(sync?.humanPresent)
+    || (principal?.kind === 'human' && has('feedback'));
+  const controls = ACTIONS.map(([action, label]) => {
+    let enabled = Boolean(principal) && has(action);
+    let reason = enabled ? 'allowed' : !principal
+      ? 'sign in required' : `missing scope ${SPECTATOR_SCOPES[action]}`;
+    if (action === 'feedback' && enabled && !humanPresent) {
+      enabled = false; reason = 'no human in loop';
+    }
+    return {
+      action, label, scope: SPECTATOR_SCOPES[action], enabled,
+      mark: enabled ? '✓' : '✕', reason,
+    };
+  });
+  const state = sync?.state ?? null;
+  const logTail = (sync?.logTail ?? []).slice(-SPECTATOR_VIEW_LOG_BOUND);
+  return {
+    authenticated: Boolean(principal),
+    identityLabel: principal
+      ? `◆ ${principal.display} · ${principal.kind} · scopes ${scopes.join(' ') || 'none'}`
+      : '○ not signed in · spectator controls disabled',
+    loginPath: session?.login ?? '/auth/login',
+    humanPresent,
+    humanLabel: humanPresent ? '● human in loop' : '○ no human in loop — no elicitation',
+    controls,
+    stateRows: state ? [
+      `run ${state.runId} · game ${state.gameId}`,
+      `rom hash ${state.romHash ?? 'none (hash only, never bytes)'}`,
+      `clock ${state.clock ? JSON.stringify(state.clock) : 'no machine attached'}`,
+      `budget ${state.budget ? JSON.stringify(state.budget) : 'n/a'}`,
+      `hooks ${state.hooks.length} · hypotheses ${state.hypotheses.length} · thinking ${state.thinking.length}`,
+      `horizon ${JSON.stringify(state.horizon)}`,
+    ] : ['○ no spectator run joined yet'],
+    logTail,
+    logBound: SPECTATOR_VIEW_LOG_BOUND,
+    error: error ? String(error.message ?? error) : null,
+  };
+}
+
 // ----- src/auth-client.js -----
 // casuconsulto auth client shape for corebump spectator identity.
 // oidc-lite: authorization code + pkce s256, state + nonce, public
@@ -33974,7 +34033,7 @@ function createShell(root, options = {}) {
   const devtoolsTabButtons = {};
   const devtoolsTabCounts = {};
   const tabLabels = {
-    atlas: '◎ atlas', console: '>_ console', watch: '◉ watch', machine: '▦ machine',
+    atlas: '◎ atlas', console: '>_ console', watch: '◉ watch', spectate: '◐ spectate', machine: '▦ machine',
     registry: '⌘ registry', trace: '≡ trace', analyzer: '⌕ analyzer',
   };
   for (const tab of DEVTOOLS_TABS) {
@@ -33999,6 +34058,7 @@ function createShell(root, options = {}) {
     });
     button.addEventListener('click', () => {
       consoleSurfaceState.setTab(tab);
+      if (tab === 'spectate') refreshSpectator();
       renderConsolePlacement(tab === 'console');
     });
     devtoolsTabButtons[tab] = button;
@@ -34114,9 +34174,72 @@ function createShell(root, options = {}) {
   machinePane.append(machineSection);
   const analyzerPane = shellElement('div', 'corebump-devtools-pane-analyzer');
   analyzerPane.append(analyzerPanel);
+
+  // spectator view: auth identity/scopes + hub state, gated controls.
+  const spectatePane = shellElement('div', 'corebump-devtools-pane-spectate');
+  const spectateIdentity = shellElement('p', 'corebump-hint', '○ not signed in');
+  const spectateState = shellElement('pre', 'corebump-spectator-state');
+  spectateState.style.maxHeight = '16rem'; spectateState.style.overflow = 'auto';
+  spectateState.style.whiteSpace = 'pre-wrap'; spectateState.style.wordBreak = 'break-word';
+  const spectateInput = shellElement('input', 'corebump-devtools-search');
+  spectateInput.placeholder = 'feedback / steer / branch charter…';
+  spectateInput.setAttribute('aria-label', 'spectator feedback or branch charter');
+  for (const [a,v] of [['autocorrect','off'],['autocapitalize','none'],['autocomplete','off'],['spellcheck','false']]) spectateInput.setAttribute(a,v);
+  const spectateButtons = {};
+  const spectateRow = shellElement('div', 'corebump-controls corebump-devtools-actions');
+  for (const [action,label] of [['refresh','↻ refresh session'],['login','◆ sign in'],['feedback','✎ send feedback'],['branch','⑂ branch'],['spawn','⚙ spawn llm']]) {
+    const b = shellElement('button','corebump-chip',label); b.type='button'; b.dataset.spectateAction=action;
+    spectateButtons[action]=b; spectateRow.append(b);
+  }
+  const spectateStatus = shellElement('p','corebump-hint','');
+  spectatePane.append(spectateIdentity, spectateState, spectateInput, spectateRow, spectateStatus);
+  let spectatorSession = null, spectatorSync = null, spectatorError = null;
+  const spectatorHub = new ReactiveSpectatorHub({ runId: 'shell-local' });
+  function renderSpectate() {
+    const view = spectatorViewState({ session: spectatorSession, sync: spectatorSync, error: spectatorError });
+    spectateIdentity.textContent = `${view.identityLabel} · ${view.humanLabel}`;
+    spectateState.textContent = [...view.stateRows,
+      ...view.controls.map((c)=>`${c.mark} ${c.label}: ${c.reason} (${c.scope})`),
+      `log tail (bounded ${view.logBound}):`,
+      ...view.logTail.map((e)=>JSON.stringify(e))].join('\n');
+    for (const c of view.controls) {
+      const b = spectateButtons[c.action]; if (!b) continue;
+      b.disabled = !c.enabled; b.title = c.reason;
+      b.textContent = `${c.mark} ${c.label.replace(/^\S+ /,'')}`;
+    }
+    spectateButtons.login.style.display = view.authenticated ? 'none' : '';
+    if (view.error) spectateStatus.textContent = `✕ ${view.error}`;
+    return view;
+  }
+  async function refreshSpectator() {
+    try {
+      const r = await fetch('/auth/session', { credentials: 'same-origin' });
+      spectatorSession = await r.json(); spectatorError = null;
+      if (spectatorSession?.authenticated) {
+        try { spectatorSync = spectatorHub.join(spectatorSession.principal); }
+        catch (e) { spectatorError = e; }
+      }
+    } catch (e) { spectatorError = new Error(`auth session unavailable: ${e.message}`); }
+    renderSpectate();
+  }
+  spectateButtons.refresh.addEventListener('click', refreshSpectator);
+  spectateButtons.login.addEventListener('click', () => { window.location.href = '/auth/login'; });
+  spectateButtons.feedback.addEventListener('click', () => {
+    try { spectatorHub.steer(spectatorSession.principal, spectateInput.value); spectateStatus.textContent='✓ feedback queued as human steer'; }
+    catch(e){ spectateStatus.textContent=`✕ ${e.message}`; } renderSpectate();
+  });
+  spectateButtons.branch.addEventListener('click', () => {
+    try { const b=spectatorHub.branch(spectatorSession.principal,{charter:spectateInput.value}); spectateStatus.textContent=`✓ ${b.branchId} created, evidence-only return`; }
+    catch(e){ spectateStatus.textContent=`✕ ${e.message}`; } renderSpectate();
+  });
+  spectateButtons.spawn.addEventListener('click', async () => {
+    try { await spectatorHub.spawnLlmBranch(spectatorSession.principal,{charter:spectateInput.value}); spectateStatus.textContent='✓ llm branch verdict returned'; }
+    catch(e){ spectateStatus.textContent=`✕ ${e.message}`; } renderSpectate();
+  });
+  renderSpectate();
   const devtoolsPanes = {
     atlas: atlasPane, console: consolePane, watch: watchPane, machine: machinePane,
-    registry: registryPane, trace: tracePane, analyzer: analyzerPane,
+    registry: registryPane, trace: tracePane, analyzer: analyzerPane, spectate: spectatePane,
   };
   consolePanel.append(devtoolsStyle, consoleHeading, devtoolsStatus, anchorBar, devtoolsTabBar, devtoolsOverflowMenu, ...DEVTOOLS_TABS.map((tab) => devtoolsPanes[tab]));
   appendConsoleEntry('hint', 'load a rom, then tap registry chips or quick actions — typing optional. try machine.quantum · machine.state (expandable) · breakpoint(pred.session(\'quantum\').gte(600))');
