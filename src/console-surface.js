@@ -472,6 +472,24 @@ export function groupRegistryRows(rows) {
     }));
 }
 
+// session sync (oz 2027-01-01 21:28 screenshot: gold running in
+// play, devtools status claimed no rom loaded). panels must
+// derive truth from the runtime, not from whether an attach
+// event happened to land: a loaded runtime with a missing or
+// stale (previous-rom) tool session reattaches on next render
+// instead of reporting no rom. only a missing runtime is no rom.
+export function devtoolsSessionSyncAction({ runtime = null, toolSession = null, devConsole = null } = {}) {
+  if (!runtime) return 'no-rom';
+  if (!toolSession || !devConsole) return 'attach';
+  if (toolSession.runtime !== runtime) return 'reattach';
+  return 'ok';
+}
+
+export function devtoolsStatusText(session, { system = 'unknown system', stateHash = '' } = {}) {
+  if (!session) return '○ no rom loaded — load one in play, panels light up here.';
+  return `${session.paused ? '■ paused' : '▶ running'} · q${session.quantum()} · ${system} · ${session.bindings.size} bindings · hash ${String(stateHash).slice(0, 12)}`;
+}
+
 export function devtoolsSummary(session, panels = null) {
   if (!session) {
     return [{ label: 'session', detail: '○ no rom loaded', snippet: null }];

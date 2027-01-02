@@ -8,6 +8,8 @@ import {
   consolePanels,
   coreShouldRun,
   createConsoleSurfaceState,
+  devtoolsSessionSyncAction,
+  devtoolsStatusText,
   formatTraceEvent,
 } from '../src/console-surface.js';
 import { Runtime } from '../src/runtime.js';
@@ -107,6 +109,28 @@ test('console panels: no session is empty panels, trace format is labeled', () =
     formatTraceEvent({ quantum: 7, source: 'tool', type: 'binding-fired', bindingId: 2, hook: 'frame' }),
     'q7 · tool · binding-fired · binding 2 · frame',
   );
+});
+
+test('devtools session sync: loaded runtime never reads as no rom', () => {
+  const { runtime, session } = fixtureSession();
+  const devConsole = createDevConsole(session);
+  // only a missing runtime is no rom
+  assert.equal(devtoolsSessionSyncAction({}), 'no-rom');
+  assert.equal(devtoolsSessionSyncAction({ runtime: null, toolSession: session, devConsole }), 'no-rom');
+  // gold-in-play screenshot shape: rom running, session missing
+  assert.equal(devtoolsSessionSyncAction({ runtime }), 'attach');
+  assert.equal(devtoolsSessionSyncAction({ runtime, toolSession: session }), 'attach');
+  // stale session from a previous rom reattaches
+  const other = new Runtime(runtimeAssemblyFromProfile(DEFAULT_ASSEMBLY_PROFILE));
+  other.loadMedia(FIXTURE_ROM_BYTES);
+  assert.equal(devtoolsSessionSyncAction({ runtime: other, toolSession: session, devConsole }), 'reattach');
+  assert.equal(devtoolsSessionSyncAction({ runtime, toolSession: session, devConsole }), 'ok');
+  // status text: no-rom only without a session; running otherwise
+  assert.match(devtoolsStatusText(null), /no rom loaded/);
+  session.step({});
+  const status = devtoolsStatusText(session, { system: 'chip-8', stateHash: runtime.stateHash() });
+  assert.match(status, /▶ running · q1 · chip-8 · 0 bindings · hash [0-9a-f]{12}/);
+  assert.doesNotMatch(status, /no rom/);
 });
 
 test('devtools anchors: bottom default, right/left/undocked switchable, remembered prefs', async () => {

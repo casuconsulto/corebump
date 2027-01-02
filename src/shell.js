@@ -32,7 +32,7 @@ import { base64ToBytes, bytesToBase64, sha256Hex } from './hash.js';
 import { Runtime } from './runtime.js';
 import { ToolSession, createDevConsole } from './tools.js';
 import { createIndexedDbTraceArchive } from './trace-archive.js';
-import { DEVTOOLS_ANCHORS, DEVTOOLS_TABS, completeReplInput, consolePanels, coreShouldRun, createConsoleSurfaceState, createReplHistory, devtoolsResizePct, filterPanelRows, groupRegistryRows, inspectValue, isPhoneDevtools, loadDevtoolsPrefs, replCompletionCandidates, saveDevtoolsPrefs } from './console-surface.js';
+import { DEVTOOLS_ANCHORS, DEVTOOLS_TABS, completeReplInput, consolePanels, coreShouldRun, createConsoleSurfaceState, createReplHistory, devtoolsResizePct, devtoolsSessionSyncAction, devtoolsStatusText, filterPanelRows, groupRegistryRows, inspectValue, isPhoneDevtools, loadDevtoolsPrefs, replCompletionCandidates, saveDevtoolsPrefs } from './console-surface.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
 import { GAMEBOY_COLOR_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-color-fixture-rom.js';
@@ -1901,8 +1901,11 @@ export function createShell(root, options = {}) {
     return entry;
   }
   function runConsoleSnippet(code) {
+    if (!devConsole && runtime) renderConsolePanels();
     if (!devConsole) {
-      appendConsoleEntry('error', '✕ no tool session: load a rom first.');
+      appendConsoleEntry('error', runtime
+        ? '✕ devtools session attach failed — see devtools status; reopen devtools to retry.'
+        : '✕ no tool session: load a rom first.');
       return null;
     }
     const snippet = String(code ?? '').trim();
@@ -1944,17 +1947,42 @@ export function createShell(root, options = {}) {
   let lastAtlasQuantum = -Infinity;
   let lastPanelQuantum = -1;
   function renderConsolePanels() {
-    if (!devConsole || !toolSession) {
+    // session sync: truth comes from the runtime. a loaded rom
+    // with a missing/stale tool session (attach failed, previous
+    // rom's session) reattaches here instead of claiming no rom
+    // while the game runs in play (oz 2027-01-01 21:28).
+    const syncAction = devtoolsSessionSyncAction({ runtime, toolSession, devConsole });
+    if (syncAction === 'no-rom') {
       for (const key of Object.keys(panelSections)) {
         renderPanelRows(key, [], 'load a rom to open the tool session.');
       }
-      devtoolsStatus.textContent = '○ no rom loaded — load one in play, panels light up here.';
+      devtoolsStatus.textContent = devtoolsStatusText(null);
       return;
+    }
+    if (syncAction !== 'ok') {
+      try {
+        attachToolSession({ render: false });
+      } catch (error) {
+        devtoolsStatus.textContent = `✕ rom loaded (${descriptor.system}) but devtools session attach failed: ${error.message} — game keeps running; reopen devtools to retry.`;
+        return;
+      }
     }
     // one state hash per panel render, shared watch + status:
     // it is a full state encode + sha256, never per-event work.
+    // status lands before row rendering so a panel-row failure
+    // can never leave a stale no-rom claim on screen.
     const stateHash = toolSession.runtime.stateHash();
-    const panels = consolePanels(toolSession, { stateHash });
+    devtoolsStatus.textContent = devtoolsStatusText(toolSession, {
+      system: descriptor.system, stateHash,
+    });
+    lastPanelQuantum = toolSession.quantum();
+    let panels;
+    try {
+      panels = consolePanels(toolSession, { stateHash });
+    } catch (error) {
+      devtoolsStatus.textContent += ` · ✕ panel rows failed: ${error.message}`;
+      return;
+    }
     renderPanelRows('summary', panels.summary, 'no session.');
     renderPanelRows('watch', panels.watch, 'nothing watched yet.');
     renderPanelRows('breakpoints', panels.breakpoints, 'no breakpoints. try: breakpoint(pred.session(\'quantum\').gte(600))');
@@ -1986,12 +2014,10 @@ export function createShell(root, options = {}) {
     devtoolsTabCounts.watch = panels.watch.length + panels.breakpoints.length + panels.pokes.length;
     devtoolsTabCounts.trace = panels.trace.length;
     devtoolsTabCounts.atlas = panels.atlas.length;
-    devtoolsStatus.textContent = `${toolSession.paused ? '■ paused' : '▶ running'} · q${toolSession.quantum()} · ${descriptor.system} · ${toolSession.bindings.size} bindings · hash ${stateHash.slice(0, 12)}`;
-    lastPanelQuantum = toolSession.quantum();
   }
   const renderRegistryPane = renderConsolePanels;
 
-  function attachToolSession() {
+  function attachToolSession({ render = true } = {}) {
     toolSession = new ToolSession(runtime, {
       checkpointInterval: checkpointIntervalFor(descriptor.id),
       traceArchive: createIndexedDbTraceArchive(),
@@ -2005,7 +2031,22 @@ export function createShell(root, options = {}) {
       },
     });
     devConsole = createDevConsole(toolSession);
-    renderRegistryPane();
+    if (render) renderRegistryPane();
+  }
+
+  // attach failure must not abort a load that already swapped the
+  // runtime in: game plays, devtools status names the failure,
+  // and the next panel render retries the attach (session sync).
+  function attachToolSessionOrNote() {
+    try {
+      attachToolSession();
+      return '';
+    } catch (error) {
+      toolSession = null;
+      devConsole = null;
+      devtoolsStatus.textContent = `✕ rom loaded (${descriptor.system}) but devtools session attach failed: ${error.message} — game keeps running; reopen devtools to retry.`;
+      return ` devtools session attach failed (${error.message}); game playing, reopen devtools to retry.`;
+    }
   }
 
   function downloadText(name, text) {
@@ -2057,8 +2098,8 @@ export function createShell(root, options = {}) {
       lastAtlasQuantum = toolSession?.quantum() ?? frame.quantumIndex ?? 0;
       updateAtlasPanel();
     }
-    if (toolSession && consoleSurfaceState.placement !== 'hidden'
-      && Math.abs(toolSession.quantum() - lastPanelQuantum) >= 30) {
+    if (runtime && consoleSurfaceState.placement !== 'hidden'
+      && Math.abs(runtime.quantumIndex() - lastPanelQuantum) >= 30) {
       renderConsolePanels();
     }
     if (frame.fault) {
@@ -2121,7 +2162,7 @@ export function createShell(root, options = {}) {
     sessionLayoutOverrides = null;
     saveDirty = false;
     applyDescriptor(nextDescriptor);
-    attachToolSession();
+    const attachNote = attachToolSessionOrNote();
     running = true;
     pauseButton.textContent = 'pause';
     refreshFocusBadge();
@@ -2132,7 +2173,7 @@ export function createShell(root, options = {}) {
       ? ` cartridge ram ${result.persistentBytesLength} bytes${result.cartridge.battery ? ' with battery' : ''}; persistent bytes are shell-owned.`
       : '';
     pushRomUrl(result.romHash);
-    setStatus(`loaded ${romName}${titleNote} on the ${nextDescriptor.system} core (${result.romSize} bytes, rom hash ${result.romHash.slice(0, 12)}…).${persistentNote} playing.`);
+    setStatus(`loaded ${romName}${titleNote} on the ${nextDescriptor.system} core (${result.romSize} bytes, rom hash ${result.romHash.slice(0, 12)}…).${persistentNote} playing.${attachNote}`);
     return result;
   }
 
@@ -2268,12 +2309,12 @@ export function createShell(root, options = {}) {
     sessionLayoutOverrides = null;
     saveDirty = false;
     applyDescriptor(nextDescriptor);
-    attachToolSession();
+    const attachNote = attachToolSessionOrNote();
     running = true;
     pauseButton.textContent = 'pause';
     refreshFocusBadge();
     updateAtlasPanel();
-    setStatus(`resumed ${romName} on the ${nextDescriptor.system} core at quantum ${record.snapshot.header.quantumIndex} from local storage.`);
+    setStatus(`resumed ${romName} on the ${nextDescriptor.system} core at quantum ${record.snapshot.header.quantumIndex} from local storage.${attachNote}`);
     return true;
   }
 
