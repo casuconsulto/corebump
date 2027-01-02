@@ -313,7 +313,7 @@ test('nes manifest: fields, two ports, mappers, accuracy caps, permissions, prov
   assert.equal(manifest.inputSubset.ports.length, 2);
   assert.equal(manifest.inputSubset.frame.fields.length, 16);
   assert.equal(manifest.accuracy.derivedTier, 'self-reported');
-  assert.equal(manifest.accuracy.areas.length, 21);
+  assert.equal(manifest.accuracy.areas.length, 30);
   const effective = Object.fromEntries(
     manifest.accuracy.areas.map((area) => [area.id, area.effectiveLabel ?? area.label]),
   );

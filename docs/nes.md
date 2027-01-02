@@ -89,7 +89,7 @@ implemented:
 - power-on ram zeroed by declared choice; ppu register write
   suppression after power-on/reset unmodeled.
 - absences by declaration: pal/dendy, mappers outside
-  {0, 1, 2, 3, 4, 7}, expansion audio, fds/coprocessors,
+  {0, 1, 2, 3, 4, 6, 7, 11, 15, 17, 34, 66, 71, 79, 113}, expansion audio, fds/coprocessors,
   zapper/light gun and other specialized peripherals, vs. system,
   playchoice-10, nes 2.0 headers.
 

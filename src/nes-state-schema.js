@@ -74,6 +74,12 @@ export const NES_MAPPER_STATE_FIELDS = {
     'irqLatch', 'irqCounter', 'irqReload', 'irqEnable', 'irqFlag',
   ],
   7: ['bank', 'page'],
+  6: ['latch','latchMode','protect','mirrorType','bankMode','mode4500','prgRegs','sharedChr','chrRegs','ntRegs','irqCounter','irqCounting','irqFlag','scratch'],
+  17: ['latch','latchMode','protect','mirrorType','bankMode','mode4500','prgRegs','sharedChr','chrRegs','ntRegs','irqCounter','irqCounting','irqFlag','scratch'],
+  11: ['prgBank','chrBank'], 15: ['mode','data'],
+  34: ['prgBank','chrBank0','chrBank1'], 66: ['prgBank','chrBank'],
+  71: ['bank','singleActive','singlePage'], 79: ['prgBank','chrBank'],
+  113: ['mirror','prgBank','chrBank'],
 };
 
 export const NES_STATE_SCHEMA = {
@@ -241,6 +247,13 @@ export function defaultMapperState(mapper) {
       };
     case 7:
       return { bank: 0, page: 0 };
+    case 6: case 17:
+      return { latch:0,latchMode:1,protect:true,mirrorType:3,bankMode:0,mode4500:mapper===6?0x42:0x47,prgRegs:[0,0,0,0],sharedChr:0,chrRegs:[0,1,2,3,4,5,6,7],ntRegs:[8,9,10,11],irqCounter:0,irqCounting:false,irqFlag:false,scratch:new Uint8Array(4096) };
+    case 11: case 66: case 79: return {prgBank:0,chrBank:0};
+    case 15: return {mode:0,data:0};
+    case 34: return {prgBank:0,chrBank0:0,chrBank1:0};
+    case 71: return {bank:0,singleActive:false,singlePage:0};
+    case 113: return {mirror:0,prgBank:0,chrBank:0};
     default:
       return {};
   }
@@ -249,7 +262,7 @@ export function defaultMapperState(mapper) {
 function encodeMapper(mapperState, mapper) {
   const out = {};
   for (const field of NES_MAPPER_STATE_FIELDS[mapper] ?? []) {
-    out[field] = field === 'regs' ? [...mapperState.regs] : mapperState[field];
+    out[field] = Array.isArray(mapperState[field]) ? [...mapperState[field]] : mapperState[field] instanceof Uint8Array ? bytesToBase64(mapperState[field]) : mapperState[field];
   }
   return out;
 }
@@ -295,7 +308,21 @@ function decodeMapper(encoded, mapper) {
   } else if (mapper === 7) {
     out.bank = checkInt(encoded.bank, 0, 15, 'mapper.bank');
     out.page = checkInt(encoded.page, 0, 1, 'mapper.page');
-  }
+  } else if (mapper === 6 || mapper === 17) {
+    out.latch=checkInt(encoded.latch,0,255,'mapper.latch'); out.latchMode=checkInt(encoded.latchMode,0,7,'mapper.latchMode');
+    out.protect=checkBool(encoded.protect,'mapper.protect'); out.mirrorType=checkInt(encoded.mirrorType,0,3,'mapper.mirrorType');
+    out.bankMode=checkInt(encoded.bankMode,0,4,'mapper.bankMode'); if(![0,2,4].includes(out.bankMode)) throw schemaError('mapper.bankMode non-canonical');
+    out.mode4500=checkInt(encoded.mode4500,0,255,'mapper.mode4500');
+    for(const [f,n,max] of [['prgRegs',4,63],['chrRegs',8,255],['ntRegs',4,255]]){ if(!Array.isArray(encoded[f])||encoded[f].length!==n) throw schemaError(`mapper.${f} length`); out[f]=encoded[f].map((v,i)=>checkInt(v,0,max,`mapper.${f}[${i}]`)); }
+    out.sharedChr=checkInt(encoded.sharedChr,0,3,'mapper.sharedChr'); out.irqCounter=checkInt(encoded.irqCounter,0,65535,'mapper.irqCounter');
+    out.irqCounting=checkBool(encoded.irqCounting,'mapper.irqCounting'); out.irqFlag=checkBool(encoded.irqFlag,'mapper.irqFlag');
+    out.scratch=decodeBytesField(encoded.scratch,4096,'mapper.scratch');
+  } else if ([11,66,79].includes(mapper)) {
+    out.prgBank=checkInt(encoded.prgBank,0,mapper===79?1:3,'mapper.prgBank'); out.chrBank=checkInt(encoded.chrBank,0,mapper===11?15:mapper===66?3:7,'mapper.chrBank');
+  } else if (mapper===15) { out.mode=checkInt(encoded.mode,0,3,'mapper.mode'); out.data=checkInt(encoded.data,0,255,'mapper.data');
+  } else if (mapper===34) { out.prgBank=checkInt(encoded.prgBank,0,3,'mapper.prgBank'); out.chrBank0=checkInt(encoded.chrBank0,0,15,'mapper.chrBank0'); out.chrBank1=checkInt(encoded.chrBank1,0,15,'mapper.chrBank1');
+  } else if (mapper===71) { out.bank=checkInt(encoded.bank,0,15,'mapper.bank'); out.singleActive=checkBool(encoded.singleActive,'mapper.singleActive'); out.singlePage=checkInt(encoded.singlePage,0,1,'mapper.singlePage');
+  } else if (mapper===113) { out.mirror=checkInt(encoded.mirror,0,1,'mapper.mirror'); out.prgBank=checkInt(encoded.prgBank,0,7,'mapper.prgBank'); out.chrBank=checkInt(encoded.chrBank,0,15,'mapper.chrBank'); }
   return out;
 }
 
@@ -500,7 +527,7 @@ export function decodeNesState(encoded, cartridge) {
       oam,
       palette,
       nametable,
-      chrRam: decodeBytesField(encoded.chrRam, cartridge.chrRam ? 8192 : 0, 'chrRam'),
+      chrRam: decodeBytesField(encoded.chrRam, cartridge.chrRam ? (cartridge.chrRamSize ?? 8192) : 0, 'chrRam'),
       framePixels,
     },
     apu: {
@@ -653,7 +680,15 @@ export function encodeNesCanonicalBytes(state, cartridge) {
     bool(m.irqReload); bool(m.irqEnable); bool(m.irqFlag);
   } else if (mapper === 7) {
     u8(m.bank); u8(m.page);
-  }
+  } else if (mapper===6||mapper===17) {
+    u8(m.latch);u8(m.latchMode);bool(m.protect);u8(m.mirrorType);u8(m.bankMode);u8(m.mode4500);
+    m.prgRegs.forEach(u8);u8(m.sharedChr);m.chrRegs.forEach(u8);m.ntRegs.forEach(u8);
+    u16(m.irqCounter);bool(m.irqCounting);bool(m.irqFlag);raw(m.scratch);
+  } else if ([11,66,79].includes(mapper)) { u8(m.prgBank);u8(m.chrBank);
+  } else if (mapper===15) { u8(m.mode);u8(m.data);
+  } else if (mapper===34) { u8(m.prgBank);u8(m.chrBank0);u8(m.chrBank1);
+  } else if (mapper===71) { u8(m.bank);bool(m.singleActive);u8(m.singlePage);
+  } else if (mapper===113) { u8(m.mirror);u8(m.prgBank);u8(m.chrBank); }
 
   const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
   const out = new Uint8Array(total);

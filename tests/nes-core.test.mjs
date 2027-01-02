@@ -96,8 +96,8 @@ test('declaration: identity, media, two ports, capabilities, quantum, outputs', 
   assert.equal(declaration.identity.id, 'corebump.nes');
   assert.equal(declaration.system, 'NES (NTSC)');
   assert.equal(declaration.mediaFormats[0].extensions[0], '.nes');
-  assert.deepEqual(declaration.mediaFormats[0].supportedMappers, [0, 1, 2, 3, 4, 7]);
-  assert.equal(declaration.mediaFormats[0].mapperCapabilities.length, 6);
+  assert.deepEqual(declaration.mediaFormats[0].supportedMappers, [0, 1, 2, 3, 4, 6, 7, 11, 15, 17, 34, 66, 71, 79, 113]);
+  assert.equal(declaration.mediaFormats[0].mapperCapabilities.length, 15);
   assert.equal(declaration.inputPorts.length, 2);
   for (const port of declaration.inputPorts) {
     assert.deepEqual(port.fields, [
@@ -124,7 +124,7 @@ test('declaration: identity, media, two ports, capabilities, quantum, outputs', 
   assert.equal(declaration.persistentStorage.present, true);
   assert.equal(declaration.determinism.guaranteed, true);
   assert.equal(declaration.accuracy.derivedTier, 'self-reported');
-  assert.equal(declaration.accuracy.areas.length, 21);
+  assert.equal(declaration.accuracy.areas.length, 30);
 });
 
 test('boot state matches the declared power-on values; first quantum shape', () => {

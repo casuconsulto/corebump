@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "10202ca2fa9ae1a92948700bc36e214a139fa35d14a9dc3ae4be9d46e81679b2",
+  "contentHash": "d3df3627d14dab8f3c44b9c7ec8505ef59424ee1b842ee483d959446e8780ddf",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -89,6 +89,105 @@
           "prgRam": "only when the header declares it",
           "irq": "none",
           "busConflicts": "unmodeled by declaration; written value taken as-is"
+        },
+        {
+          "id": "mapper-6-magic-card",
+          "number": 6,
+          "name": "MAGIC-CARD",
+          "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+          "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+          "mirroring": "per docs/nes-mapper-batch1-spec.md",
+          "prgRam": "per docs/nes-mapper-batch1-spec.md",
+          "irq": "16-bit counter, cpu-cycle or scanline-granular a12 source",
+          "busConflicts": "not applicable"
+        },
+        {
+          "id": "mapper-11-color-dreams",
+          "number": 11,
+          "name": "COLOR-DREAMS",
+          "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+          "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+          "mirroring": "per docs/nes-mapper-batch1-spec.md",
+          "prgRam": "per docs/nes-mapper-batch1-spec.md",
+          "irq": "none",
+          "busConflicts": "unmodeled by declaration; written value taken as-is"
+        },
+        {
+          "id": "mapper-15-multicart",
+          "number": 15,
+          "name": "MULTICART",
+          "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+          "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+          "mirroring": "per docs/nes-mapper-batch1-spec.md",
+          "prgRam": "per docs/nes-mapper-batch1-spec.md",
+          "irq": "none",
+          "busConflicts": "unmodeled by declaration; written value taken as-is"
+        },
+        {
+          "id": "mapper-17-super-magic-card",
+          "number": 17,
+          "name": "SUPER-MAGIC-CARD",
+          "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+          "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+          "mirroring": "per docs/nes-mapper-batch1-spec.md",
+          "prgRam": "per docs/nes-mapper-batch1-spec.md",
+          "irq": "16-bit counter, cpu-cycle or scanline-granular a12 source",
+          "busConflicts": "not applicable"
+        },
+        {
+          "id": "mapper-34-bnrom-nina",
+          "number": 34,
+          "name": "BNROM-NINA",
+          "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+          "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+          "mirroring": "per docs/nes-mapper-batch1-spec.md",
+          "prgRam": "per docs/nes-mapper-batch1-spec.md",
+          "irq": "none",
+          "busConflicts": "unmodeled by declaration; written value taken as-is"
+        },
+        {
+          "id": "mapper-66-gxrom",
+          "number": 66,
+          "name": "GXROM",
+          "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+          "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+          "mirroring": "per docs/nes-mapper-batch1-spec.md",
+          "prgRam": "per docs/nes-mapper-batch1-spec.md",
+          "irq": "none",
+          "busConflicts": "unmodeled by declaration; written value taken as-is"
+        },
+        {
+          "id": "mapper-71-camerica",
+          "number": 71,
+          "name": "CAMERICA",
+          "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+          "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+          "mirroring": "per docs/nes-mapper-batch1-spec.md",
+          "prgRam": "per docs/nes-mapper-batch1-spec.md",
+          "irq": "none",
+          "busConflicts": "not applicable"
+        },
+        {
+          "id": "mapper-79-nina-03-06",
+          "number": 79,
+          "name": "NINA-03-06",
+          "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+          "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+          "mirroring": "per docs/nes-mapper-batch1-spec.md",
+          "prgRam": "per docs/nes-mapper-batch1-spec.md",
+          "irq": "none",
+          "busConflicts": "not applicable"
+        },
+        {
+          "id": "mapper-113-hes-ntd8",
+          "number": 113,
+          "name": "HES-NTD8",
+          "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+          "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+          "mirroring": "per docs/nes-mapper-batch1-spec.md",
+          "prgRam": "per docs/nes-mapper-batch1-spec.md",
+          "irq": "none",
+          "busConflicts": "not applicable"
         }
       ],
       "supportedMappers": [
@@ -97,9 +196,18 @@
         2,
         3,
         4,
-        7
+        6,
+        7,
+        11,
+        15,
+        17,
+        34,
+        66,
+        71,
+        79,
+        113
       ],
-      "absentMappers": "every mapper outside {0, 1, 2, 3, 4, 7} is absent and refused at load by number (unsupported-mapper-<n>); expansion audio, fds, and coprocessors are absent",
+      "absentMappers": "every mapper outside {0, 1, 2, 3, 4, 6, 7, 11, 15, 17, 34, 66, 71, 79, 113} is absent and refused at load by number (unsupported-mapper-<n>); expansion audio, fds, and coprocessors are absent",
       "refusedHeaders": "nes 2.0 headers refused by name (nes-2.0-header); vs. system and playchoice-10 refused by name; pal-only headers refused by name (ntsc core); malformed, truncated, and trailing-bytes images refused by name",
       "archaicHeaders": "bytes 12-15 nonzero: mapper high nibble, prg ram size, and tv fields ignored per the format cleanup rule",
       "bankMasking": "every selected bank number is reduced modulo the number of banks of that size present"
@@ -195,6 +303,51 @@
       },
       {
         "id": "mapper-7-aorom",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-6-magic-card",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-11-color-dreams",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-15-multicart",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-17-super-magic-card",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-34-bnrom-nina",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-66-gxrom",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-71-camerica",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-79-nina-03-06",
+        "apiVersion": 1,
+        "mandatory": false
+      },
+      {
+        "id": "mapper-113-hes-ntd8",
         "apiVersion": 1,
         "mandatory": false
       }
@@ -722,9 +875,108 @@
         "prgRam": "only when the header declares it",
         "irq": "none",
         "busConflicts": "unmodeled by declaration; written value taken as-is"
+      },
+      {
+        "id": "mapper-6-magic-card",
+        "number": 6,
+        "name": "MAGIC-CARD",
+        "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+        "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+        "mirroring": "per docs/nes-mapper-batch1-spec.md",
+        "prgRam": "per docs/nes-mapper-batch1-spec.md",
+        "irq": "16-bit counter, cpu-cycle or scanline-granular a12 source",
+        "busConflicts": "not applicable"
+      },
+      {
+        "id": "mapper-11-color-dreams",
+        "number": 11,
+        "name": "COLOR-DREAMS",
+        "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+        "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+        "mirroring": "per docs/nes-mapper-batch1-spec.md",
+        "prgRam": "per docs/nes-mapper-batch1-spec.md",
+        "irq": "none",
+        "busConflicts": "unmodeled by declaration; written value taken as-is"
+      },
+      {
+        "id": "mapper-15-multicart",
+        "number": 15,
+        "name": "MULTICART",
+        "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+        "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+        "mirroring": "per docs/nes-mapper-batch1-spec.md",
+        "prgRam": "per docs/nes-mapper-batch1-spec.md",
+        "irq": "none",
+        "busConflicts": "unmodeled by declaration; written value taken as-is"
+      },
+      {
+        "id": "mapper-17-super-magic-card",
+        "number": 17,
+        "name": "SUPER-MAGIC-CARD",
+        "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+        "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+        "mirroring": "per docs/nes-mapper-batch1-spec.md",
+        "prgRam": "per docs/nes-mapper-batch1-spec.md",
+        "irq": "16-bit counter, cpu-cycle or scanline-granular a12 source",
+        "busConflicts": "not applicable"
+      },
+      {
+        "id": "mapper-34-bnrom-nina",
+        "number": 34,
+        "name": "BNROM-NINA",
+        "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+        "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+        "mirroring": "per docs/nes-mapper-batch1-spec.md",
+        "prgRam": "per docs/nes-mapper-batch1-spec.md",
+        "irq": "none",
+        "busConflicts": "unmodeled by declaration; written value taken as-is"
+      },
+      {
+        "id": "mapper-66-gxrom",
+        "number": 66,
+        "name": "GXROM",
+        "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+        "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+        "mirroring": "per docs/nes-mapper-batch1-spec.md",
+        "prgRam": "per docs/nes-mapper-batch1-spec.md",
+        "irq": "none",
+        "busConflicts": "unmodeled by declaration; written value taken as-is"
+      },
+      {
+        "id": "mapper-71-camerica",
+        "number": 71,
+        "name": "CAMERICA",
+        "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+        "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+        "mirroring": "per docs/nes-mapper-batch1-spec.md",
+        "prgRam": "per docs/nes-mapper-batch1-spec.md",
+        "irq": "none",
+        "busConflicts": "not applicable"
+      },
+      {
+        "id": "mapper-79-nina-03-06",
+        "number": 79,
+        "name": "NINA-03-06",
+        "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+        "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+        "mirroring": "per docs/nes-mapper-batch1-spec.md",
+        "prgRam": "per docs/nes-mapper-batch1-spec.md",
+        "irq": "none",
+        "busConflicts": "not applicable"
+      },
+      {
+        "id": "mapper-113-hes-ntd8",
+        "number": 113,
+        "name": "HES-NTD8",
+        "prgBanking": "per docs/nes-mapper-batch1-spec.md",
+        "chrBanking": "per docs/nes-mapper-batch1-spec.md",
+        "mirroring": "per docs/nes-mapper-batch1-spec.md",
+        "prgRam": "per docs/nes-mapper-batch1-spec.md",
+        "irq": "none",
+        "busConflicts": "not applicable"
       }
     ],
-    "knownAbsences": "unofficial opcodes, pal/dendy timing, mappers outside {0, 1, 2, 3, 4, 7}, expansion audio, fds, coprocessors, zapper/light gun and specialized peripherals, four-player adapters, vs. system, playchoice-10, nes 2.0 headers, bus conflicts, open-bus reads (declared 0)",
+    "knownAbsences": "unofficial opcodes, pal/dendy timing, mappers outside {0, 1, 2, 3, 4, 6, 7, 11, 15, 17, 34, 66, 71, 79, 113}, expansion audio, fds, coprocessors, zapper/light gun and specialized peripherals, four-player adapters, vs. system, playchoice-10, nes 2.0 headers, bus conflicts, open-bus reads (declared 0)",
     "mutatorPoke": "poke-memory writes through the ordinary cpu write path at a quantum boundary (mapper/ppu/apu side effects apply); poke-register indices 0..5 are a x y sp p pc (p normalized, pc 16-bit)",
     "specDefects": "quantum overshoot bound does not cover a straddling dma halt (carried phase + in-progress frame buffer are state); apu enable bits are state because length-load gating needs them at length 0; accuracy area count in the spec table is 21, not 20"
   },
@@ -882,6 +1134,85 @@
         "effectiveLabel": "self-reported"
       },
       {
+        "id": "mapper-6-magic-card",
+        "label": "self-reported",
+        "evidence": "tests/nes-mapper-batch1.test.mjs synthetic signature-bank images per docs/nes-mapper-batch1-spec.md.",
+        "knownFailures": [
+          "play-mode subset only; copier functions absent, prg write-protect inert"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "mapper-11-color-dreams",
+        "label": "self-reported",
+        "evidence": "tests/nes-mapper-batch1.test.mjs synthetic signature-bank images per docs/nes-mapper-batch1-spec.md.",
+        "knownFailures": [
+          "bus conflicts unmodeled, power-on latch declared"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "mapper-15-multicart",
+        "label": "self-reported",
+        "evidence": "tests/nes-mapper-batch1.test.mjs synthetic signature-bank images per docs/nes-mapper-batch1-spec.md.",
+        "knownFailures": [
+          "bus conflicts unmodeled, mapper-hack images not accommodated"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "mapper-17-super-magic-card",
+        "label": "self-reported",
+        "evidence": "tests/nes-mapper-batch1.test.mjs synthetic signature-bank images per docs/nes-mapper-batch1-spec.md.",
+        "knownFailures": [
+          "play-mode subset only; copier and mmc4 latch absent"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "mapper-34-bnrom-nina",
+        "label": "self-reported",
+        "evidence": "tests/nes-mapper-batch1.test.mjs synthetic signature-bank images per docs/nes-mapper-batch1-spec.md.",
+        "knownFailures": [
+          "bnrom bus conflicts unmodeled, variant heuristic without submapper"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "mapper-66-gxrom",
+        "label": "self-reported",
+        "evidence": "tests/nes-mapper-batch1.test.mjs synthetic signature-bank images per docs/nes-mapper-batch1-spec.md.",
+        "knownFailures": [
+          "bus conflicts unmodeled, power-on latch declared"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "mapper-71-camerica",
+        "label": "self-reported",
+        "evidence": "tests/nes-mapper-batch1.test.mjs synthetic signature-bank images per docs/nes-mapper-batch1-spec.md.",
+        "knownFailures": [
+          "variant heuristic without submapper"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
+        "id": "mapper-79-nina-03-06",
+        "label": "test-verified",
+        "evidence": "tests/nes-mapper-batch1.test.mjs synthetic signature-bank images per docs/nes-mapper-batch1-spec.md.",
+        "knownFailures": [],
+        "effectiveLabel": "test-verified"
+      },
+      {
+        "id": "mapper-113-hes-ntd8",
+        "label": "self-reported",
+        "evidence": "tests/nes-mapper-batch1.test.mjs synthetic signature-bank images per docs/nes-mapper-batch1-spec.md.",
+        "knownFailures": [
+          "hardwired-mirroring images mirror wrong"
+        ],
+        "effectiveLabel": "self-reported"
+      },
+      {
         "id": "cartridge-format",
         "label": "test-verified",
         "evidence": "tests/nes-core.test.mjs checks header validation and every named refusal (bad magic, truncated, trailing bytes, nes 2.0, vs. system, playchoice-10, pal-only, unsupported mapper by number, oversized prg ram), archaic-header cleanup, trainer load address, battery prg ram round-trip through the persistent handshake, and volatile prg ram zeroed at power-on.",
@@ -924,7 +1255,7 @@
       {
         "id": "known-absences",
         "label": "self-reported",
-        "evidence": "declared absences, each named and refusal/fault tested in tests/nes-core.test.mjs: unofficial opcodes (deterministic fault), pal/dendy timing, mappers outside {0, 1, 2, 3, 4, 7}, expansion audio, fds and coprocessors, zapper/light gun and other specialized peripherals, vs. system and playchoice-10, nes 2.0 headers, bus conflicts, open-bus reads. the absence list itself is a declaration, so the area is self-reported.",
+        "evidence": "declared absences, each named and refusal/fault tested in tests/nes-core.test.mjs: unofficial opcodes (deterministic fault), pal/dendy timing, mappers outside {0, 1, 2, 3, 4, 6, 7, 11, 15, 17, 34, 66, 71, 79, 113}, expansion audio, fds and coprocessors, zapper/light gun and other specialized peripherals, vs. system and playchoice-10, nes 2.0 headers, bus conflicts, open-bus reads. the absence list itself is a declaration, so the area is self-reported.",
         "knownFailures": [
           "unofficial opcodes, pal, unsupported mappers, expansion audio, specialized peripherals, and nes 2.0 are absent by declaration"
         ],
@@ -999,6 +1330,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "12797126f0b0461d13809dc7e95ddef49c4eb3566cf85d729c439ec5cbab6575"
+    "value": "1f12883fd85388d62ed4c15cd490e4bbc9ab86081b253a3e0a4c2553d45fc7f2"
   }
 }

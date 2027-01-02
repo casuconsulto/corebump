@@ -5,7 +5,7 @@
 // plus declared optional capabilities (inspection state/memory,
 // mutator poke, recorded reset event) that first-party tooling uses
 // through the same public api as everyone else. no reference emulator
-// code was read or fetched; mappers {0, 1, 2, 3, 4, 7} are declared
+// code was read or fetched; mappers {0, 1, 2, 3, 4, 6, 7, 11, 15, 17, 34, 66, 71, 79, 113} are declared
 // capabilities and everything outside the named set is refused by
 // name at load.
 //
@@ -172,6 +172,13 @@ export const NES_MAPPER_CAPABILITIES = [
     irq: 'none',
     busConflicts: 'unmodeled by declaration; written value taken as-is',
   },
+  ...[[6,'MAGIC-CARD'],[11,'COLOR-DREAMS'],[15,'MULTICART'],[17,'SUPER-MAGIC-CARD'],[34,'BNROM-NINA'],[66,'GXROM'],[71,'CAMERICA'],[79,'NINA-03-06'],[113,'HES-NTD8']].map(([number,name])=>({
+    id:`mapper-${number}-${name.toLowerCase()}`,number,name,
+    prgBanking:'per docs/nes-mapper-batch1-spec.md',chrBanking:'per docs/nes-mapper-batch1-spec.md',
+    mirroring:'per docs/nes-mapper-batch1-spec.md',prgRam:'per docs/nes-mapper-batch1-spec.md',
+    irq:number===6||number===17?'16-bit counter, cpu-cycle or scanline-granular a12 source':'none',
+    busConflicts:[11,15,34,66].includes(number)?'unmodeled by declaration; written value taken as-is':'not applicable',
+  })),
 ];
 
 export function nesDeclaration() {
@@ -186,8 +193,8 @@ export function nesDeclaration() {
         extensions: ['.nes'],
         format: 'iNES: 16-byte header, optional 512-byte trainer, prg rom in 16 kb units, chr rom in 8 kb units (0 = 8 kb chr ram)',
         mapperCapabilities: NES_MAPPER_CAPABILITIES,
-        supportedMappers: [0, 1, 2, 3, 4, 7],
-        absentMappers: 'every mapper outside {0, 1, 2, 3, 4, 7} is absent and refused at load by number (unsupported-mapper-<n>); expansion audio, fds, and coprocessors are absent',
+        supportedMappers: NES_MAPPER_CAPABILITIES.map((m)=>m.number).sort((a,b)=>a-b),
+        absentMappers: 'every mapper outside {0, 1, 2, 3, 4, 6, 7, 11, 15, 17, 34, 66, 71, 79, 113} is absent and refused at load by number (unsupported-mapper-<n>); expansion audio, fds, and coprocessors are absent',
         refusedHeaders: 'nes 2.0 headers refused by name (nes-2.0-header); vs. system and playchoice-10 refused by name; pal-only headers refused by name (ntsc core); malformed, truncated, and trailing-bytes images refused by name',
         archaicHeaders: 'bytes 12-15 nonzero: mapper high nibble, prg ram size, and tv fields ignored per the format cleanup rule',
         bankMasking: 'every selected bank number is reduced modulo the number of banks of that size present',
@@ -258,7 +265,7 @@ export function nesDeclaration() {
       errorSurface: 'thrown Error with a stable code string; rejected loads and restores name their reason (cartridge refusals carry the refusal name) and do not mutate the machine',
       timingModel: 'instruction-granular against a dot counter: bus effects land as a unit, then ppu/apu time advances by the cycle count applying scheduled events in order; scanline-granularity rendering',
       mappers: NES_MAPPER_CAPABILITIES,
-      knownAbsences: 'unofficial opcodes, pal/dendy timing, mappers outside {0, 1, 2, 3, 4, 7}, expansion audio, fds, coprocessors, zapper/light gun and specialized peripherals, four-player adapters, vs. system, playchoice-10, nes 2.0 headers, bus conflicts, open-bus reads (declared 0)',
+      knownAbsences: 'unofficial opcodes, pal/dendy timing, mappers outside {0, 1, 2, 3, 4, 6, 7, 11, 15, 17, 34, 66, 71, 79, 113}, expansion audio, fds, coprocessors, zapper/light gun and specialized peripherals, four-player adapters, vs. system, playchoice-10, nes 2.0 headers, bus conflicts, open-bus reads (declared 0)',
       mutatorPoke: 'poke-memory writes through the ordinary cpu write path at a quantum boundary (mapper/ppu/apu side effects apply); poke-register indices 0..5 are a x y sp p pc (p normalized, pc 16-bit)',
       specDefects: 'quantum overshoot bound does not cover a straddling dma halt (carried phase + in-progress frame buffer are state); apu enable bits are state because length-load gating needs them at length 0; accuracy area count in the spec table is 21, not 20',
     },
@@ -280,7 +287,8 @@ function loadRejected(name, detail) {
 }
 
 const NES_MAPPER_NAMES = {
-  0: 'NROM', 1: 'MMC1', 2: 'UxROM', 3: 'CNROM', 4: 'MMC3', 7: 'AOROM',
+  0: 'NROM', 1: 'MMC1', 2: 'UxROM', 3: 'CNROM', 4: 'MMC3', 6:'MAGIC-CARD', 7: 'AOROM',
+  11:'COLOR-DREAMS',15:'MULTICART',17:'SUPER-MAGIC-CARD',34:'BNROM-NINA',66:'GXROM',71:'CAMERICA',79:'NINA-03-06',113:'HES-NTD8',
 };
 
 // parse and validate an ines image without mutating anything. throws
@@ -320,7 +328,7 @@ export function inspectNesCartridge(bytes) {
   if (!(mapper in NES_MAPPER_NAMES)) {
     throw loadRejected(
       `unsupported-mapper-${mapper}`,
-      `mapper ${mapper} is not in the declared capability set {0, 1, 2, 3, 4, 7}`,
+      `mapper ${mapper} is not in the declared capability set {0, 1, 2, 3, 4, 6, 7, 11, 15, 17, 34, 66, 71, 79, 113}`,
     );
   }
   const fourScreen = (byte6 & 0x08) !== 0;
@@ -360,24 +368,36 @@ export function inspectNesCartridge(bytes) {
       `mapper 7 (AOROM) prg rom must be a multiple of 32 kb, header declares ${prgRomSize} bytes`,
     );
   }
+  const caps={6:[262144,32768,16384],17:[524288,262144,32768],11:[131072,131072,32768],15:[1048576,8192,32768],34:[131072,65536,32768],66:[131072,32768,32768],71:[262144,8192,16384],79:[65536,65536,32768],113:[262144,131072,32768]}[mapper];
+  if(caps){
+    if(prgRomSize>caps[0]||prgRomSize<caps[2]||prgRomSize%caps[2]!==0) throw loadRejected(`mapper-${mapper}-prg-size`,`mapper ${mapper} prg rom ${prgRomSize} bytes outside declared capacity/granularity`);
+    if(chrRomSize>caps[1]) throw loadRejected(`mapper-${mapper}-chr-size`,`mapper ${mapper} chr rom ${chrRomSize} bytes exceeds declared capacity ${caps[1]}`);
+    if(mapper===34 && chrRomSize>8192 && prgRomSize>65536) throw loadRejected('mapper-34-prg-size','nina variant prg capacity 64 kb');
+  }
   const declaredPrgRamUnits = archaic ? 0 : bytes[8];
-  if (declaredPrgRamUnits > 1) {
+  if (declaredPrgRamUnits > 1 && mapper!==6 && mapper!==17) {
     throw loadRejected(
       'prg-ram-too-large',
       `header declares ${declaredPrgRamUnits * 8192} bytes of prg ram; no mapper in the named set banks prg ram above 8 kb`,
     );
   }
-  const prgRamPresent = battery || declaredPrgRamUnits > 0 || trainer
+  const magic = mapper===6||mapper===17;
+  const nina34 = mapper===34 && chrRomSize>8192;
+  const prgRamPresent = magic || nina34 || battery || declaredPrgRamUnits > 0 || trainer
     || mapper === 1 || mapper === 4;
-  const prgRamSize = prgRamPresent ? 8192 : 0;
+  const prgRamSize = magic ? 32768 : prgRamPresent ? 8192 : 0;
+  const chrRamSize = magic ? (mapper===6?32768:262144)
+    : chrUnits===0 ? ({11:131072,34:8192,66:32768,79:65536,113:131072}[mapper] ?? 8192) : 0;
   return {
     mapper,
     mapperName: NES_MAPPER_NAMES[mapper],
     prgRomSize,
     chrRomSize,
-    chrRam: chrUnits === 0,
+    chrRam: magic || chrUnits === 0,
+    chrRamSize,
+    variant: mapper===34 ? (nina34?'nina':'bnrom') : null,
     prgRamSize,
-    battery,
+    battery: magic ? false : battery,
     trainer,
     fourScreen,
     mirroring,
@@ -499,7 +519,7 @@ export class NesCore {
         oam: new Uint8Array(256),
         palette: new Uint8Array(32),
         nametable: new Uint8Array(4096),
-        chrRam: new Uint8Array(cartridge !== null && cartridge.chrRam ? 8192 : 0),
+        chrRam: new Uint8Array(cartridge !== null && cartridge.chrRam ? (cartridge.chrRamSize ?? 8192) : 0),
         framePixels: new Uint8Array(NES_VIDEO_WIDTH * NES_VIDEO_HEIGHT),
       },
       apu: {
@@ -591,7 +611,18 @@ export class NesCore {
     this.pendingInputMasks = [0, 0];
     this.completedFrame = new Uint8Array(NES_VIDEO_WIDTH * NES_VIDEO_HEIGHT);
     this.frameCompleted = false;
-    this.state.cpu.pc = this.readBus(0xfffc) | (this.readBus(0xfffd) << 8);
+    if(cartridge.mapper===6||cartridge.mapper===17){
+      const padded=new Uint8Array(cartridge.mapper===6?262144:524288); padded.set(this.prgRom); this.prgRom=padded;
+      this.state.ppu.chrRam.set(this.chrRom.subarray(0,this.state.ppu.chrRam.length));
+      const m=this.state.mapper; m.mirrorType=cartridge.mirroring==='vertical'?2:3;
+      const banks8=cartridge.prgRomSize/8192; m.prgRegs=[0,1,2,3].map(i=>((banks8-4+i)%64+64)%64);
+      if(cartridge.mapper===17) m.bankMode=4;
+    }
+    const resetPc=this.readBus(0xfffc) | (this.readBus(0xfffd) << 8);
+    this.state.cpu.pc=resetPc;
+    if(cartridge.trainer && cartridge.mapper===6){
+      const ret=(resetPc-1)&0xffff; this.state.ram[0x1fd]=ret>>8; this.state.ram[0x1fc]=ret&0xff; this.state.cpu.sp=0xfb; this.state.cpu.pc=0x7003;
+    } else if(cartridge.trainer && cartridge.mapper===17){ this.state.cpu.pc=0x7000; }
     return {
       romHash,
       romSize: cartridge.romSize,
@@ -771,6 +802,7 @@ export class NesCore {
     state.cpu.fault = null;
     state.cpu.sp = (state.cpu.sp - 3) & 0xff;
     state.cpu.p |= 0x04;
+    if(this.cartridge.mapper===15){state.mapper.mode=0;state.mapper.data=0;}
     state.cpu.pc = this.readBus(0xfffc) | (this.readBus(0xfffd) << 8);
     this.writeApuStatus(0x00);
     state.apu.frame.inhibit = true;
@@ -794,8 +826,14 @@ export class NesCore {
   // ---- cartridge banking -------------------------------------------
 
   mirroringMode() {
+    const mapper0=this.cartridge.mapper;
+    if((mapper0===6||mapper0===17)&&(this.state.mapper.mode4500&2)===0) return 'chr-memory';
     if (this.cartridge.fourScreen) return 'four-screen';
     const mapper = this.cartridge.mapper;
+    if(mapper===6||mapper===17) return ['single-low','single-high','vertical','horizontal'][this.state.mapper.mirrorType];
+    if(mapper===15) return (this.state.mapper.data&0x40)?'horizontal':'vertical';
+    if(mapper===71&&this.state.mapper.singleActive) return this.state.mapper.singlePage?'single-high':'single-low';
+    if(mapper===113) return this.state.mapper.mirror?'vertical':'horizontal';
     if (mapper === 1) {
       return ['single-low', 'single-high', 'vertical', 'horizontal'][this.state.mapper.control & 0x03];
     }
@@ -810,6 +848,7 @@ export class NesCore {
 
   prgRamReadable() {
     if (this.cartridge.prgRamSize === 0) return false;
+    if(this.cartridge.mapper===6||this.cartridge.mapper===17) return true;
     if (this.cartridge.mapper === 1 && (this.state.mapper.prgBank & 0x10) !== 0) return false;
     if (this.cartridge.mapper === 4 && (this.state.mapper.prgRamControl & 0x80) === 0) return false;
     return true;
@@ -825,6 +864,27 @@ export class NesCore {
     const size = this.cartridge.prgRomSize;
     const mapper = this.cartridge.mapper;
     const state = this.state.mapper;
+    if(mapper===6||mapper===17){
+      const cap=this.prgRom.length;
+      if(state.bankMode){const w=(address-0x8000)>>13;return (state.prgRegs[w]*8192+(address&0x1fff))%cap;}
+      const L=state.latch,mode=state.latchMode;
+      const b16=(bank,base)=>((bank%16)*16384+(address-base))%cap;
+      const b32=(bank)=>((bank%16)*32768+(address-0x8000))%cap;
+      if(mode===0)return address<0xc000?b16(L&7,0x8000):b16(7,0xc000);
+      if(mode===1)return address<0xc000?b16((L>>2)&15,0x8000):b16(7,0xc000);
+      if(mode===2)return address<0xc000?b16(L&15,0x8000):b16(15,0xc000);
+      if(mode===3)return address<0xc000?b16(15,0x8000):b16(L&15,0xc000);
+      if(mode===4)return b32((L>>4)&3);
+      return b32(3);
+    }
+    if([11,66,79,113].includes(mapper)||(mapper===34)) return ((state.prgBank%(size/32768))*32768+(address-0x8000))%size;
+    if(mapper===15){const D=state.data;
+      if(state.mode===0)return (((D>>1)&31)%(size/32768))*32768+(address-0x8000);
+      if(state.mode===1){const bank=address<0xc000?D&63:(D&56)|7;return (bank%(size/16384))*16384+(address&(0x3fff));}
+      if(state.mode===2){const bank=((D&63)<<1)|(D>>7);return (bank%(size/8192))*8192+(address&0x1fff);}
+      return ((D&63)%(size/16384))*16384+(address&0x3fff);
+    }
+    if(mapper===71){const banks=size/16384;return address<0xc000?(state.bank%banks)*16384+(address-0x8000):(banks-1)*16384+(address-0xc000);}
     if (mapper === 0 || mapper === 3) {
       return size === 16384 ? (address - 0x8000) & 0x3fff : address - 0x8000;
     }
@@ -868,9 +928,18 @@ export class NesCore {
   }
 
   chrOffset(address) {
-    const total = this.cartridge.chrRam ? 8192 : this.cartridge.chrRomSize;
+    const total = this.cartridge.chrRam ? (this.cartridge.chrRamSize ?? 8192) : this.cartridge.chrRomSize;
     const mapper = this.cartridge.mapper;
     const state = this.state.mapper;
+    if(mapper===6||mapper===17){
+      if(state.mode4500&1){const w=address>>10;return (state.chrRegs[w]*1024+(address&0x3ff))%total;}
+      let bank;
+      if(state.bankMode)bank=state.sharedChr;
+      else bank=[0,state.latch&3,0,(state.latch>>4)&3,state.latch&3,state.latch&3,state.latch&1,0][state.latchMode];
+      return (bank*8192+address)%total;
+    }
+    if([11,66,79,113].includes(mapper))return ((state.chrBank%(total/8192))*8192+address)%total;
+    if(mapper===34&&this.cartridge.variant==='nina'){const bank=address<0x1000?state.chrBank0:state.chrBank1;return ((bank%(total/4096))*4096+(address&0xfff))%total;}
     if (mapper === 3 && !this.cartridge.chrRam) {
       const banks8 = total / 8192;
       return (state.chrBank % banks8) * 8192 + address;
@@ -913,12 +982,27 @@ export class NesCore {
 
   chrWrite(address, value) {
     if (!this.cartridge.chrRam) return;
+    if((this.cartridge.mapper===6||this.cartridge.mapper===17)&&this.state.mapper.latchMode>=4)return;
+    if(this.cartridge.mapper===15&&(this.state.mapper.mode===0||this.state.mapper.mode===3))return;
     this.state.ppu.chrRam[this.chrOffset(address & 0x1fff)] = value;
   }
 
   mapperWrite(address, value) {
     const mapper = this.cartridge.mapper;
     const state = this.state.mapper;
+    if(mapper===6||mapper===17){
+      state.latch=value; state.sharedChr=value&3;
+      const w=(address-0x8000)>>13;
+      // overlap: 2m interpretation of rom-space write
+      state.prgRegs[w]=((value>>2)&63);
+      return;
+    }
+    if(mapper===11){state.prgBank=value&3;state.chrBank=(value>>4)&15;return;}
+    if(mapper===15){state.mode=address&3;state.data=value;return;}
+    if(mapper===34){if(this.cartridge.variant==='bnrom')state.prgBank=value&3;return;}
+    if(mapper===66){state.prgBank=(value>>4)&3;state.chrBank=value&3;return;}
+    if(mapper===71){if(address>=0xc000)state.bank=value&15;else if(address>=0x9000&&address<0xa000){state.singleActive=true;state.singlePage=(value>>4)&1;}return;}
+    if(mapper===79||mapper===113)return;
     if (mapper === 0) return;
     if (mapper === 1) {
       if ((value & 0x80) !== 0) {
@@ -990,6 +1074,7 @@ export class NesCore {
     if (addr < 0x2000) return this.chrRead(addr);
     if (addr < 0x3f00) {
       const table = (addr >> 10) & 0x03;
+      if(this.mirroringMode()==='chr-memory'){const m=this.state.mapper;return this.state.ppu.chrRam[(m.ntRegs[table]*1024+(addr&0x3ff))%this.state.ppu.chrRam.length];}
       return this.state.ppu.nametable[this.nametablePage(table) * 1024 + (addr & 0x03ff)];
     }
     let index = addr & 0x1f;
@@ -1007,6 +1092,7 @@ export class NesCore {
     }
     if (addr < 0x3f00) {
       const table = (addr >> 10) & 0x03;
+      if(this.mirroringMode()==='chr-memory'){if(this.state.mapper.latchMode<4){const m=this.state.mapper;this.state.ppu.chrRam[(m.ntRegs[table]*1024+(addr&0x3ff))%this.state.ppu.chrRam.length]=value;}return;}
       this.state.ppu.nametable[this.nametablePage(table) * 1024 + (addr & 0x03ff)] = value;
       return;
     }
@@ -1303,9 +1389,14 @@ export class NesCore {
     if (addr === 0x4015) return this.readApuStatus(sideEffects);
     if (addr === 0x4016) return this.controllerRead(0, sideEffects);
     if (addr === 0x4017) return this.controllerRead(1, sideEffects);
-    if (addr < 0x6000) return 0;
+    if (addr < 0x6000) {
+      if((this.cartridge.mapper===6||this.cartridge.mapper===17)&&addr>=0x5000)return this.state.mapper.scratch[addr-0x5000];
+      return 0;
+    }
     if (addr < 0x8000) {
-      return this.prgRamReadable() ? this.state.prgRam[addr - 0x6000] : 0;
+      if(!this.prgRamReadable())return 0;
+      const off=(this.cartridge.mapper===6||this.cartridge.mapper===17)?(((this.state.mapper.mode4500>>4)&3)*8192+(addr-0x6000)):addr-0x6000;
+      return this.state.prgRam[off];
     }
     return this.prgRom[this.prgRomOffset(addr)];
   }
@@ -1328,10 +1419,14 @@ export class NesCore {
     } else if (addr === 0x4017) {
       this.writeFrameCounter(byte);
     } else if (addr < 0x6000) {
-      // test registers and expansion space: writes ignored.
+      this.expansionWrite(addr,byte);
     } else if (addr < 0x8000) {
+      if(this.cartridge.mapper===34&&this.cartridge.variant==='nina'&&addr>=0x7ffd){
+        const m=this.state.mapper;
+        if(addr===0x7ffd)m.prgBank=byte&1; else if(addr===0x7ffe)m.chrBank0=byte&15; else m.chrBank1=byte&15;
+      }
       if (this.prgRamWritable()) {
-        const offset = addr - 0x6000;
+        const offset = (this.cartridge.mapper===6||this.cartridge.mapper===17)?(((this.state.mapper.mode4500>>4)&3)*8192+(addr-0x6000)):addr-0x6000;
         if (this.state.prgRam[offset] !== byte) {
           this.state.prgRam[offset] = byte;
           this.state.persistentDirty = true;
@@ -1341,6 +1436,24 @@ export class NesCore {
       this.mapperWrite(addr, byte);
     }
   }
+
+  expansionWrite(addr,byte){
+    const mapper=this.cartridge.mapper,m=this.state.mapper;
+    if(mapper===79&&(addr&0xe100)===0x4100){m.chrBank=byte&7;m.prgBank=(byte>>3)&1;return;}
+    if(mapper===113&&(addr&0xe100)===0x4100){m.mirror=(byte>>7)&1;m.chrBank=(((byte>>3)&8)|(byte&7));m.prgBank=(byte>>3)&7;return;}
+    if(mapper!==6&&mapper!==17)return;
+    if(addr>=0x5000){m.scratch[addr-0x5000]=byte;return;}
+    if(addr>=0x42fc&&addr<=0x42ff){m.protect=!!(addr&2);m.mirrorType=((addr&1)<<1)|((byte>>4)&1);m.latchMode=(byte>>5)&7;return;}
+    if(addr>=0x43fc&&addr<=0x43ff){m.sharedChr=byte&3;if(addr&1)m.bankMode=0;else m.bankMode=(addr&2)?2:4;return;}
+    if(addr===0x4500){m.mode4500=byte;return;}
+    if(addr===0x4501){m.irqFlag=false;m.irqCounting=false;return;}
+    if(addr===0x4502){m.irqCounter=(m.irqCounter&0xff00)|byte;m.irqFlag=false;return;}
+    if(addr===0x4503){m.irqCounter=(m.irqCounter&0xff)|(byte<<8);m.irqCounting=true;m.irqFlag=false;return;}
+    if(addr>=0x4504&&addr<=0x4507){const w=addr-0x4504;if(m.bankMode===4)m.prgRegs[w]=byte&63;else{m.prgRegs[w]=(byte>>2)&63;m.sharedChr=byte&3;}return;}
+    if(addr>=0x4510&&addr<=0x4517){m.chrRegs[addr-0x4510]=byte;return;}
+    if(addr>=0x4518&&addr<=0x451b){m.ntRegs[addr-0x4518]=byte;return;}
+  }
+  magicIrqClock(n){const m=this.state.mapper;if(!m.irqCounting)return;const sum=m.irqCounter+n;if(sum>0xffff)m.irqFlag=true;m.irqCounter=sum&0xffff;}
 
   oamDma(page) {
     const ppu = this.state.ppu;
@@ -1544,6 +1657,7 @@ export class NesCore {
     const next = (ending + 1) % 262;
     state.dot = 0;
     state.scanline = next;
+    if((ending<240||ending===261)&&this.renderingEnabled()&&(this.cartridge.mapper===6||this.cartridge.mapper===17)&&(this.state.mapper.mode4500&8))this.magicIrqClock(8);
     if (ending < 240) {
       this.renderScanline(ending);
       if (this.renderingEnabled()) this.incrementY();
@@ -1703,6 +1817,7 @@ export class NesCore {
   advanceCycles(cycles) {
     for (let index = 0; index < cycles; index += 1) {
       this.state.totalCpuCycles += 1;
+      if((this.cartridge.mapper===6||this.cartridge.mapper===17)&&(this.state.mapper.mode4500&8)===0)this.magicIrqClock(1);
       this.advanceApuCycle();
       this.advanceDot();
       this.advanceDot();
@@ -1715,6 +1830,7 @@ export class NesCore {
     if (apu.frame.irqFlag && !apu.frame.inhibit) return true;
     if (apu.dmc.irqFlag) return true;
     if (this.cartridge.mapper === 4 && this.state.mapper.irqFlag) return true;
+    if ((this.cartridge.mapper===6||this.cartridge.mapper===17)&&this.state.mapper.irqFlag)return true;
     return false;
   }
 
