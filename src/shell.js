@@ -250,13 +250,15 @@ export function planQuanta({
 // reprime gap. sim+audio production is never skipped.
 export function renderSkipFor({ frameMs = 0, quantumMs = 16.7, onBattery = false } = {}) {
   if (frameMs > quantumMs * 1.5) return 3;
+  if (onBattery && frameMs > 12) return 3;
   if (onBattery || frameMs > 12) return 2;
   return 1;
 }
 
-export function audioCushionSeconds({ frameMs = 0, quantumMs = 16.7 } = {}) {
+export function audioCushionSeconds({ frameMs = 0, quantumMs = 16.7, onBattery = false } = {}) {
   if (frameMs > quantumMs * 1.5) return 0.4;
-  if (frameMs > quantumMs) return 0.25;
+  if (onBattery && frameMs > 12) return 0.4;
+  if (frameMs > quantumMs || onBattery) return 0.25;
   return 0.15;
 }
 
@@ -1317,6 +1319,7 @@ export function createShell(root, options = {}) {
   const audioCushion = () => audioCushionSeconds({
     frameMs: cockpitFrameMs ?? 0,
     quantumMs: 1000 / (declaration().quantum.hz || 60),
+    onBattery,
   });
   function ensureAudio() {
     if (audioContext || typeof AudioContext === 'undefined') return;

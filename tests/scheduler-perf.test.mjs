@@ -33,6 +33,9 @@ test('audio cushion widens under sustained overrun', () => {
   assert.equal(audioCushionSeconds({ frameMs: 5, quantumMs }), 0.15);
   assert.equal(audioCushionSeconds({ frameMs: 20, quantumMs }), 0.25);
   assert.equal(audioCushionSeconds({ frameMs: 30, quantumMs }), 0.4);
+  assert.equal(audioCushionSeconds({ frameMs: 5, quantumMs, onBattery: true }), 0.25);
+  assert.equal(audioCushionSeconds({ frameMs: 13, quantumMs, onBattery: true }), 0.4);
+  assert.equal(renderSkipFor({ frameMs: 13, quantumMs, onBattery: true }), 3);
 });
 
 // phone model: 30ms quantum cost, raf every 33ms effective.

@@ -520,6 +520,10 @@ export class SnesCore {
       tileRow: new Uint8Array(8),
       bgColorLut: new Int32Array(16),
       composeEntries: new Int8Array(16),
+      composeEntriesSub: new Int8Array(16),
+      composeMask: new Int16Array(16),
+      composeMaskSub: new Int16Array(16),
+      lineHires: new Uint8Array(240),
     };
     this.state = this.freshState(null, new Uint8Array(0));
   }
@@ -1976,6 +1980,7 @@ export class SnesCore {
     const hires = mode === 5 || mode === 6 || pseudoHires;
     const width = hires ? 512 : 256;
     if (hires) ppu.frameHires = true;
+    scratch.lineHires[line] = hires ? 1 : 0;
     const backdropColor = this.cgramColor(0);
     const forcedBlank = (ppu.inidisp & 0x80) !== 0;
     const brightness = ppu.inidisp & 0x0f;
@@ -1983,7 +1988,8 @@ export class SnesCore {
     const layerWidth = pseudoHires ? 256 : width;
     if (blank) {
       ppu.stat77Flags = 0;
-      ppu.framePixels.fill(0, line * 512 * 3, line * 512 * 3 + 512 * 3);
+      const blankStride = hires ? 1536 : 768;
+      ppu.framePixels.fill(0, line * 1536, line * 1536 + blankStride);
       ppu.frameLinesRendered = Math.max(ppu.frameLinesRendered, line + 1);
       return;
     }
@@ -2020,24 +2026,55 @@ export class SnesCore {
       ? SNES_ORDER_MODE1_BG3
       : SNES_ORDERS[mode];
     // compose returns color | layer<<15 (layer 5 = backdrop).
-    const compose = (enable, maskEnable, x) => {
+    // entries prefiltered by enable once per line (color-math lines
+    // compose twice per pixel; per-pixel enable/mask-bit tests were
+    // the battery stutter). mask offset -1 = unmasked entry.
+    const buildEntries = (enable, maskEnable, entries, maskOffsets) => {
+      let count = 0;
       for (let i = 0; i < order.length; i += 1) {
         const entry = order[i];
         if (entry < 4) {
           if ((enable & 0x10) === 0) continue;
-          if ((maskEnable & 0x10) !== 0 && scratch.masks[4 * 512 + x] !== 0) continue;
-          const color = scratch.objColor[entry * 512 + x];
+          entries[count] = entry;
+          maskOffsets[count] = (maskEnable & 0x10) !== 0 ? 4 * 512 : -1;
+          count += 1;
+        } else {
+          const layer = (entry - 4) >> 1;
+          if ((enable & (1 << layer)) === 0) continue;
+          entries[count] = entry;
+          maskOffsets[count] = (maskEnable & (1 << layer)) !== 0
+            ? layer * 512 : -1;
+          count += 1;
+        }
+      }
+      return count;
+    };
+    const mainEntries = scratch.composeEntries;
+    const mainMask = scratch.composeMask;
+    const mainCount = buildEntries(ppu.tm, ppu.tmw, mainEntries, mainMask);
+    const subEntries = scratch.composeEntriesSub;
+    const subMask = scratch.composeMaskSub;
+    const subCount = buildEntries(ppu.ts, ppu.tsw, subEntries, subMask);
+    const bgColorAll = scratch.bgColor;
+    const bgPriorityAll = scratch.bgPriority;
+    const objColorAll = scratch.objColor;
+    const masksAll = scratch.masks;
+    const compose = (entries, maskOffsets, count, x) => {
+      for (let i = 0; i < count; i += 1) {
+        const maskAt = maskOffsets[i];
+        if (maskAt !== -1 && masksAll[maskAt + x] !== 0) continue;
+        const entry = entries[i];
+        if (entry < 4) {
+          const color = objColorAll[entry * 512 + x];
           if (color !== -1) {
             return (color & 0x7fff) | (4 << 15)
               | ((color & 0x8000) !== 0 ? 1 << 18 : 0);
           }
         } else {
           const layer = (entry - 4) >> 1;
-          const priority = (entry - 4) & 1;
-          if ((enable & (1 << layer)) === 0) continue;
-          if ((maskEnable & (1 << layer)) !== 0 && scratch.masks[layer * 512 + x] !== 0) continue;
-          const color = scratch.bgColor[layer * 512 + x];
-          if (color !== -1 && scratch.bgPriority[layer * 512 + x] === priority) {
+          const color = bgColorAll[layer * 512 + x];
+          if (color !== -1
+            && bgPriorityAll[layer * 512 + x] === ((entry - 4) & 1)) {
             return color | (layer << 15);
           }
         }
@@ -2052,9 +2089,9 @@ export class SnesCore {
     }
     const lut = scratch.expandLut;
     const pixels = ppu.framePixels;
-    const rowAt = line * 512 * 3;
+    const rowAt = line * 1536;
     const outWidth = pseudoHires ? 256 : width;
-    const repeat = width === 512 ? 1 : 2;
+    const repeat = 1;
     // fast path: single screen, no color math, no clipping — the
     // common game line. prefilter order by enable/mask once.
     if (!pseudoHires && (ppu.cgadsub & 0x3f) === 0
@@ -2110,10 +2147,10 @@ export class SnesCore {
       let mainColor;
       let subColor = 0;
       if (pseudoHires) {
-        mainColor = compose(ppu.tm, ppu.tmw, x) & 0x7fff;
-        subColor = compose(ppu.ts, ppu.tsw, x) & 0x7fff;
+        mainColor = compose(mainEntries, mainMask, mainCount, x) & 0x7fff;
+        subColor = compose(subEntries, subMask, subCount, x) & 0x7fff;
       } else {
-        const main = compose(ppu.tm, ppu.tmw, x);
+        const main = compose(mainEntries, mainMask, mainCount, x);
         const mainLayer = (main >> 15) & 7;
         let color = main & 0x7fff;
         const colorWindow = needColorWindow
@@ -2129,7 +2166,7 @@ export class SnesCore {
           && (mainLayer !== 4 || (main & (1 << 18)) !== 0);
         if (mathEnabled && !prevented && !clipped) {
           const useSub = (ppu.cgwsel & 2) !== 0;
-          const sub = useSub ? compose(ppu.ts, ppu.tsw, x) : 0;
+          const sub = useSub ? compose(subEntries, subMask, subCount, x) : 0;
           const other = useSub ? sub & 0x7fff : ppu.fixedColor;
           const subtract = (ppu.cgadsub & 0x80) !== 0;
           const half = (ppu.cgadsub & 0x40) !== 0
@@ -2178,27 +2215,41 @@ export class SnesCore {
     const ppu = this.state.ppu;
     const width = ppu.frameHires ? 512 : 256;
     const height = Math.max(224, ppu.frameLinesRendered);
-    const pixels = new Uint8Array(width * height * 3);
     const source = ppu.framePixels;
-    if (width === 512) {
+    let pixels;
+    if (width === 256) {
+      // lines rendered directly at 256-wide stride: one memcpy,
+      // no per-pixel downsample (was gc + loop every frame).
+      pixels = new Uint8Array(height * 768);
       for (let line = 0; line < height; line += 1) {
-        pixels.set(source.subarray(line * 1536, line * 1536 + 1536), line * 1536);
+        pixels.set(source.subarray(line * 1536, line * 1536 + 768), line * 768);
       }
+      source.fill(0, 0, 240 * 1536);
     } else {
+      pixels = new Uint8Array(width * height * 3);
+      const lineHires = this.renderScratch.lineHires;
       for (let line = 0; line < height; line += 1) {
-        let from = line * 1536;
-        let to = line * 768;
-        for (let x = 0; x < 256; x += 1) {
-          pixels[to] = source[from];
-          pixels[to + 1] = source[from + 1];
-          pixels[to + 2] = source[from + 2];
-          from += 6;
-          to += 3;
+        if (lineHires[line]) {
+          pixels.set(
+            source.subarray(line * 1536, line * 1536 + 1536), line * 1536);
+        } else {
+          let from = line * 1536;
+          let to = line * 1536;
+          for (let x = 0; x < 256; x += 1) {
+            pixels[to] = source[from];
+            pixels[to + 1] = source[from + 1];
+            pixels[to + 2] = source[from + 2];
+            pixels[to + 3] = source[from];
+            pixels[to + 4] = source[from + 1];
+            pixels[to + 5] = source[from + 2];
+            from += 3;
+            to += 6;
+          }
         }
       }
+      source.fill(0);
     }
     this.completedFrame = { width, height, pixels };
-    ppu.framePixels.fill(0);
     ppu.frameHires = false;
     ppu.frameLinesRendered = 0;
   }
