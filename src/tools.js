@@ -37,6 +37,12 @@ export const HOOKS = Object.freeze([
   { id: 'instruction', label: 'instruction (cooperative cores only)', cooperative: true, capability: 'hook.instruction' },
 ]);
 
+export const TRACE_RETENTION_CAPS = Object.freeze({
+  maxTraceQuanta: 21600, // ~6 min at 60 quanta/s retained in memory
+  maxCheckpoints: 32,
+  maxToolEvents: 4096,
+});
+
 export const LOG_SINKS = Object.freeze(['log.console', 'log.file', 'log.stream']);
 
 function toolError(code, message) {
@@ -267,6 +273,11 @@ export class ToolSession {
       'log.stream': options.sinks?.['log.stream'] ?? null,
     };
     this.checkpointInterval = options.checkpointInterval ?? 60;
+    this.retention = options.retention === false ? null : { ...TRACE_RETENTION_CAPS, ...(options.retention ?? {}) };
+    this.traceArchive = options.traceArchive ?? null;
+    this.horizonQuantum = runtime.traceBase?.quantum ?? 0;
+    this.archivedSegments = 0;
+    this.archiveError = null;
     this.hooks = new Registry('hook');
     for (const hook of HOOKS) this.hooks.define(hook.id, { ...hook });
     this.conditions = new Registry('condition');
@@ -321,6 +332,9 @@ export class ToolSession {
     const event = { id: this.nextEventId, type, quantum: this.quantum(), ...detail };
     this.nextEventId += 1;
     this.toolEvents.push(event);
+    if (this.retention && this.toolEvents.length > this.retention.maxToolEvents) {
+      this.toolEvents.splice(0, this.toolEvents.length - this.retention.maxToolEvents);
+    }
     return event;
   }
 
@@ -525,12 +539,16 @@ export class ToolSession {
     const quantum = this.quantum();
     const snapshot = this.runtime.snapshot();
     this.checkpoints.set(quantum, snapshot);
+    this.compactTrace();
     if (name === null || name === undefined) return quantum;
     if (typeof name !== 'string' || !/^[\w][\w.-]*$/.test(name)) {
       throw toolError('bad-checkpoint', `checkpoint name must match [\\w][\\w.-]*, got ${name}`);
     }
     const entry = { name, quantum, snapshot, stateHash: this.runtime.stateHash() };
     this.namedCheckpoints.set(name, entry);
+    while (this.namedCheckpoints.size > 64) {
+      this.namedCheckpoints.delete(this.namedCheckpoints.keys().next().value);
+    }
     this.record('checkpoint', { name, quantum, stateHash: entry.stateHash });
     return { name, quantum, stateHash: entry.stateHash };
   }
@@ -538,6 +556,66 @@ export class ToolSession {
   listCheckpoints() {
     return [...this.namedCheckpoints.values()]
       .map(({ name, quantum, stateHash }) => ({ name, quantum, stateHash }));
+  }
+
+  // bounded retention (oz 2027-01-01 long-run memory): ring of
+  // checkpoints + trace window in memory; older segment rotates to
+  // the archive sink (IndexedDB in shell) before pruning. horizon
+  // is honest: rewind/branch before it refuse by name, trace()
+  // carries a horizon marker, export carries traceBase snapshot so
+  // retained-window replay stays bit-exact.
+  compactTrace() {
+    if (!this.retention) return null;
+    const quanta = [...this.checkpoints.keys()].sort((a, b) => a - b);
+    if (!quanta.length) return null;
+    let horizon = this.horizonQuantum;
+    const windowFloor = this.quantum() - this.retention.maxTraceQuanta;
+    const atOrBefore = quanta.filter((q) => q <= windowFloor);
+    if (atOrBefore.length) horizon = Math.max(horizon, atOrBefore[atOrBefore.length - 1]);
+    if (quanta.length > this.retention.maxCheckpoints) {
+      horizon = Math.max(horizon, quanta[quanta.length - this.retention.maxCheckpoints]);
+    }
+    if (horizon <= this.horizonQuantum || !this.checkpoints.has(horizon)) return null;
+    const segment = {
+      kind: 'corebump.trace-segment', version: 1,
+      romHash: this.runtime.romHash, coreId: this.runtime.assembly.coreId,
+      fromQuantum: this.horizonQuantum, toQuantum: horizon,
+      events: this.runtime.eventLog.filter((e) => e.quantum < horizon),
+      toolEvents: this.toolEvents.filter((e) => e.quantum < horizon),
+      checkpoints: quanta.filter((q) => q < horizon)
+        .map((q) => ({ quantum: q, snapshot: this.checkpoints.get(q) })),
+      baseCheckpoint: { quantum: horizon, snapshot: this.checkpoints.get(horizon) },
+    };
+    if (this.traceArchive) {
+      this.archivedSegments += 1;
+      Promise.resolve()
+        .then(() => this.traceArchive.put(segment))
+        .catch((error) => { this.archiveError = String(error?.message ?? error); });
+    }
+    this.runtime.eventLog = this.runtime.eventLog.filter((e) => e.quantum >= horizon);
+    this.toolEvents = this.toolEvents.filter((e) => e.quantum >= horizon);
+    for (const q of quanta) if (q < horizon) this.checkpoints.delete(q);
+    this.horizonQuantum = horizon;
+    this.runtime.traceBase = { quantum: horizon, snapshot: this.checkpoints.get(horizon) };
+    return segment;
+  }
+
+  retentionStatus() {
+    return {
+      horizonQuantum: this.horizonQuantum,
+      rewindHorizon: this.horizonQuantum,
+      currentQuantum: this.quantum(),
+      retainedQuanta: this.quantum() - this.horizonQuantum,
+      caps: this.retention ? { ...this.retention } : null,
+      checkpoints: this.checkpoints.size,
+      namedCheckpoints: this.namedCheckpoints?.size ?? 0,
+      runtimeEvents: this.runtime.eventLog.length,
+      toolEvents: this.toolEvents.length,
+      archivedSegments: this.archivedSegments,
+      archiveKind: this.traceArchive?.kind ?? 'none-pruned',
+      archiveCaps: this.traceArchive?.caps ?? null,
+      archiveError: this.archiveError,
+    };
   }
 
   applyAction(action, binding) {
@@ -667,6 +745,13 @@ export class ToolSession {
     if (filter.types) events = events.filter((event) => filter.types.includes(event.type));
     if (filter.fromQuantum !== undefined) events = events.filter((e) => e.quantum >= filter.fromQuantum);
     if (filter.toQuantum !== undefined) events = events.filter((e) => e.quantum <= filter.toQuantum);
+    if (this.horizonQuantum > 0 && filter.source !== 'runtime'
+      && (!filter.types || filter.types.includes('trace-horizon'))) {
+      events.push({
+        source: 'tool', type: 'trace-horizon', quantum: this.horizonQuantum,
+        detail: `older trace rotated to ${this.traceArchive?.kind ?? 'pruned (no archive)'}; rewind horizon q${this.horizonQuantum}`,
+      });
+    }
     return events.sort((a, b) => a.quantum - b.quantum);
   }
 
@@ -708,6 +793,9 @@ export class ToolSession {
     if (targetQuantum < 0 || targetQuantum > this.quantum()) {
       throw toolError('bad-rewind', `cannot rewind to quantum ${targetQuantum} from ${this.quantum()}`);
     }
+    if (targetQuantum < this.horizonQuantum) {
+      throw toolError('bad-rewind', `quantum ${targetQuantum} is before the rewind horizon q${this.horizonQuantum}; older trace rotated out of memory (${this.traceArchive?.kind ?? 'pruned'})`);
+    }
     const events = this.runtime.eventLog.map((event) => JSON.parse(JSON.stringify(event)));
     const checkpointQuanta = [...this.checkpoints.keys()]
       .filter((quantum) => quantum <= targetQuantum)
@@ -734,6 +822,9 @@ export class ToolSession {
     if (targetQuantum < 0 || targetQuantum > this.quantum()) {
       throw toolError('bad-branch', `cannot branch at quantum ${targetQuantum} from ${this.quantum()}`);
     }
+    if (targetQuantum < this.horizonQuantum) {
+      throw toolError('bad-branch', `quantum ${targetQuantum} is before the rewind horizon q${this.horizonQuantum}`);
+    }
     const header = this.runtime.sessionHeader();
     const fork = new Runtime({
       coreId: header.coreId,
@@ -744,12 +835,18 @@ export class ToolSession {
     fork.loadMedia(this.runtime.romBytes, {
       persistentBytes: this.runtime.initialPersistentBytes ?? undefined,
     });
+    if (this.runtime.traceBase) {
+      fork.restore(this.runtime.traceBase.snapshot);
+      fork.traceBase = this.runtime.traceBase;
+    }
     this.replayPrefix(fork, this.runtime.eventLog, targetQuantum);
     const session = new ToolSession(fork, {
       atlasPack: this.atlasPack,
       permissions: [...this.permissions],
       sinks: this.sinks,
       checkpointInterval: this.checkpointInterval,
+      retention: this.retention,
+      traceArchive: this.traceArchive,
     });
     for (const entry of this.conditions.list()) {
       session.conditions.define(entry.name, {
@@ -843,6 +940,7 @@ export function createDevConsole(session) {
     rewind: (target) => session.rewind(target),
     branch: (quantum) => session.branch(quantum),
     trace: (filter) => session.trace(filter),
+    retention: () => session.retentionStatus(),
   };
   const api = {
     machine,

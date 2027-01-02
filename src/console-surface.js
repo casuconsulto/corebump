@@ -313,7 +313,7 @@ export const REPL_BASE_COMPLETIONS = Object.freeze([
   'machine.quantum', 'machine.state', 'machine.hash', 'machine.paused',
   'machine.pokeRegister(', 'machine.pokeMemory(', 'machine.pokeAtlas(',
   'machine.promotePoke(', 'machine.peekAtlas(', 'machine.press(', 'machine.checkpoint(', 'machine.checkpoints()', 'machine.step(', 'machine.resume()',
-  'machine.rewind(', 'machine.branch(', 'machine.trace(',
+  'machine.rewind(', 'machine.branch(', 'machine.trace(', 'machine.retention()',
   'pred.always()', 'pred.never()', 'pred.machine(', 'pred.atlas(',
   'pred.session(', 'pred.all(', 'pred.any(', 'pred.not(', 'pred.js(',
   'act.pause()', 'act.pokeRegister(', 'act.pokeMemory(', 'act.log(',
@@ -484,6 +484,11 @@ export function devtoolsSummary(session, panels = null) {
     { label: 'bindings', detail: `${session.bindings.size} bound · ${session.bindingFires} fires`, snippet: "machine.trace({ types: ['binding-fired'] })" },
     { label: 'pokes', detail: `${resolved.pokes.length} recent · promote in watch`, snippet: null },
     { label: 'trace', detail: `${resolved.trace.length} shown`, snippet: 'machine.trace()' },
+    ...(session.retentionStatus ? [{
+      label: 'retention',
+      detail: `rewind horizon q${session.retentionStatus().horizonQuantum} · ${session.retentionStatus().checkpoints}/${session.retentionStatus().caps.maxCheckpoints} checkpoints · archive ${session.retentionStatus().archiveKind}`,
+      snippet: 'machine.retention()',
+    }] : []),
     { label: 'atlas', detail: session.atlasPack ? `${resolved.atlas.length} entries · ${session.atlasPack.id}` : '○ no atlas pack for this rom', snippet: null },
   ];
 }

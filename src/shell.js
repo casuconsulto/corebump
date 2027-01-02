@@ -31,6 +31,7 @@ import {
 import { base64ToBytes, bytesToBase64, sha256Hex } from './hash.js';
 import { Runtime } from './runtime.js';
 import { ToolSession, createDevConsole } from './tools.js';
+import { createIndexedDbTraceArchive } from './trace-archive.js';
 import { DEVTOOLS_ANCHORS, DEVTOOLS_TABS, completeReplInput, consolePanels, coreShouldRun, createConsoleSurfaceState, createReplHistory, devtoolsResizePct, filterPanelRows, groupRegistryRows, inspectValue, isPhoneDevtools, loadDevtoolsPrefs, replCompletionCandidates, saveDevtoolsPrefs } from './console-surface.js';
 import { FIXTURE_ROM_BYTES } from '../fixtures/fixture-rom.js';
 import { GAMEBOY_FIXTURE_ROM_BYTES } from '../fixtures/gameboy-fixture-rom.js';
@@ -1957,6 +1958,7 @@ export function createShell(root, options = {}) {
   function attachToolSession() {
     toolSession = new ToolSession(runtime, {
       checkpointInterval: checkpointIntervalFor(descriptor.id),
+      traceArchive: createIndexedDbTraceArchive(),
       atlasPack: activeAtlasPack,
       permissions: ['log.console', 'log.file', 'log.stream'],
       sinks: {
@@ -2213,7 +2215,7 @@ export function createShell(root, options = {}) {
     nextRuntime.initialPersistentBytes = record.session.header.initialPersistentBytes
       ? base64ToBytes(record.session.header.initialPersistentBytes)
       : null;
-    nextRuntime.importEventLog(record.session.events);
+    nextRuntime.importEventLog(record.session.events, record.session.traceBase ?? null);
     runtime = nextRuntime;
     romBytes = record.romBytes;
     romName = record.romName;

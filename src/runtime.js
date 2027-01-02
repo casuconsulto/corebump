@@ -75,6 +75,7 @@ export class Runtime {
     this.romBytes = null;
     this.romHash = null;
     this.initialPersistentBytes = null;
+    this.traceBase = null; // {quantum,snapshot} after trace compaction
   }
 
   declaration() {
@@ -93,6 +94,7 @@ export class Runtime {
       ? Uint8Array.from(options.persistentBytes)
       : null;
     this.eventLog = [];
+    this.traceBase = null;
     return result;
   }
 
@@ -275,6 +277,7 @@ export class Runtime {
     return {
       header: this.sessionHeader(),
       events: this.eventLog.map((event) => JSON.parse(JSON.stringify(event))),
+      traceBase: this.traceBase ? JSON.parse(JSON.stringify(this.traceBase)) : null,
       quantumCount: this.quantumIndex(),
       finalStateHash: this.stateHash(),
     };
@@ -282,17 +285,18 @@ export class Runtime {
 
   // restore a previously exported session's event log after loading
   // the same rom and restoring its snapshot (shell save/resume path).
-  importEventLog(events) {
+  importEventLog(events, traceBase = null) {
     if (!Array.isArray(events)) {
       throw runtimeError('bad-session', 'event log must be an array');
     }
     this.eventLog = events.map((event) => JSON.parse(JSON.stringify(event)));
+    this.traceBase = traceBase ? JSON.parse(JSON.stringify(traceBase)) : null;
   }
 
   // replay a recorded session from rom + header + event log alone.
   // returns the runtime at the end of the replay plus the state hash
   // after every input quantum, for comparison against the recording.
-  static replay({ rom, header, events }) {
+  static replay({ rom, header, events, traceBase = null }) {
     const descriptor = coreDescriptor(header.coreId);
     if (descriptor === null) {
       throw runtimeError('replay-rejected', `unknown core in session header: ${header.coreId}`);
@@ -317,6 +321,7 @@ export class Runtime {
         ? base64ToBytes(header.initialPersistentBytes)
         : undefined,
     });
+    if (traceBase) runtime.restore(traceBase.snapshot);
     const hashes = [];
     for (const event of events) {
       const currentQuantum = runtime.quantumIndex();

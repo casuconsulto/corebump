@@ -81,6 +81,24 @@ pokes, logs, pauses, console evals) are an append-only overlay.
   copy condition definitions and bindings into a new tool session;
   the original is untouched.
 
+### bounded retention (oz 2027-01-01 long-run memory)
+
+audit finding: input event every quantum + checkpoint snapshot
+every interval + tool events were all unbounded. now capped in
+memory (`TRACE_RETENTION_CAPS`): 21,600 quanta trace window
+(~6 min at 60/s), 32 checkpoints, 4,096 tool events. compaction
+at checkpoint time rotates the older segment (events, tool
+events, pruned checkpoint snapshots, base checkpoint) to the
+archive sink before pruning — IndexedDB in the shell
+(`src/trace-archive.js`, capped 64 segments / 32 MB, oldest
+evicted; memory fallback labeled volatile). horizon is honest:
+`machine.retention()` reports rewind horizon/caps/archive kind,
+trace carries a `trace-horizon` marker, rewind/branch before
+the horizon refuse by name, and session export carries
+`traceBase` (horizon snapshot) so retained-window replay and
+save/resume stay bit-exact. archived segments are for inspection;
+rewind does not silently reach into them.
+
 ## dev console
 
 one substrate, two panes. `createDevConsole(session)` is headless:
