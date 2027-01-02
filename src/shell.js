@@ -1123,8 +1123,24 @@ export function createShell(root, options = {}) {
     spectateStatus.textContent = '■ controller returned to human (input source: human); session state retained';
   }
   let operatorBusy = false, operatorSteps = 0;
+  // fresh local snapshot every tick: steps/log advance in view
+  // even when auth join is unavailable; stale sync froze steps.
+  function localSpectatorSync() {
+    spectatorSync = {
+      ...(spectatorSync ?? {}),
+      state: spectatorHub.machineState(),
+      logTail: spectatorHub.run.ordered().slice(-30),
+      humanPresent: spectatorHub.humanPresent(),
+    };
+    return spectatorSync;
+  }
   async function callLlmOperator(charter = null) {
-    if (operatorBusy || !spectatorSession?.authenticated) return null;
+    if (operatorBusy) return null;
+    if (!spectatorSession?.authenticated) {
+      spectateStatus.textContent = '✕ llm operator not called: you are not signed in on this surface. sign in, then hand controller to reactive machine again. stub explore cycle is driving meanwhile.';
+      renderSpectate();
+      return null;
+    }
     operatorBusy = true;
     try {
       const steer = observableSession.takeSteer();
@@ -1138,6 +1154,7 @@ export function createShell(root, options = {}) {
       });
       const decision = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(decision.detail ?? decision.error ?? `operator http ${r.status}`);
+      observableSession.setOperatorStatus({ configured: true, route: decision.route, model: decision.model });
       const applied = observableSession.applyOperatorActions(decision.actions, {
         quantum: runtime?.quantumIndex?.() ?? 0, humanMs: Date.now(),
       });
@@ -1155,16 +1172,20 @@ export function createShell(root, options = {}) {
     }
     inputSource = 'reactive';
     keyboardPressed.clear(); touchPressed.clear();
-    if (observeTimer) return;
+    if (observeTimer) {
+      spectateStatus.textContent = `▶ reactive machine already driving · ${observableSession.operatorLabel} · steps ${observableSession.stepCount}`;
+      return;
+    }
     spectateStatus.textContent = `▶ input source: reactive machine (human controller disconnected) · ${observableSession.operatorLabel}`;
+    void callLlmOperator('explore the current rom: build hooks, a procedure, and hypotheses from what you can observe');
     observeTimer = setInterval(() => {
       observableSession.step({
         quantum: runtime?.quantumIndex?.() ?? null,
         humanMs: Date.now(),
       });
       if (spectatorSession?.authenticated) {
-        try { spectatorSync = spectatorHub.join(spectatorSession.principal); } catch { /* keep last sync */ }
-      }
+        try { spectatorSync = spectatorHub.join(spectatorSession.principal); } catch { localSpectatorSync(); }
+      } else localSpectatorSync();
       operatorSteps += 1;
       if (operatorSteps % 15 === 0) void callLlmOperator();
       renderSpectate();
@@ -1176,7 +1197,7 @@ export function createShell(root, options = {}) {
     spectateState.textContent = [...view.stateRows,
       ...view.controls.map((c)=>`${c.mark} ${c.label}: ${c.reason} (${c.scope})`),
       `log tail (bounded ${view.logBound}):`,
-      ...view.logTail.map((e)=>JSON.stringify(e))].join('\n');
+      ...view.logTail.map((e)=>`${e.kind ?? 'event'}: ${e.label ?? ''}${e.repeat > 1 ? ` ×${e.repeat}` : ''}`)].join('\n');
     for (const c of view.controls) {
       const b = spectateButtons[c.action]; if (!b) continue;
       b.disabled = !c.enabled; b.title = c.reason;
@@ -1188,12 +1209,16 @@ export function createShell(root, options = {}) {
   }
   async function refreshSpectator() {
     try {
+      const op = await fetch('/api/reactive/operator', { credentials: 'same-origin' });
+      if (op.ok) observableSession.setOperatorStatus(await op.json());
+    } catch { /* status absent: stub label stays, named */ }
+    try {
       const r = await fetch('/auth/session', { credentials: 'same-origin' });
       spectatorSession = await r.json(); spectatorError = null;
       if (spectatorSession?.authenticated) {
         try { spectatorSync = spectatorHub.join(spectatorSession.principal); }
-        catch (e) { spectatorError = e; }
-      }
+        catch (e) { spectatorError = e; localSpectatorSync(); }
+      } else localSpectatorSync();
     } catch (e) { spectatorError = new Error(`auth session unavailable: ${e.message}`); }
     renderSpectate();
   }

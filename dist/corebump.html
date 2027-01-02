@@ -33230,7 +33230,16 @@ function spectatorViewState({ session = null, sync = null, error = null } = {}) 
     };
   });
   const state = sync?.state ?? null;
-  const logTail = (sync?.logTail ?? []).slice(-SPECTATOR_VIEW_LOG_BOUND);
+  // coalesce consecutive identical kind+label entries into one
+  // row with a repeat count: identical status spam is one fact.
+  const coalesced = [];
+  for (const entry of sync?.logTail ?? []) {
+    const last = coalesced.at(-1);
+    if (last && last.kind === entry.kind && last.label === entry.label) {
+      last.repeat += 1; last.seq = entry.seq ?? last.seq;
+    } else coalesced.push({ ...entry, repeat: 1 });
+  }
+  const logTail = coalesced.slice(-SPECTATOR_VIEW_LOG_BOUND);
   return {
     authenticated: Boolean(principal),
     identityLabel: principal
@@ -33259,14 +33268,25 @@ function spectatorViewState({ session = null, sync = null, error = null } = {}) 
 // observable reactive session: the minimum live run a spectator
 // can actually watch. wires reactive machine + thinking ledger +
 // hypothesis ledger into the spectator hub and steps it from an
-// operator loop. operator is stub by default and says so: nim-cheap
-// inference is not configured in the shell, so no verdict here is
-// an llm verdict. human steer queued on the hub is consumed each
+// operator loop. operator label follows server operator status:
+// configured 343 harness route is named with its model; stub only
+// when no server operator answers, and says so. human steer queued
+// on the hub is consumed each
 // step and recorded as thinking with human provenance.
 
 
 const STUB_OPERATOR_LABEL =
-  'stub operator (nim-cheap not configured in shell; no llm verdicts)';
+  'stub operator (server operator not configured; no llm verdicts)';
+
+// label from GET /api/reactive/operator status (or a decision):
+// configured server operator is llm via 343, never stub. route
+// string from server, model pin named so oz sees who is driving.
+function operatorLabelForStatus(status) {
+  if (!status?.configured && !status?.route) return STUB_OPERATOR_LABEL;
+  const route = status.route === '343-harness-api'
+    ? '343 harness api' : (status.route ?? '343 harness');
+  return `◆ llm operator via ${route} · ${status.model ?? 'model unnamed'}`;
+}
 
 function stubLlmOperator() {
   return async ({ charter, branchId }) => ({
@@ -33289,6 +33309,8 @@ function createObservableSession({
   let lastQuantum = 0;
   let procedureQueue = []; // llm procedure steps {inputs, untilQuantum}
   let pendingSteer = [];
+  let currentOperatorLabel = operatorLabel
+    ?? (llmOperator ? 'nim-cheap operator' : STUB_OPERATOR_LABEL);
 
   const machine = new ReactiveMachine({
     gameId,
@@ -33337,7 +33359,7 @@ function createObservableSession({
     reads: [], effects: ['sentinel.wait'],
   });
 
-  hub.operatorLabel = operatorLabel ?? (llmOperator ? 'nim-cheap operator' : STUB_OPERATOR_LABEL);
+  hub.operatorLabel = currentOperatorLabel;
   hub.sessionSteps = () => stepCount;
   proposeHypothesis(hypothesisLedger, {
     id: 'session-observable',
@@ -33346,7 +33368,7 @@ function createObservableSession({
   });
   hub.recordEvent('game', {
     quantum: 0, label: `session ${runId} started on ${gameId}`,
-    detail: { operator: operatorLabel ?? (llmOperator ? 'nim-cheap' : STUB_OPERATOR_LABEL) },
+    detail: { operator: currentOperatorLabel },
   });
   hub.recordEvent('hypothesis', {
     quantum: 0, label: 'hypothesis session-observable proposed (unverified)',
@@ -33354,8 +33376,27 @@ function createObservableSession({
 
   return {
     hub, machine, thinkingLedger, hypothesisLedger,
-    operatorLabel: operatorLabel ?? (llmOperator ? 'nim-cheap operator' : STUB_OPERATOR_LABEL),
+    get operatorLabel() { return currentOperatorLabel; },
     get stepCount() { return stepCount; },
+
+    // server operator status arrived: relabel session + hub so
+    // spectate state row and hand-over status name the real
+    // operator. unconfigured/absent status keeps stub, named.
+    setOperatorStatus(status) {
+      const next = operatorLabelForStatus(status);
+      const changed = next !== currentOperatorLabel;
+      currentOperatorLabel = next;
+      hub.operatorLabel = currentOperatorLabel;
+      hub.operatorModelClass = status?.configured || status?.route
+        ? 'nim-cheap' : 'stub';
+      if (changed) {
+        hub.recordEvent('callback', {
+          quantum: lastQuantum,
+          label: `operator status: ${currentOperatorLabel}`,
+        });
+      }
+      return currentOperatorLabel;
+    },
 
     // one operator step. quantum/humanMs come from the running
     // game when shell-local; synthetic callers pass their own.
@@ -33516,7 +33557,7 @@ function createObservableSession({
     state() {
       return {
         ...hub.machineState(),
-        operator: this.operatorLabel,
+        operator: currentOperatorLabel,
         steps: stepCount,
         humanPresent: hub.humanPresent(),
         steerQueued: hub.steerQueue.length,
@@ -34669,8 +34710,24 @@ function createShell(root, options = {}) {
     spectateStatus.textContent = '■ controller returned to human (input source: human); session state retained';
   }
   let operatorBusy = false, operatorSteps = 0;
+  // fresh local snapshot every tick: steps/log advance in view
+  // even when auth join is unavailable; stale sync froze steps.
+  function localSpectatorSync() {
+    spectatorSync = {
+      ...(spectatorSync ?? {}),
+      state: spectatorHub.machineState(),
+      logTail: spectatorHub.run.ordered().slice(-30),
+      humanPresent: spectatorHub.humanPresent(),
+    };
+    return spectatorSync;
+  }
   async function callLlmOperator(charter = null) {
-    if (operatorBusy || !spectatorSession?.authenticated) return null;
+    if (operatorBusy) return null;
+    if (!spectatorSession?.authenticated) {
+      spectateStatus.textContent = '✕ llm operator not called: you are not signed in on this surface. sign in, then hand controller to reactive machine again. stub explore cycle is driving meanwhile.';
+      renderSpectate();
+      return null;
+    }
     operatorBusy = true;
     try {
       const steer = observableSession.takeSteer();
@@ -34684,6 +34741,7 @@ function createShell(root, options = {}) {
       });
       const decision = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(decision.detail ?? decision.error ?? `operator http ${r.status}`);
+      observableSession.setOperatorStatus({ configured: true, route: decision.route, model: decision.model });
       const applied = observableSession.applyOperatorActions(decision.actions, {
         quantum: runtime?.quantumIndex?.() ?? 0, humanMs: Date.now(),
       });
@@ -34701,16 +34759,20 @@ function createShell(root, options = {}) {
     }
     inputSource = 'reactive';
     keyboardPressed.clear(); touchPressed.clear();
-    if (observeTimer) return;
+    if (observeTimer) {
+      spectateStatus.textContent = `▶ reactive machine already driving · ${observableSession.operatorLabel} · steps ${observableSession.stepCount}`;
+      return;
+    }
     spectateStatus.textContent = `▶ input source: reactive machine (human controller disconnected) · ${observableSession.operatorLabel}`;
+    void callLlmOperator('explore the current rom: build hooks, a procedure, and hypotheses from what you can observe');
     observeTimer = setInterval(() => {
       observableSession.step({
         quantum: runtime?.quantumIndex?.() ?? null,
         humanMs: Date.now(),
       });
       if (spectatorSession?.authenticated) {
-        try { spectatorSync = spectatorHub.join(spectatorSession.principal); } catch { /* keep last sync */ }
-      }
+        try { spectatorSync = spectatorHub.join(spectatorSession.principal); } catch { localSpectatorSync(); }
+      } else localSpectatorSync();
       operatorSteps += 1;
       if (operatorSteps % 15 === 0) void callLlmOperator();
       renderSpectate();
@@ -34722,7 +34784,7 @@ function createShell(root, options = {}) {
     spectateState.textContent = [...view.stateRows,
       ...view.controls.map((c)=>`${c.mark} ${c.label}: ${c.reason} (${c.scope})`),
       `log tail (bounded ${view.logBound}):`,
-      ...view.logTail.map((e)=>JSON.stringify(e))].join('\n');
+      ...view.logTail.map((e)=>`${e.kind ?? 'event'}: ${e.label ?? ''}${e.repeat > 1 ? ` ×${e.repeat}` : ''}`)].join('\n');
     for (const c of view.controls) {
       const b = spectateButtons[c.action]; if (!b) continue;
       b.disabled = !c.enabled; b.title = c.reason;
@@ -34734,12 +34796,16 @@ function createShell(root, options = {}) {
   }
   async function refreshSpectator() {
     try {
+      const op = await fetch('/api/reactive/operator', { credentials: 'same-origin' });
+      if (op.ok) observableSession.setOperatorStatus(await op.json());
+    } catch { /* status absent: stub label stays, named */ }
+    try {
       const r = await fetch('/auth/session', { credentials: 'same-origin' });
       spectatorSession = await r.json(); spectatorError = null;
       if (spectatorSession?.authenticated) {
         try { spectatorSync = spectatorHub.join(spectatorSession.principal); }
-        catch (e) { spectatorError = e; }
-      }
+        catch (e) { spectatorError = e; localSpectatorSync(); }
+      } else localSpectatorSync();
     } catch (e) { spectatorError = new Error(`auth session unavailable: ${e.message}`); }
     renderSpectate();
   }

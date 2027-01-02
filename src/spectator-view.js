@@ -33,7 +33,16 @@ export function spectatorViewState({ session = null, sync = null, error = null }
     };
   });
   const state = sync?.state ?? null;
-  const logTail = (sync?.logTail ?? []).slice(-SPECTATOR_VIEW_LOG_BOUND);
+  // coalesce consecutive identical kind+label entries into one
+  // row with a repeat count: identical status spam is one fact.
+  const coalesced = [];
+  for (const entry of sync?.logTail ?? []) {
+    const last = coalesced.at(-1);
+    if (last && last.kind === entry.kind && last.label === entry.label) {
+      last.repeat += 1; last.seq = entry.seq ?? last.seq;
+    } else coalesced.push({ ...entry, repeat: 1 });
+  }
+  const logTail = coalesced.slice(-SPECTATOR_VIEW_LOG_BOUND);
   return {
     authenticated: Boolean(principal),
     identityLabel: principal

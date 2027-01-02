@@ -1,9 +1,10 @@
 // observable reactive session: the minimum live run a spectator
 // can actually watch. wires reactive machine + thinking ledger +
 // hypothesis ledger into the spectator hub and steps it from an
-// operator loop. operator is stub by default and says so: nim-cheap
-// inference is not configured in the shell, so no verdict here is
-// an llm verdict. human steer queued on the hub is consumed each
+// operator loop. operator label follows server operator status:
+// configured 343 harness route is named with its model; stub only
+// when no server operator answers, and says so. human steer queued
+// on the hub is consumed each
 // step and recorded as thinking with human provenance.
 
 import { ReactiveMachine } from './reactive-machine.js';
@@ -14,7 +15,17 @@ import {
 import { ReactiveSpectatorHub } from './spectator-feedback.js';
 
 export const STUB_OPERATOR_LABEL =
-  'stub operator (nim-cheap not configured in shell; no llm verdicts)';
+  'stub operator (server operator not configured; no llm verdicts)';
+
+// label from GET /api/reactive/operator status (or a decision):
+// configured server operator is llm via 343, never stub. route
+// string from server, model pin named so oz sees who is driving.
+export function operatorLabelForStatus(status) {
+  if (!status?.configured && !status?.route) return STUB_OPERATOR_LABEL;
+  const route = status.route === '343-harness-api'
+    ? '343 harness api' : (status.route ?? '343 harness');
+  return `◆ llm operator via ${route} · ${status.model ?? 'model unnamed'}`;
+}
 
 export function stubLlmOperator() {
   return async ({ charter, branchId }) => ({
@@ -37,6 +48,8 @@ export function createObservableSession({
   let lastQuantum = 0;
   let procedureQueue = []; // llm procedure steps {inputs, untilQuantum}
   let pendingSteer = [];
+  let currentOperatorLabel = operatorLabel
+    ?? (llmOperator ? 'nim-cheap operator' : STUB_OPERATOR_LABEL);
 
   const machine = new ReactiveMachine({
     gameId,
@@ -85,7 +98,7 @@ export function createObservableSession({
     reads: [], effects: ['sentinel.wait'],
   });
 
-  hub.operatorLabel = operatorLabel ?? (llmOperator ? 'nim-cheap operator' : STUB_OPERATOR_LABEL);
+  hub.operatorLabel = currentOperatorLabel;
   hub.sessionSteps = () => stepCount;
   proposeHypothesis(hypothesisLedger, {
     id: 'session-observable',
@@ -94,7 +107,7 @@ export function createObservableSession({
   });
   hub.recordEvent('game', {
     quantum: 0, label: `session ${runId} started on ${gameId}`,
-    detail: { operator: operatorLabel ?? (llmOperator ? 'nim-cheap' : STUB_OPERATOR_LABEL) },
+    detail: { operator: currentOperatorLabel },
   });
   hub.recordEvent('hypothesis', {
     quantum: 0, label: 'hypothesis session-observable proposed (unverified)',
@@ -102,8 +115,27 @@ export function createObservableSession({
 
   return {
     hub, machine, thinkingLedger, hypothesisLedger,
-    operatorLabel: operatorLabel ?? (llmOperator ? 'nim-cheap operator' : STUB_OPERATOR_LABEL),
+    get operatorLabel() { return currentOperatorLabel; },
     get stepCount() { return stepCount; },
+
+    // server operator status arrived: relabel session + hub so
+    // spectate state row and hand-over status name the real
+    // operator. unconfigured/absent status keeps stub, named.
+    setOperatorStatus(status) {
+      const next = operatorLabelForStatus(status);
+      const changed = next !== currentOperatorLabel;
+      currentOperatorLabel = next;
+      hub.operatorLabel = currentOperatorLabel;
+      hub.operatorModelClass = status?.configured || status?.route
+        ? 'nim-cheap' : 'stub';
+      if (changed) {
+        hub.recordEvent('callback', {
+          quantum: lastQuantum,
+          label: `operator status: ${currentOperatorLabel}`,
+        });
+      }
+      return currentOperatorLabel;
+    },
 
     // one operator step. quantum/humanMs come from the running
     // game when shell-local; synthetic callers pass their own.
@@ -264,7 +296,7 @@ export function createObservableSession({
     state() {
       return {
         ...hub.machineState(),
-        operator: this.operatorLabel,
+        operator: currentOperatorLabel,
         steps: stepCount,
         humanPresent: hub.humanPresent(),
         steerQueued: hub.steerQueue.length,

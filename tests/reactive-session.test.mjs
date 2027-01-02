@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createObservableSession, STUB_OPERATOR_LABEL } from '../src/reactive-session.js';
+import { createObservableSession, STUB_OPERATOR_LABEL, operatorLabelForStatus } from '../src/reactive-session.js';
 
 const oz = { issuer: 'https://auth.casuconsulto.click', principalId: 'pr_test', kind: 'human', display: 'oz', scopes: ['*:*'], expiresAt: Date.now() + 3600e3 };
 
@@ -36,4 +36,20 @@ test('reactive input values drive any manifest, human fields ignored by caller s
   const v1 = s.inputValues(['port1.dpad.down', 'port1.a'], 90);
   assert.equal(v1['port1.dpad.down'], 1);
   assert.equal(v1['port1.a'], 0);
+});
+
+test('server operator status relabels session from stub to 343 llm', () => {
+  const s = createObservableSession({});
+  assert.equal(s.operatorLabel, STUB_OPERATOR_LABEL);
+  const label = s.setOperatorStatus({
+    configured: true, route: '343-harness-api',
+    model: 'nvidia/nemotron-3.5-lightning-30b-a3b',
+  });
+  assert.match(label, /llm operator via 343 harness api/);
+  assert.match(label, /nemotron-3.5-lightning-30b-a3b/);
+  assert.doesNotMatch(label, /stub/);
+  assert.equal(s.hub.join(oz).state.operator, label);
+  assert.equal(s.state().operator, label);
+  assert.equal(operatorLabelForStatus(null), STUB_OPERATOR_LABEL);
+  assert.equal(operatorLabelForStatus({ configured: false }), STUB_OPERATOR_LABEL);
 });
