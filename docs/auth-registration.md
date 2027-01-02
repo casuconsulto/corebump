@@ -1,24 +1,29 @@
-# corebump — casuconsulto auth registration (oz tap)
+# corebump — casuconsulto auth registration
 
-status 2027-01-02: client not yet registered. registration and
-scope grants mutate only from oz web tap at the idp; no cli verb
-grants (`casu auth status|sessions|grants` is read-only, grants
-need the web ui). code is wired and waits on this tap:
-`/auth/login` answers 503 `auth-client-unregistered` with these
-values until `COREBUMP_AUTH_CLIENT_ID` is set on the server.
+status 2027-01-02: clients registered live. mechanism is
+code-seeded: clients live in the auth estate `clients.js`, added by
+the unified-auth lane under oz's register instruction; there is no
+admin-ui client registration (account page is sessions/passkeys/
+devices/step-up/recovery/invites only) and `casu auth` stays
+read-only. registered ids: `corebump-dev`, `corebump-preview`,
+`corebump` (prod). authorize probes answer 303. oz's admin `*:*`
+covers the spectate scopes. dev server env
+`COREBUMP_AUTH_CLIENT_ID=corebump-dev` + `COREBUMP_AUTH_ENV=dev`
+set in `/etc/corebump/library.env` on ec2, service restarted;
+`/auth/login` redirects to the idp authorize endpoint. spec stays
+pending until oz's live session proof (`GET /auth/session`
+returning his principal after sign-in).
 
 ## where
 
 - idp: https://auth.casuconsulto.click (issuer, discovery at
   `/.well-known/openid-configuration`, jwks `/jwks.json`, es256)
-- sign in, then account/admin surface: https://auth.casuconsulto.click/account
-  (admin routes through host-router). no public `/clients` or
-  `/grants` route exists unauthenticated; client registry and
-  grants are behind oz's signed-in admin session.
+- account surface https://auth.casuconsulto.click/account has no
+  client registration; clients are code-seeded in auth `clients.js`.
 - flow: authorization code + pkce s256, state + nonce, public
   client (no secret), exact redirect uris, no dynamic registration.
 
-## exact values to register (one client per environment)
+## registered values (one client per environment)
 
 dev:
 - client_id: `corebump-dev`
@@ -35,25 +40,21 @@ preview:
 - scopes: same four spectate scopes + `openid profile`
 
 prod:
-- client_id: `corebump-prod`
+- client_id: `corebump`
 - display name: `corebump`
 - environment: `prod`
 - redirect uri: `https://corebump.casuconsulto.click/auth/callback`
 - scopes: same four spectate scopes + `openid profile`
 
-grant oz's principal the four spectate scopes (admin `*:*` already
-passes every scope check; explicit grants make the matrix real for
-non-admin spectators later). if the registry assigns different
-client ids, the assigned id goes in server env
-`COREBUMP_AUTH_CLIENT_ID` (+ `COREBUMP_AUTH_ENV=dev|preview|prod`),
-no code change.
+oz's admin `*:*` passes every scope check; explicit spectate
+grants for non-admin spectators are a later grant change. server
+env per environment: `COREBUMP_AUTH_CLIENT_ID` +
+`COREBUMP_AUTH_ENV=dev|preview|prod`.
 
-## after the tap
+## proof step
 
-1. set `COREBUMP_AUTH_CLIENT_ID` / `COREBUMP_AUTH_ENV` on the
-   corebump server, restart.
-2. oz opens `https://corebump.dev.casuconsulto.click/auth/login`,
+1. oz opens `https://corebump.dev.casuconsulto.click/auth/login`,
    signs in at the idp, lands back with host-only session cookie.
-3. `GET /auth/session` returns principal id + display + scopes —
+2. `GET /auth/session` returns principal id + display + scopes —
    that response is the live proof oz is identified as oz, and
    closes the spectator-feedback auth blocker.

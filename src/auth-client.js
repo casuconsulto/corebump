@@ -31,7 +31,7 @@ export const AUTH_CLIENTS = Object.freeze({
     origin: 'https:' + '//corebump.preview.casuconsulto.click',
   }),
   prod: Object.freeze({
-    clientId: 'corebump-prod', environment: 'prod',
+    clientId: 'corebump', environment: 'prod',
     displayName: 'corebump',
     origin: 'https:' + '//corebump.casuconsulto.click',
   }),
