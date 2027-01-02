@@ -168,7 +168,7 @@ test('window select: ram banks distinct, invalid and non-timer selects ff', () =
   assert.equal(noRam.readMemory(0xa000), 0x00);
 });
 
-test('latch: stale until 00->01, stray values disarm, works disabled', () => {
+test('latch: stale until bit0 low->high, works disabled', () => {
   const { core } = mbc3Core({ romSize: 32768 });
   enable(core);
   assert.deepEqual(readClock(core), [0, 0, 0, 0, 0]);
@@ -177,9 +177,10 @@ test('latch: stale until 00->01, stray values disarm, works disabled', () => {
   core.pokeMemory(0x6000, 0x01);
   assert.deepEqual(readClock(core), [0, 0, 0, 0, 0]);
   core.pokeMemory(0x6000, 0x00);
-  core.pokeMemory(0x6000, 0x02);
-  core.pokeMemory(0x6000, 0x01);
+  core.pokeMemory(0x6000, 0x02); // bit0 still low: armed, not latched
   assert.deepEqual(readClock(core), [0, 0, 0, 0, 0]);
+  core.pokeMemory(0x6000, 0x03); // bit0 rises: latch
+  assert.deepEqual(readClock(core), [30, 15, 10, 5, 0]);
   core.pokeMemory(0x0000, 0x00); // disable window
   latch(core);
   enable(core);

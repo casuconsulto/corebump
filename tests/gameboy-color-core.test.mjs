@@ -168,10 +168,10 @@ test('palette ram round-trip, auto-increment wrap, odd-byte bit 7, mode 3 block'
   core.pokeMemory(0xff69, 0x22);
   assert.equal(core.readMemory(0xff68), 0x45);
   assert.equal(base64ToBytes(core.getState().cgb.bgPaletteRam)[5], 0x22);
-  // read auto-increments too.
+  // reads never auto-increment (pan docs palettes).
   core.pokeMemory(0xff68, 0x85);
   assert.equal(core.readMemory(0xff69), 0x22);
-  assert.equal(core.readMemory(0xff68), 0xc6);
+  assert.equal(core.readMemory(0xff68), 0xc5);
 
   // mode 3 block: program polls stat for mode 3, writes bcpd, records
   // index; then in mode 0 reads the byte back.
@@ -181,16 +181,17 @@ test('palette ram round-trip, auto-increment wrap, odd-byte bit 7, mode 3 block'
     { jr: 'waitMode3', opcode: 0x20 },
     [0x3e, 0x80, 0xe0, 0x68], // bcps 0 auto
     [0x3e, 0x5a, 0xe0, 0x69], // blocked write
-    [0xf0, 0x68, 0xea, 0x00, 0xc0], // record bcps (index must not advance)
+    [0xf0, 0x68, 0xea, 0x00, 0xc0], // record bcps (blocked write still increments)
     { label: 'waitMode0' },
     [0xf0, 0x41, 0xe6, 0x03],
     { jr: 'waitMode0', opcode: 0x20 },
+    [0x3e, 0x00, 0xe0, 0x68], // index back to byte 0
     [0xf0, 0x69, 0xea, 0x01, 0xc0], // read byte 0 in mode 0
     { label: 'park' }, { jr: 'park' },
   ]);
   const blocked = gbcCore([...code]);
   runQuanta(blocked, [0]);
-  assert.equal(wram(blocked, 0xc000), 0xc0);
+  assert.equal(wram(blocked, 0xc000), 0xc1); // index advanced despite block
   assert.equal(wram(blocked, 0xc001), 0xff); // boot white low byte, write never landed
 });
 
@@ -379,9 +380,9 @@ test('key1 surface and switch toggling; stop unarmed suspends until input', () =
     [0, 1, 2, 3, 4, 6, 7].map((index) => wram(core, 0xc000 + index)),
     [0x7e, 0x7f, 0x7e, 0x7f, 0xfe, 0xff, 0x7e],
   );
-  // divider resets at the switch, then advances during the 8192-dot
-  // stall at double rate: 16384 t-cycles = div 0x40 on resume.
-  assert.ok(Math.abs(wram(core, 0xc005) - 0x40) <= 1, 'divider reset then stall advance');
+  // divider resets at the switch and does not tick during the
+  // speed-switch pause, so div is still near zero on resume.
+  assert.ok(wram(core, 0xc005) <= 1, 'divider reset and frozen through stall');
 
   // unarmed stop at double speed suspends until a selected press.
   const stopCode = [

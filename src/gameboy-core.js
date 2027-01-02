@@ -460,7 +460,7 @@ export function gameboyColorDeclaration() {
       audioMapping: 'centered-unipolar-v1 as the dmg core; samples per quantum are speed-independent (dot clock)',
       subsystemAdvanceGranularity: 'per m-cycle (4 dots normal speed, 2 dots double speed) with in-cycle event resolution where observable at instruction boundaries',
       speedSwitchStall: 'declared fixed 8192 dots; subsystems advance, interrupts pend, new speed from the first instruction after the stall',
-      hdmaPlacement: 'hdma block transfers at the declared mode-0 placement (cpu halt occupies the first 32 dots of mode 0, block lands as the halt completes); armed during hblank or with lcd off copies one block immediately; no transfer while cpu halted; gdma 32 dots per block at either speed',
+      hdmaPlacement: 'hdma block transfers at the declared mode-0 placement (cpu halt occupies the first 32 dots of mode 0, block lands as the halt completes); armed during hblank or with lcd off copies one block immediately; no transfer while cpu halted, stopped, or in the speed-switch pause; gdma 32 dots per block at either speed and blocks landing in mode 3 fail their vram writes; known issue: a hblank trigger latched while halted copies one block on wake (one block per frame in a halt-per-frame loop), hardware latch-vs-miss unverified',
       vramDmaOutOfRange: 'out-of-range sources follow the ordinary memory map; destination wraps 0x9ff0 to 0x8000, source wraps modulo 65536; declared, not hardware-verified',
       opriKey0: 'read-only, mode-derived; writes ignored in both modes',
       paletteHighByte: 'bit 7 of odd palette bytes is not stored and reads 0',
@@ -1350,10 +1350,10 @@ export class GameboyCore {
       } else if (address < 0x6000) {
         mbc3.select = value & 0x0f;
       } else if (this.cartridge.timer) {
-        // latch clock data on a 0x00 -> 0x01 write sequence.
-        if (value === 0x00) {
+        // latch clock data on a bit 0 low -> high write sequence.
+        if ((value & 0x01) === 0x00) {
           mbc3.latchArmed = true;
-        } else if (value === 0x01 && mbc3.latchArmed) {
+        } else if ((value & 0x01) === 0x01 && mbc3.latchArmed) {
           mbc3.latchArmed = false;
           this.latchMbc3Rtc();
         } else {
@@ -1456,7 +1456,7 @@ export class GameboyCore {
     }
     return Boolean(
       (state.mode === 0 && (enable & 0x08))
-      || (state.mode === 1 && (enable & 0x30))
+      || (state.mode === 1 && (enable & 0x10))
       || (state.mode === 2 && (enable & 0x20))
       || (state.statCoincidence && (enable & 0x40)),
     );
@@ -1490,21 +1490,23 @@ export class GameboyCore {
     if (state.lcdOn && state.mode === 3) return 0xff;
     const ram = objectPalettes ? cgb.objPaletteRam : cgb.bgPaletteRam;
     const index = objectPalettes ? cgb.ocpsIndex : cgb.bcpsIndex;
-    const value = ram[index];
-    if (objectPalettes ? cgb.ocpsAutoIncrement : cgb.bcpsAutoIncrement) {
-      if (objectPalettes) cgb.ocpsIndex = (index + 1) & 0x3f;
-      else cgb.bcpsIndex = (index + 1) & 0x3f;
-    }
-    return value;
+    // pan docs palettes: reads never trigger auto-increment,
+    // only writes do.
+    return ram[index];
   }
 
   paletteDataWrite(objectPalettes, value) {
     const state = this.state;
     const cgb = state.cgb;
-    if (state.lcdOn && state.mode === 3) return;
     const ram = objectPalettes ? cgb.objPaletteRam : cgb.bgPaletteRam;
     const index = objectPalettes ? cgb.ocpsIndex : cgb.bcpsIndex;
-    ram[index] = (index & 1) === 1 ? value & 0x7f : value;
+    // mode 3 blocks the write itself, but a blocked write still
+    // auto-increments the index (pan docs palettes); skipping
+    // the increment desyncs every later byte of a palette copy
+    // that strays into mode 3.
+    if (!(state.lcdOn && state.mode === 3)) {
+      ram[index] = (index & 1) === 1 ? value & 0x7f : value;
+    }
     if (objectPalettes ? cgb.ocpsAutoIncrement : cgb.bcpsAutoIncrement) {
       if (objectPalettes) cgb.ocpsIndex = (index + 1) & 0x3f;
       else cgb.bcpsIndex = (index + 1) & 0x3f;
@@ -2643,9 +2645,22 @@ export class GameboyCore {
     const state = this.state;
     const dma = state.cgb.vramDma;
     const bankBase = state.cgb.vbk * 8192;
+    // gdma blindly attempts the copy even while the ppu is
+    // reading vram; bytes landing in mode 3 fail like cpu
+    // writes (per byte across the 32-dot block, so a block
+    // straddling the mode 3 -> 0 boundary lands partially),
+    // while source/destination/remaining still advance. an
+    // hdma block is placed in hblank by construction, and a
+    // latched block copied on wake lands whole rather than
+    // silently losing data to the wake mode.
     for (let index = 0; index < 16; index += 1) {
       const byte = this.readMemoryAt((dma.source + index) & 0xffff, true);
-      state.vram[bankBase + (dma.destination - 0x8000) + index] = byte;
+      const byteDot = state.dot - 28 + index * 2;
+      const writeBlocked = dma.mode === 'gdma' && state.lcdOn
+        && state.ly < 144 && byteDot >= 80 && byteDot < state.mode3EndDot;
+      if (!writeBlocked) {
+        state.vram[bankBase + (dma.destination - 0x8000) + index] = byte;
+      }
     }
     dma.source = (dma.source + 16) & 0xffff;
     dma.destination = 0x8000 | ((dma.destination - 0x8000 + 16) & 0x1ff0);
@@ -2674,7 +2689,12 @@ export class GameboyCore {
       this.advanceMbc3Rtc(dots);
     }
 
-    if (state.timerOverflowPending) {
+    // during the speed-switch pause div does not tick (and with
+    // it the timer and the audio frame sequencer); the ppu and
+    // audio channel timers keep running below.
+    const speedSwitchStalled = this.isColor
+      && state.cgb.speedSwitchStallDots > 0;
+    if (!speedSwitchStalled && state.timerOverflowPending) {
       state.timerOverflowRemainingT -= 4;
       if (state.timerOverflowRemainingT <= 0) {
         state.timerOverflowPending = false;
@@ -2684,18 +2704,20 @@ export class GameboyCore {
       }
     }
 
-    const oldDivider = state.divider;
-    state.divider = (oldDivider + 4) & 0xffff;
-    if ((io.tac & 0x04) !== 0) {
-      const bit = GAMEBOY_TIMER_BITS[io.tac & 0x03];
-      if (((oldDivider + 4) >> (bit + 1)) !== (oldDivider >> (bit + 1))) {
-        this.incrementTima();
+    if (!speedSwitchStalled) {
+      const oldDivider = state.divider;
+      state.divider = (oldDivider + 4) & 0xffff;
+      if ((io.tac & 0x04) !== 0) {
+        const bit = GAMEBOY_TIMER_BITS[io.tac & 0x03];
+        if (((oldDivider + 4) >> (bit + 1)) !== (oldDivider >> (bit + 1))) {
+          this.incrementTima();
+        }
       }
-    }
-    const sequencerShift = this.doubleSpeed ? 14 : 13;
-    if (state.audio.power
-      && ((oldDivider + 4) >> sequencerShift) !== (oldDivider >> sequencerShift)) {
-      this.clockFrameSequencer();
+      const sequencerShift = this.doubleSpeed ? 14 : 13;
+      if (state.audio.power
+        && ((oldDivider + 4) >> sequencerShift) !== (oldDivider >> sequencerShift)) {
+        this.clockFrameSequencer();
+      }
     }
 
     if (state.serial.active && state.serial.clockSource) {
@@ -2734,8 +2756,11 @@ export class GameboyCore {
         cgb.speedSwitchStallDots = Math.max(0, cgb.speedSwitchStallDots - dots);
       }
       const dma = cgb.vramDma;
-      // vram dma transfers cannot occur while the cpu is halted.
-      if (!state.halted && dma.active && dma.blockHaltDots > 0) {
+      // vram dma transfers cannot occur while the cpu is halted,
+      // stopped, or in the speed-switch pause; they resume when
+      // the cpu does.
+      if (!state.halted && !state.stopped && !speedSwitchStalled
+        && dma.active && dma.blockHaltDots > 0) {
         dma.blockHaltDots -= dots;
         if (dma.blockHaltDots <= 0) {
           dma.blockHaltDots = 0;

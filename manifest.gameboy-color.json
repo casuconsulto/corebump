@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "835de882fcd2385432e598590ed05ce7747ee6b96000e344516003f2dae8a603",
+  "contentHash": "eedc7f0b5a5fa8ba62f18249c848899185f1297075b0e62ad2072c82924060dd",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -266,7 +266,7 @@
     "audioMapping": "centered-unipolar-v1 as the dmg core; samples per quantum are speed-independent (dot clock)",
     "subsystemAdvanceGranularity": "per m-cycle (4 dots normal speed, 2 dots double speed) with in-cycle event resolution where observable at instruction boundaries",
     "speedSwitchStall": "declared fixed 8192 dots; subsystems advance, interrupts pend, new speed from the first instruction after the stall",
-    "hdmaPlacement": "hdma block transfers at the declared mode-0 placement (cpu halt occupies the first 32 dots of mode 0, block lands as the halt completes); armed during hblank or with lcd off copies one block immediately; no transfer while cpu halted; gdma 32 dots per block at either speed",
+    "hdmaPlacement": "hdma block transfers at the declared mode-0 placement (cpu halt occupies the first 32 dots of mode 0, block lands as the halt completes); armed during hblank or with lcd off copies one block immediately; no transfer while cpu halted, stopped, or in the speed-switch pause; gdma 32 dots per block at either speed and blocks landing in mode 3 fail their vram writes; known issue: a hblank trigger latched while halted copies one block on wake (one block per frame in a halt-per-frame loop), hardware latch-vs-miss unverified",
     "vramDmaOutOfRange": "out-of-range sources follow the ordinary memory map; destination wraps 0x9ff0 to 0x8000, source wraps modulo 65536; declared, not hardware-verified",
     "opriKey0": "read-only, mode-derived; writes ignored in both modes",
     "paletteHighByte": "bit 7 of odd palette bytes is not stored and reads 0",
@@ -508,6 +508,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "67d21571add4916c6893064d578332d06723f3b3ce5006645cba9726c0f25cca"
+    "value": "57a2dabeda38bb11672de66251277a90bfce7949bbac7fc03379530b75b0c85a"
   }
 }
