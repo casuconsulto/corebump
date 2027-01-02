@@ -26,6 +26,37 @@ export function effectiveAreaLabel(area) {
   return area.label;
 }
 
+// plain-language variant, derived from the same declaration data.
+// tier glosses are the only authored plain text; area, tier, known
+// failure, and evidence come from the technical declaration itself,
+// so there is no second hand-maintained copy to drift. the plain
+// tier is the effective label, so known failures cap the plain
+// statement exactly as they cap the tier, and plain language never
+// upgrades a claim.
+export const ACCURACY_TIER_PLAIN_MEANING = {
+  untested: 'nobody has checked this against tests yet',
+  'self-reported': 'the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior',
+  'test-verified': 'automated tests check this behavior and pass',
+  'cycle-verified': 'automated tests check this at hardware cycle timing and pass',
+};
+
+export function plainAccuracyVariant(area) {
+  const tier = effectiveAreaLabel(area);
+  const failures = Array.isArray(area.knownFailures) ? area.knownFailures : [];
+  const capped = failures.length > 0 && tier !== area.label;
+  return {
+    area: area.id,
+    tier,
+    tierMeaning: ACCURACY_TIER_PLAIN_MEANING[tier],
+    playerMightNotice: failures.length > 0
+      ? `known gaps: ${failures.join('; ')}`
+      : 'no known gaps recorded for this area',
+    knownFailure: failures.length > 0 ? failures.join('; ') : 'none recorded',
+    evidence: area.evidence,
+    statement: `${area.id}: ${tier} — ${ACCURACY_TIER_PLAIN_MEANING[tier]}.${capped ? ` capped from ${area.label} by known failures.` : ''} ${failures.length > 0 ? `known gaps: ${failures.join('; ')}.` : 'no known gaps recorded.'}`,
+  };
+}
+
 export function deriveAccuracyTier(areas) {
   if (!Array.isArray(areas) || areas.length === 0) {
     throw new Error('accuracy derivation needs at least one area');
@@ -110,6 +141,7 @@ export function chip8AccuracyDeclaration() {
     areas: CHIP8_ACCURACY_AREAS.map((area) => ({
       ...area,
       effectiveLabel: effectiveAreaLabel(area),
+      plain: plainAccuracyVariant(area),
     })),
     derivedTier: deriveAccuracyTier(CHIP8_ACCURACY_AREAS),
     playability: CHIP8_PLAYABILITY,
@@ -231,6 +263,7 @@ export function accuracyDeclarationFromAreas(areas, playability) {
     areas: areas.map((area) => ({
       ...area,
       effectiveLabel: effectiveAreaLabel(area),
+      plain: plainAccuracyVariant(area),
     })),
     derivedTier: deriveAccuracyTier(areas),
     playability,

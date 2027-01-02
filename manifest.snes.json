@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "4e27037699e3146b1655bb4163b555483c9e25463d16f183a48c5cb369c3ca1b",
+  "contentHash": "3cede4ae1073c0bca8fec4b0d94c173c5591a853fd7380404fb7899fb7ed1172",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -358,7 +358,16 @@
           "bank-edge 16-bit operand wrap is the declared rule, hardware per-mode behavior is a spec gap",
           "decimal-mode n/v/z flag corners follow the declared rule, exact corners are a spec gap"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "cpu-semantics",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: open-bus reads return declared 0; programs reading open bus deliberately misbehave; bank-edge 16-bit operand wrap is the declared rule, hardware per-mode behavior is a spec gap; decimal-mode n/v/z flag corners follow the declared rule, exact corners are a spec gap",
+          "knownFailure": "open-bus reads return declared 0; programs reading open bus deliberately misbehave; bank-edge 16-bit operand wrap is the declared rule, hardware per-mode behavior is a spec gap; decimal-mode n/v/z flag corners follow the declared rule, exact corners are a spec gap",
+          "evidence": "tests/snes-core.test.mjs executes every one of the 256 opcodes at least once and checks native/emulation mode entry, rep/sep width switching with hidden-byte preservation, 16-bit arithmetic and addressing, direct page with nonzero d and the emulation wrap rule, stack-relative and long addressing, block moves mvn/mvp, decimal adc/sbc results, xba, trb/tsb, pea/pei/per, and bank-edge operand wrap, against hand-authored programs.",
+          "statement": "cpu-semantics: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: open-bus reads return declared 0; programs reading open bus deliberately misbehave; bank-edge 16-bit operand wrap is the declared rule, hardware per-mode behavior is a spec gap; decimal-mode n/v/z flag corners follow the declared rule, exact corners are a spec gap."
+        }
       },
       {
         "id": "cpu-timing",
@@ -370,7 +379,16 @@
           "banks $40-$7d are slow regardless of fastrom (declared speed-map simplification)",
           "block moves are one uninterruptible unit"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "cpu-timing",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: instruction-boundary ordering of bus effects vs scanline and audio time; cycle table and access-speed charging are declared models; per-opcode hardware deviations are not reproduced; banks $40-$7d are slow regardless of fastrom (declared speed-map simplification); block moves are one uninterruptible unit",
+          "knownFailure": "instruction-boundary ordering of bus effects vs scanline and audio time; cycle table and access-speed charging are declared models; per-opcode hardware deviations are not reproduced; banks $40-$7d are slow regardless of fastrom (declared speed-map simplification); block moves are one uninterruptible unit",
+          "evidence": "tests/snes-core.test.mjs checks the declared access-count table through loop throughput, fastrom speedup in the fast banks after $420d, extra-slow joypad-range accesses, branch taken/page rules, multiply/divide busy windows returning the previous result, and quantum master-cycle accounting with carried phase.",
+          "statement": "cpu-timing: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: instruction-boundary ordering of bus effects vs scanline and audio time; cycle table and access-speed charging are declared models; per-opcode hardware deviations are not reproduced; banks $40-$7d are slow regardless of fastrom (declared speed-map simplification); block moves are one uninterruptible unit."
+        }
       },
       {
         "id": "interrupts",
@@ -381,14 +399,32 @@
           "no interrupt hijacking of brk",
           "abort does not exist and its vector is never taken"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "interrupts",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: interrupt polling at unit boundaries only; no cli/sei/plp/rti one-instruction delays; no interrupt hijacking of brk; abort does not exist and its vector is never taken",
+          "knownFailure": "interrupt polling at unit boundaries only; no cli/sei/plp/rti one-instruction delays; no interrupt hijacking of brk; abort does not exist and its vector is never taken",
+          "evidence": "tests/snes-core.test.mjs checks nmi at vblank with enable on and off, nmi asserted by enabling during vblank, $4210 read clearing the pending flag, h/v/hv timer irq with $4211 acknowledge, i masking irq but not nmi, brk/cop vectors and pushed status in both modes, wai wake by nmi and by masked irq, stp halt until reset, and reset preserving memory while clearing the named registers.",
+          "statement": "interrupts: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: interrupt polling at unit boundaries only; no cli/sei/plp/rti one-instruction delays; no interrupt hijacking of brk; abort does not exist and its vector is never taken."
+        }
       },
       {
         "id": "memory-map",
         "label": "test-verified",
         "evidence": "tests/snes-core.test.mjs checks wram mirrors in the low banks against banks $7e/$7f, the $2180 wram access port with auto-increment and wrap, unmapped and write-only reads returning 0, rom writes ignored, register decode ranges, and lorom/hirom/exhirom rom and sram windows including alias windows seeing the same sram bytes, against the reader spec memory map.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "memory-map",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/snes-core.test.mjs checks wram mirrors in the low banks against banks $7e/$7f, the $2180 wram access port with auto-increment and wrap, unmapped and write-only reads returning 0, rom writes ignored, register decode ranges, and lorom/hirom/exhirom rom and sram windows including alias windows seeing the same sram bytes, against the reader spec memory map.",
+          "statement": "memory-map: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "dma",
@@ -399,7 +435,16 @@
           "per-channel overhead is the declared 8 master cycles",
           "general dma on an hdma channel does not corrupt hdma state (spec gap)"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "dma",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: unit-boundary ordering: transfer effects land before the halt span events; per-channel overhead is the declared 8 master cycles; general dma on an hdma channel does not corrupt hdma state (spec gap)",
+          "knownFailure": "unit-boundary ordering: transfer effects land before the halt span events; per-channel overhead is the declared 8 master cycles; general dma on an hdma channel does not corrupt hdma state (spec gap)",
+          "evidence": "tests/snes-core.test.mjs checks general dma wram-to-vram in mode 1, dma to cgram and oam, transfer modes 0-7 byte patterns, direction bit, increment/decrement/fixed cpu-side step, das=0 as 65536, multi-channel ascending order, and the 8-master-cycle-per-byte halt cost through quantum phase.",
+          "statement": "dma: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: unit-boundary ordering: transfer effects land before the halt span events; per-channel overhead is the declared 8 master cycles; general dma on an hdma channel does not corrupt hdma state (spec gap)."
+        }
       },
       {
         "id": "hdma",
@@ -409,7 +454,16 @@
           "line-boundary schedule; hdma cost is charged as master time at the boundary",
           "mid-frame hdma enable writes apply at the next frame start (declared simplification)"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "hdma",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: line-boundary schedule; hdma cost is charged as master time at the boundary; mid-frame hdma enable writes apply at the next frame start (declared simplification)",
+          "knownFailure": "line-boundary schedule; hdma cost is charged as master time at the boundary; mid-frame hdma enable writes apply at the next frame start (declared simplification)",
+          "evidence": "tests/snes-core.test.mjs checks hdma rewriting scroll and brightness per line in direct and indirect modes, repeat and non-repeat entries, table end, a table in wram modified mid-frame being read live, mid-frame $420c writes applying next frame, and no hdma during vblank.",
+          "statement": "hdma: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: line-boundary schedule; hdma cost is charged as master time at the boundary; mid-frame hdma enable writes apply at the next frame start (declared simplification)."
+        }
       },
       {
         "id": "ppu-registers",
@@ -420,7 +474,16 @@
           "vmain address remapping modes 1-3 are declared unimplemented: the bits are stored and ignored, recorded here rather than silently (spec gap)",
           "counter latch model and hblank position are declared model values"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "ppu-registers",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: vram/oam/cgram writes during active display are accepted and apply next line; hardware corruption/blocking unmodeled; vmain address remapping modes 1-3 are declared unimplemented: the bits are stored and ignored, recorded here rather than silently (spec gap); counter latch model and hblank position are declared model values",
+          "knownFailure": "vram/oam/cgram writes during active display are accepted and apply next line; hardware corruption/blocking unmodeled; vmain address remapping modes 1-3 are declared unimplemented: the bits are stored and ignored, recorded here rather than silently (spec gap); counter latch model and hblank position are declared model values",
+          "evidence": "tests/snes-core.test.mjs checks vram port increment amounts and after-high/after-low selection, prefetch refill on vmadd write and increment-triggering read, oam pair-latch writes and deferred address reload, cgram latch commit and increment, the shared scroll/mode-7 write latch reset by $213f reads, ophct/opvct latching via $2137, mpy product reads, stat77/stat78 version and flag bits, and tests/snes-visual.test.mjs stat78 region bit reading ntsc (0) with a synthetic region-branch program painting the ntsc backdrop across frames, pal headers refused by name, plus a synthetic boot sequence (dma tile/tilemap/cgram upload, nmi, auto-joy, spc ipl signature) rendering stable frames. real-cartridge boot remains unproven beyond fixture/synthetic evidence (oz report 2027-01-01).",
+          "statement": "ppu-registers: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: vram/oam/cgram writes during active display are accepted and apply next line; hardware corruption/blocking unmodeled; vmain address remapping modes 1-3 are declared unimplemented: the bits are stored and ignored, recorded here rather than silently (spec gap); counter latch model and hblank position are declared model values."
+        }
       },
       {
         "id": "bg-modes-0-1",
@@ -430,7 +493,16 @@
           "scanline-granular rendering; within-line register changes take effect next line",
           "priority ordering tables are the declared model"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "bg-modes-0-1",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: scanline-granular rendering; within-line register changes take effect next line; priority ordering tables are the declared model",
+          "knownFailure": "scanline-granular rendering; within-line register changes take effect next line; priority ordering tables are the declared model",
+          "evidence": "tests/snes-core.test.mjs asserts pixel-exact mode 1 scene (4bpp bg1, 2bpp bg3, bg3 priority bit both ways against obj), mode 0 four-layer 2bpp scene with per-layer palette bases, scroll wrap at tilemap edges, 16x16 tiles, tile flips, mosaic sampling, and brightness/forced-blank output rules on hand-authored fixtures.",
+          "statement": "bg-modes-0-1: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: scanline-granular rendering; within-line register changes take effect next line; priority ordering tables are the declared model."
+        }
       },
       {
         "id": "bg-modes-2-4",
@@ -440,7 +512,16 @@
           "offset-per-tile bit assignment is the declared model; hardware-accurate opt is a spec gap",
           "scanline-granular rendering"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "bg-modes-2-4",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: offset-per-tile bit assignment is the declared model; hardware-accurate opt is a spec gap; scanline-granular rendering",
+          "knownFailure": "offset-per-tile bit assignment is the declared model; hardware-accurate opt is a spec gap; scanline-granular rendering",
+          "evidence": "tests/snes-core.test.mjs asserts mode 3 8bpp bg1 with direct palette indexing and 4bpp bg2, mode 4 8bpp plus 2bpp, and mode 2 offset-per-tile horizontal and vertical column offsets under the declared entry-bit model.",
+          "statement": "bg-modes-2-4: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: offset-per-tile bit assignment is the declared model; hardware-accurate opt is a spec gap; scanline-granular rendering."
+        }
       },
       {
         "id": "bg-modes-5-6",
@@ -450,7 +531,16 @@
           "hires width is per-frame, not per-line; 256-wide lines in a 512 frame are pixel-doubled",
           "interlace does not double emitted height; obj interlace is stored with no effect beyond parity"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "bg-modes-5-6",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: hires width is per-frame, not per-line; 256-wide lines in a 512 frame are pixel-doubled; interlace does not double emitted height; obj interlace is stored with no effect beyond parity",
+          "knownFailure": "hires width is per-frame, not per-line; 256-wide lines in a 512 frame are pixel-doubled; interlace does not double emitted height; obj interlace is stored with no effect beyond parity",
+          "evidence": "tests/snes-core.test.mjs asserts mode 5 hires width metadata (512) and pixel composition from both tile halves, mode 6 hires with offset-per-tile, pseudo-hires alternating main/sub columns at 512 width, overscan height 239, and interlace field parity toggling without doubled height.",
+          "statement": "bg-modes-5-6: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: hires width is per-frame, not per-line; 256-wide lines in a 512 frame are pixel-doubled; interlace does not double emitted height; obj interlace is stored with no effect beyond parity."
+        }
       },
       {
         "id": "bg-mode-7",
@@ -460,7 +550,16 @@
           "transform rounding is the declared floor rule",
           "m7sel outside modes 0 and 1 are merged (hardware mirroring distinction unmodeled)"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "bg-mode-7",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: transform rounding is the declared floor rule; m7sel outside modes 0 and 1 are merged (hardware mirroring distinction unmodeled)",
+          "knownFailure": "transform rounding is the declared floor rule; m7sel outside modes 0 and 1 are merged (hardware mirroring distinction unmodeled)",
+          "evidence": "tests/snes-core.test.mjs asserts a mode 7 identity plane, a rotated/scaled plane against the declared fixed-point transform, m7sel flips, outside-tilemap behaviors (wrap, transparent, tile 0), and extbg bg2 priority bit behavior.",
+          "statement": "bg-mode-7: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: transform rounding is the declared floor rule; m7sel outside modes 0 and 1 are merged (hardware mirroring distinction unmodeled)."
+        }
       },
       {
         "id": "sprites",
@@ -471,7 +570,16 @@
           "priority rotation oddity when the internal address lands on a sprite record last byte is unmodeled",
           "large-sprite tile-number wrap is the declared 16x16 grid rule"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "sprites",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: per-line limits are the declared 32 sprites / 34 tiles in index order; priority rotation oddity when the internal address lands on a sprite record last byte is unmodeled; large-sprite tile-number wrap is the declared 16x16 grid rule",
+          "knownFailure": "per-line limits are the declared 32 sprites / 34 tiles in index order; priority rotation oddity when the internal address lands on a sprite record last byte is unmodeled; large-sprite tile-number wrap is the declared 16x16 grid rule",
+          "evidence": "tests/snes-core.test.mjs checks multiple obsel size pairs, flips, per-sprite priority against bg layers, palette and name-table selection, a sprite partly off the left edge, the 33rd sprite on a line dropped with the range flag set, tile-limit time flag, oam pair-latch behavior, and priority rotation; tests/snes-sprite-dsp.test.mjs checks obsel name base (16kb units) x name select x name-table bit exact pixels, all eight size pairs incl rectangular 6/7 exact dimensions, priority classes obj-only across bg modes 0-7, obj2 vs bg1 priority compose, oam reset at vblank / forced-blank suppression and exit transition, high-table word addressing wrap, and rotation first-sprite from the internal oam address.",
+          "statement": "sprites: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: per-line limits are the declared 32 sprites / 34 tiles in index order; priority rotation oddity when the internal address lands on a sprite record last byte is unmodeled; large-sprite tile-number wrap is the declared 16x16 grid rule."
+        }
       },
       {
         "id": "windows-color-math",
@@ -482,7 +590,16 @@
           "color-math half rule when the sub pixel is backdrop is the declared model rule",
           "window behavior in hires beyond coordinate doubling is unmodeled"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "windows-color-math",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: direct-color pixel expansion is the declared approximation (spec gap); color-math half rule when the sub pixel is backdrop is the declared model rule; window behavior in hires beyond coordinate doubling is unmodeled",
+          "knownFailure": "direct-color pixel expansion is the declared approximation (spec gap); color-math half rule when the sub pixel is backdrop is the declared model rule; window behavior in hires beyond coordinate doubling is unmodeled",
+          "evidence": "tests/snes-core.test.mjs checks window masking a layer region on main and sub screens, invert and or/and/xor/xnor combination logic, color math add and subtract with and without half, fixed-color math, sub-screen math, clip-to-black and math-prevention window gating, and direct color under the declared expansion.",
+          "statement": "windows-color-math: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: direct-color pixel expansion is the declared approximation (spec gap); color-math half rule when the sub pixel is backdrop is the declared model rule; window behavior in hires beyond coordinate doubling is unmodeled."
+        }
       },
       {
         "id": "ppu-timing",
@@ -493,14 +610,32 @@
           "hblank position, h-irq dot conversion, and ophct dot scale are declared model values",
           "the reader spec samples-per-frame figure (11,364.9) contradicts its own declared ratio; the ratio (one sample per 672 master cycles, about 532 per frame) is implemented and the figure is a spec defect"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "ppu-timing",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: events apply at unit boundaries, not on their hardware master cycle; hblank position, h-irq dot conversion, and ophct dot scale are declared model values; the reader spec samples-per-frame figure (11,364.9) contradicts its own declared ratio; the ratio (one sample per 672 master cycles, about 532 per frame) is implemented and the figure is a spec defect",
+          "knownFailure": "events apply at unit boundaries, not on their hardware master cycle; hblank position, h-irq dot conversion, and ophct dot scale are declared model values; the reader spec samples-per-frame figure (11,364.9) contradicts its own declared ratio; the ratio (one sample per 672 master cycles, about 532 per frame) is implemented and the figure is a spec defect",
+          "evidence": "tests/snes-core.test.mjs checks 262-scanline frame structure through quantum phase across consecutive quanta, vblank start at line 224 and 239 with overscan, hvbjoy vblank/hblank/auto-read bits, h/v irq assertion points under the declared dot model, and audio block lengths following the declared sample accumulator.",
+          "statement": "ppu-timing: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: events apply at unit boundaries, not on their hardware master cycle; hblank position, h-irq dot conversion, and ophct dot scale are declared model values; the reader spec samples-per-frame figure (11,364.9) contradicts its own declared ratio; the ratio (one sample per 672 master cycles, about 532 per frame) is implemented and the figure is a spec defect."
+        }
       },
       {
         "id": "spc-cpu-semantics",
         "label": "test-verified",
         "evidence": "tests/snes-core.test.mjs uploads hand-authored spc700 programs through the ipl protocol and checks arithmetic and flags, word ops, bit ops, branches including cbne/dbnz, call/ret/tcall/pcall, mul/div, daa/das, xcn, direct-page selection, timers 0/1/2 targets and counter read-clear, and port latches in both directions, against the reader spec instruction table.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "spc-cpu-semantics",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/snes-core.test.mjs uploads hand-authored spc700 programs through the ipl protocol and checks arithmetic and flags, word ops, bit ops, branches including cbne/dbnz, call/ret/tcall/pcall, mul/div, daa/das, xcn, direct-page selection, timers 0/1/2 targets and counter read-clear, and port latches in both directions, against the reader spec instruction table.",
+          "statement": "spc-cpu-semantics: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "spc-cpu-timing",
@@ -510,7 +645,16 @@
           "spc700 cycle table is a declared model; per-opcode hardware deviations unmodeled",
           "port visibility at unit boundaries; upload handshake poll counts differ from hardware"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "spc-cpu-timing",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: spc700 cycle table is a declared model; per-opcode hardware deviations unmodeled; port visibility at unit boundaries; upload handshake poll counts differ from hardware",
+          "knownFailure": "spc700 cycle table is a declared model; per-opcode hardware deviations unmodeled; port visibility at unit boundaries; upload handshake poll counts differ from hardware",
+          "evidence": "tests/snes-core.test.mjs checks spc700 progress against main-cpu time at the declared 21:1 ratio through port counter advancement over quanta and timer tick counts.",
+          "statement": "spc-cpu-timing: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: spc700 cycle table is a declared model; per-opcode hardware deviations unmodeled; port visibility at unit boundaries; upload handshake poll counts differ from hardware."
+        }
       },
       {
         "id": "audio-boot",
@@ -520,7 +664,16 @@
           "ipl boot is a behavioral state machine, not rom bytes; reads of the ipl window return 0 and programs reading boot bytes as data misbehave",
           "exact handshake timing differs from hardware"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "audio-boot",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: ipl boot is a behavioral state machine, not rom bytes; reads of the ipl window return 0 and programs reading boot bytes as data misbehave; exact handshake timing differs from hardware",
+          "knownFailure": "ipl boot is a behavioral state machine, not rom bytes; reads of the ipl window return 0 and programs reading boot bytes as data misbehave; exact handshake timing differs from hardware",
+          "evidence": "tests/snes-core.test.mjs performs the full upload protocol: ready signature $aa/$bb, two transfer blocks with index echo, jump into uploaded code, a second block after restart rules, and ipl re-entry by jumping to $ffc0 with the rom window enabled.",
+          "statement": "audio-boot: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: ipl boot is a behavioral state machine, not rom bytes; reads of the ipl window return 0 and programs reading boot bytes as data misbehave; exact handshake timing differs from hardware."
+        }
       },
       {
         "id": "dsp-voices",
@@ -531,7 +684,16 @@
           "envelope rate table and attack indexing are declared approximations",
           "brr shift values 13-15 are declared as 12; envx/outx scaling is the declared rule"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "dsp-voices",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: gaussian interpolation coefficients are a declared approximation of the hardware table; envelope rate table and attack indexing are declared approximations; brr shift values 13-15 are declared as 12; envx/outx scaling is the declared rule",
+          "knownFailure": "gaussian interpolation coefficients are a declared approximation of the hardware table; envelope rate table and attack indexing are declared approximations; brr shift values 13-15 are declared as 12; envx/outx scaling is the declared rule",
+          "evidence": "tests/snes-core.test.mjs keys on a hand-authored brr sample and asserts nonzero stereo output at the expected rough pitch, adsr attack/decay/sustain progression through envx reads, gain-mode levels, key-off release to silence, endx on sample end, loop continuation, and pitch change audibly shifting zero-crossing rate.",
+          "statement": "dsp-voices: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: gaussian interpolation coefficients are a declared approximation of the hardware table; envelope rate table and attack indexing are declared approximations; brr shift values 13-15 are declared as 12; envx/outx scaling is the declared rule."
+        }
       },
       {
         "id": "dsp-echo-noise",
@@ -540,7 +702,16 @@
         "knownFailures": [
           "echo fir scaling, buffer sample layout, noise clocking, and pitch-modulation formula are declared approximations"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "dsp-echo-noise",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: echo fir scaling, buffer sample layout, noise clocking, and pitch-modulation formula are declared approximations",
+          "knownFailure": "echo fir scaling, buffer sample layout, noise clocking, and pitch-modulation formula are declared approximations",
+          "evidence": "tests/snes-core.test.mjs checks echo output appearing after the programmed delay with feedback, echo write-disable, noise voice output from the lfsr, and pitch modulation changing the modulated voice output against the declared formula.",
+          "statement": "dsp-echo-noise: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: echo fir scaling, buffer sample layout, noise clocking, and pitch-modulation formula are declared approximations."
+        }
       },
       {
         "id": "audio-output",
@@ -550,7 +721,16 @@
           "mixing is the declared integer approximation; no analog filter or dac nonlinearity",
           "sample count follows the declared ratio, not the reader spec arithmetic figure (spec defect, see ppu-timing)"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "audio-output",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: mixing is the declared integer approximation; no analog filter or dac nonlinearity; sample count follows the declared ratio, not the reader spec arithmetic figure (spec defect, see ppu-timing)",
+          "knownFailure": "mixing is the declared integer approximation; no analog filter or dac nonlinearity; sample count follows the declared ratio, not the reader spec arithmetic figure (spec defect, see ppu-timing)",
+          "evidence": "tests/snes-core.test.mjs checks 32 khz stereo int16 blocks, deterministic block lengths from the master-cycle accumulator, exact silence when muted or keyed off, master volume scaling, and sample-identical output across two runs.",
+          "statement": "audio-output: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: mixing is the declared integer approximation; no analog filter or dac nonlinearity; sample count follows the declared ratio, not the reader spec arithmetic figure (spec defect, see ppu-timing)."
+        }
       },
       {
         "id": "cartridge-format",
@@ -561,14 +741,32 @@
           "chip identification from header bytes alone is best-effort taxonomy; refusal names can be wrong for shared type bytes",
           "rom mirroring is chunk modulo, not the hardware mirror tree; lorom banks $40-$7d lower-half rule is the declared model (spec gap)"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "cartridge-format",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: detection is the declared scoring algorithm; zeroed-header homebrew is refused by declaration; chip identification from header bytes alone is best-effort taxonomy; refusal names can be wrong for shared type bytes; rom mirroring is chunk modulo, not the hardware mirror tree; lorom banks $40-$7d lower-half rule is the declared model (spec gap)",
+          "knownFailure": "detection is the declared scoring algorithm; zeroed-header homebrew is refused by declaration; chip identification from header bytes alone is best-effort taxonomy; refusal names can be wrong for shared type bytes; rom mirroring is chunk modulo, not the hardware mirror tree; lorom banks $40-$7d lower-half rule is the declared model (spec gap)",
+          "evidence": "tests/snes-core.test.mjs checks lorom and hirom boot, exhirom detection on a synthetic image, copier-header stripping with the rom hash over the stripped image, ambiguous and missing headers refused by name, pal region refused by name, truncated and out-of-range images refused by name, and one refusal per named enhancement-chip family with the chip named in the error.",
+          "statement": "cartridge-format: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: detection is the declared scoring algorithm; zeroed-header homebrew is refused by declaration; chip identification from header bytes alone is best-effort taxonomy; refusal names can be wrong for shared type bytes; rom mirroring is chunk modulo, not the hardware mirror tree; lorom banks $40-$7d lower-half rule is the declared model (spec gap)."
+        }
       },
       {
         "id": "sram-persistence",
         "label": "test-verified",
         "evidence": "tests/snes-core.test.mjs and tests/snes-runtime.test.mjs check battery sram write pattern, dirty signal set on write and cleared on shell pickup, fresh machine supplied with persistent bytes reading the pattern back through both alias windows, volatile sram zeroed at power-on, sram surviving reset, and snapshot sram agreeing with persistent bytes at quantum boundaries, namespaced by rom hash in shell storage.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "sram-persistence",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/snes-core.test.mjs and tests/snes-runtime.test.mjs check battery sram write pattern, dirty signal set on write and cleared on shell pickup, fresh machine supplied with persistent bytes reading the pattern back through both alias windows, volatile sram zeroed at power-on, sram surviving reset, and snapshot sram agreeing with persistent bytes at quantum boundaries, namespaced by rom hash in shell storage.",
+          "statement": "sram-persistence: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "input",
@@ -578,7 +776,16 @@
           "manual and auto joypad reads are independent; hardware auto-read disturbance of manual shift state unmodeled",
           "joypad signature bits read 0 (open-bus substitute)"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "input",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: manual and auto joypad reads are independent; hardware auto-read disturbance of manual shift state unmodeled; joypad signature bits read 0 (open-bus substitute)",
+          "knownFailure": "manual and auto joypad reads are independent; hardware auto-read disturbance of manual shift state unmodeled; joypad signature bits read 0 (open-bus substitute)",
+          "evidence": "tests/snes-core.test.mjs and tests/snes-runtime.test.mjs check auto-read register values for scripted frames on both ports, auto-read busy window returning previous values, manual serial read sequence including the four zero bits and 1s tail, strobe-high repeated b reads, opposite directions passing through, undeclared-field frames rejected, and the twenty-four-field three-byte frame carrying no unused weight.",
+          "statement": "input: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: manual and auto joypad reads are independent; hardware auto-read disturbance of manual shift state unmodeled; joypad signature bits read 0 (open-bus substitute)."
+        }
       },
       {
         "id": "boot-state",
@@ -588,21 +795,48 @@
           "power-on ram zeroed by declared choice; hardware power-up pattern unmodeled",
           "register power-on values beyond the declared set are choices, not hardware claims"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "boot-state",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: power-on ram zeroed by declared choice; hardware power-up pattern unmodeled; register power-on values beyond the declared set are choices, not hardware claims",
+          "knownFailure": "power-on ram zeroed by declared choice; hardware power-up pattern unmodeled; register power-on values beyond the declared set are choices, not hardware claims",
+          "evidence": "tests/snes-core.test.mjs checks the declared power-on values (emulation mode, registers, inidisp $8f, zeroed memories, ipl ready signature, dsp flg $e0) and the reset event rule (cpu reset sequence, inidisp forced blank, $4200/$420c cleared, everything else including audio preserved, frame not restarted).",
+          "statement": "boot-state: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: power-on ram zeroed by declared choice; hardware power-up pattern unmodeled; register power-on values beyond the declared set are choices, not hardware claims."
+        }
       },
       {
         "id": "snapshot-state",
         "label": "test-verified",
         "evidence": "tests/snes-runtime.test.mjs verifies snapshot/restore round-trip byte equality, restore-continue hash-equal against a never-stopped run including a snapshot with a dsp voice sounding and hdma active, tampered and non-canonical snapshots rejected without mutation, wrong-rom-hash snapshots refused, and no unlabeled private extension in the schema.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "snapshot-state",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/snes-runtime.test.mjs verifies snapshot/restore round-trip byte equality, restore-continue hash-equal against a never-stopped run including a snapshot with a dsp voice sounding and hdma active, tampered and non-canonical snapshots rejected without mutation, wrong-rom-hash snapshots refused, and no unlabeled private extension in the schema.",
+          "statement": "snapshot-state: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "determinism-replay",
         "label": "test-verified",
         "evidence": "tests/snes-runtime.test.mjs verifies hash-identical state at every quantum across two runs of the fixture input script and bit-exact replay from rom plus input log including mutator poke, persistent pickup, and reset events, with a wrong rom rejected.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "determinism-replay",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/snes-runtime.test.mjs verifies hash-identical state at every quantum across two runs of the fixture input script and bit-exact replay from rom plus input log including mutator poke, persistent pickup, and reset events, with a wrong rom rejected.",
+          "statement": "determinism-replay: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "known-absences",
@@ -611,7 +845,16 @@
         "knownFailures": [
           "enhancement chips, pal, specialized peripherals, and ipl rom bytes are absent by declaration"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "known-absences",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: enhancement chips, pal, specialized peripherals, and ipl rom bytes are absent by declaration",
+          "knownFailure": "enhancement chips, pal, specialized peripherals, and ipl rom bytes are absent by declaration",
+          "evidence": "declared absences, each named in the manifest and refusal-tested in tests/snes-core.test.mjs: super fx, sa-1, dsp-1/2/3/4, cx4, s-dd1, spc7110, obc1, st010/st011/st018, s-rtc and unknown coprocessors (refused at load by chip name), pal timing (refused by name), multitap, mouse, super scope, justifier, bs-x/satellaview, sufami turbo, super game boy, expansion port, ipl rom bytes, open-bus reads. the absence list itself is a declaration, so the area is self-reported.",
+          "statement": "known-absences: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: enhancement chips, pal, specialized peripherals, and ipl rom bytes are absent by declaration."
+        }
       }
     ],
     "derivedTier": "self-reported",
@@ -682,6 +925,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "a3e78a0c1087b923e40c7ce7c070986c2f95bd4107cecadc68bbb2211da4ff1b"
+    "value": "9d36ad5012c530c79c6256e9b970ed2d772d2b8442d34f70428a390837d0bd5d"
   }
 }

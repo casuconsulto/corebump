@@ -80,3 +80,28 @@ test('game boy declaration derives self-reported honestly', () => {
   assert.equal(declaration.playability.label, 'self-reported');
   assert.ok(GAMEBOY_ACCURACY_AREAS.length >= 13);
 });
+
+test('plain-language variant derives from same source, never upgrades', async () => {
+  const { plainAccuracyVariant, ACCURACY_TIER_PLAIN_MEANING, gameboyColorAccuracyDeclaration, nesAccuracyDeclaration, snesAccuracyDeclaration, gbaAccuracyDeclaration } = await import('../src/accuracy.js');
+  const capped = plainAccuracyVariant({ id: 'sprites', label: 'test-verified', evidence: 'ev', knownFailures: ['wrap wrong'] });
+  assert.equal(capped.tier, 'self-reported');
+  assert.match(capped.statement, /capped from test-verified by known failures/);
+  assert.match(capped.playerMightNotice, /wrap wrong/);
+  assert.equal(capped.evidence, 'ev');
+  const clean = plainAccuracyVariant({ id: 'dma', label: 'test-verified', evidence: 'ev2', knownFailures: [] });
+  assert.equal(clean.tier, 'test-verified');
+  assert.equal(clean.knownFailure, 'none recorded');
+  for (const decl of [chip8AccuracyDeclaration(), gameboyAccuracyDeclaration(), gameboyColorAccuracyDeclaration(), nesAccuracyDeclaration(), snesAccuracyDeclaration(), gbaAccuracyDeclaration()]) {
+    assert.ok(decl.areas.length > 0);
+    for (const area of decl.areas) {
+      assert.equal(area.plain.area, area.id);
+      assert.equal(area.plain.tier, area.effectiveLabel, `${area.id} plain tier equals effective`);
+      assert.equal(area.plain.tierMeaning, ACCURACY_TIER_PLAIN_MEANING[area.effectiveLabel]);
+      assert.equal(area.plain.evidence, area.evidence);
+      if (area.knownFailures.length > 0) {
+        assert.ok(area.plain.statement.includes(area.knownFailures[0]), `${area.id} plain names known failure`);
+        assert.ok(['untested', 'self-reported'].includes(area.plain.tier), `${area.id} plain capped`);
+      }
+    }
+  }
+});

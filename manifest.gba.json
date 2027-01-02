@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "171b84a63adc258ee2cc5eb92d0a0a63d5146d98a8dab32d5a1a0d95c1839af0",
+  "contentHash": "c87cd035c725c4638df798c1a3d8e32b3b1702b1722d80c200b554612f87659a",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -305,7 +305,16 @@
           "invalid mode writes are masked to sys (declared benign)",
           "msr t-bit writes masked out (declared simplification)"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "arm-semantics",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: multiply c flag pinned to 0 (spec section 17 uncertain); base-in-list stm stored value follows the spec baseline rule, fine detail uncertain; spsr read in usr/sys returns cpsr (declared benign); invalid mode writes are masked to sys (declared benign); msr t-bit writes masked out (declared simplification)",
+          "knownFailure": "multiply c flag pinned to 0 (spec section 17 uncertain); base-in-list stm stored value follows the spec baseline rule, fine detail uncertain; spsr read in usr/sys returns cpsr (declared benign); invalid mode writes are masked to sys (declared benign); msr t-bit writes masked out (declared simplification)",
+          "evidence": "tests/gba-core.test.mjs executes hand-authored arm programs covering data-processing opcodes, shift edge cases (amount 0/32/>32, rrx, register-shift pc+12), flag outcomes, multiply and long multiply, load/store unaligned rotation and signed forms, ldm/stm including empty list and base-in-list, bx interworking, and all fifteen condition codes with failed-condition no-op.",
+          "statement": "arm-semantics: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: multiply c flag pinned to 0 (spec section 17 uncertain); base-in-list stm stored value follows the spec baseline rule, fine detail uncertain; spsr read in usr/sys returns cpsr (declared benign); invalid mode writes are masked to sys (declared benign); msr t-bit writes masked out (declared simplification)."
+        }
       },
       {
         "id": "thumb-semantics",
@@ -314,7 +323,16 @@
         "knownFailures": [
           "thumb undefined encodings fault the machine (declared fatal trap, no bios handler)"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "thumb-semantics",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: thumb undefined encodings fault the machine (declared fatal trap, no bios handler)",
+          "knownFailure": "thumb undefined encodings fault the machine (declared fatal trap, no bios handler)",
+          "evidence": "tests/gba-core.test.mjs executes hand-authored thumb programs covering immediate ops, alu register ops, hi-register bx, pc-relative literal load, push/pop, and the two-halfword bl intermediate lr state; remaining format groups are implemented from the spec tables without dedicated vectors.",
+          "statement": "thumb-semantics: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: thumb undefined encodings fault the machine (declared fatal trap, no bios handler)."
+        }
       },
       {
         "id": "cpu-timing",
@@ -326,7 +344,16 @@
           "unit-granular bus effects: an instruction straddling the quantum boundary lands its effects before the boundary and carries cycle debt",
           "exact per-access sequential/nonsequential classification is the declared model"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "cpu-timing",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: no game pak prefetch buffer; waitstate timing only (spec section 15); multiply early-termination timing not modeled; fixed worst case; unit-granular bus effects: an instruction straddling the quantum boundary lands its effects before the boundary and carries cycle debt; exact per-access sequential/nonsequential classification is the declared model",
+          "knownFailure": "no game pak prefetch buffer; waitstate timing only (spec section 15); multiply early-termination timing not modeled; fixed worst case; unit-granular bus effects: an instruction straddling the quantum boundary lands its effects before the boundary and carries cycle debt; exact per-access sequential/nonsequential classification is the declared model",
+          "evidence": "quantum cycle accounting is exercised indirectly: fixture and program tests run whole 280896-cycle quanta with halt pacing, vblank irq timing, and dma/timer completion inside the declared cost model. no cycle-exact timing vectors.",
+          "statement": "cpu-timing: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: no game pak prefetch buffer; waitstate timing only (spec section 15); multiply early-termination timing not modeled; fixed worst case; unit-granular bus effects: an instruction straddling the quantum boundary lands its effects before the boundary and carries cycle debt; exact per-access sequential/nonsequential classification is the declared model."
+        }
       },
       {
         "id": "exceptions-interrupts",
@@ -337,14 +364,32 @@
           "fiq never driven (no hardware source); vector exists in the state model only",
           "prefetch/data aborts never fire (no mmu)"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "exceptions-interrupts",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: irq dispatcher stack layout is the declared model, not byte-identical bios layout; fiq never driven (no hardware source); vector exists in the state model only; prefetch/data aborts never fire (no mmu)",
+          "knownFailure": "irq dispatcher stack layout is the declared model, not byte-identical bios layout; fiq never driven (no hardware source); vector exists in the state model only; prefetch/data aborts never fire (no mmu)",
+          "evidence": "tests/gba-core.test.mjs checks swi hle return, undefined-instruction fault, irq entry through the hle dispatcher (sys mode handler, irq stack, bx lr return, register restore), ie/if/ime gating, ack-by-write-1, halt wake including ime=0, and keypad irq any/all conditions.",
+          "statement": "exceptions-interrupts: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: irq dispatcher stack layout is the declared model, not byte-identical bios layout; fiq never driven (no hardware source); vector exists in the state model only; prefetch/data aborts never fire (no mmu)."
+        }
       },
       {
         "id": "memory-map",
         "label": "test-verified",
         "evidence": "tests/gba-core.test.mjs checks ewram mirroring, vram fold mirror, palette and vram byte-write duplication, oam byte-write ignore, and bios region reads from cartridge code.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "memory-map",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/gba-core.test.mjs checks ewram mirroring, vram fold mirror, palette and vram byte-write duplication, oam byte-write ignore, and bios region reads from cartridge code.",
+          "statement": "memory-map: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "ppu-modes-0-2",
@@ -355,7 +400,16 @@
           "affine fixed-point rounding is the declared floor rule",
           "mosaic vertical phase is the declared line-modulo model"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "ppu-modes-0-2",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: scanline-granular rendering; mid-scanline register writes take effect from the next line boundary event; affine fixed-point rounding is the declared floor rule; mosaic vertical phase is the declared line-modulo model",
+          "knownFailure": "scanline-granular rendering; mid-scanline register writes take effect from the next line boundary event; affine fixed-point rounding is the declared floor rule; mosaic vertical phase is the declared line-modulo model",
+          "evidence": "tests/gba-core.test.mjs renders known scenes pixel-exact for mode 0 text background, mode 1 affine identity, and mode 2 affine scale; 8bpp, scroll/flips, rotation, and wrap are implemented from the spec without dedicated scenes.",
+          "statement": "ppu-modes-0-2: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: scanline-granular rendering; mid-scanline register writes take effect from the next line boundary event; affine fixed-point rounding is the declared floor rule; mosaic vertical phase is the declared line-modulo model."
+        }
       },
       {
         "id": "ppu-modes-3-5",
@@ -366,7 +420,16 @@
           "bitmap affine transform uses the declared floor rounding",
           "scanline-granular rendering"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "ppu-modes-3-5",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: mode 5 border is backdrop (spec approx); bitmap affine transform uses the declared floor rounding; scanline-granular rendering",
+          "knownFailure": "mode 5 border is backdrop (spec approx); bitmap affine transform uses the declared floor rounding; scanline-granular rendering",
+          "evidence": "tests/gba-core.test.mjs renders mode 3 15bpp, mode 4 8bpp with both frame selects, and mode 5 160x128 with backdrop remainder, pixel-exact against hand-authored framebuffers.",
+          "statement": "ppu-modes-3-5: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: mode 5 border is backdrop (spec approx); bitmap affine transform uses the declared floor rounding; scanline-granular rendering."
+        }
       },
       {
         "id": "sprites",
@@ -376,7 +439,16 @@
           "per-scanline obj rendering budget ignored; all 128 objs always drawn (spec section 15)",
           "2d mapping 8bpp stride follows the declared tile-number rule (spec approx)"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "sprites",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: per-scanline obj rendering budget ignored; all 128 objs always drawn (spec section 15); 2d mapping 8bpp stride follows the declared tile-number rule (spec approx)",
+          "knownFailure": "per-scanline obj rendering budget ignored; all 128 objs always drawn (spec section 15); 2d mapping 8bpp stride follows the declared tile-number rule (spec approx)",
+          "evidence": "tests/gba-core.test.mjs checks an obj drawn over a background at priority 0 and the fixture sprite moving under input; sizes, flips, mapping modes, affine/double-size, semi-transparent, obj window, and wraparound are implemented from the spec without dedicated scenes.",
+          "statement": "sprites: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: per-scanline obj rendering budget ignored; all 128 objs always drawn (spec section 15); 2d mapping 8bpp stride follows the declared tile-number rule (spec approx)."
+        }
       },
       {
         "id": "windows-blending",
@@ -387,7 +459,16 @@
           "window vertical latching not modeled; registers evaluate per line",
           "green-swap register stored, effect ignored"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "windows-blending",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: inverted window coordinates are empty (declared baseline, spec uncertain); window vertical latching not modeled; registers evaluate per line; green-swap register stored, effect ignored",
+          "knownFailure": "inverted window coordinates are empty (declared baseline, spec uncertain); window vertical latching not modeled; registers evaluate per line; green-swap register stored, effect ignored",
+          "evidence": "tests/gba-core.test.mjs checks win0 layer gating against outside, forced blank white, and backdrop brighten; alpha/darken/mosaic/obj-window are implemented from the spec without dedicated scenes.",
+          "statement": "windows-blending: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: inverted window coordinates are empty (declared baseline, spec uncertain); window vertical latching not modeled; registers evaluate per line; green-swap register stored, effect ignored."
+        }
       },
       {
         "id": "ppu-timing",
@@ -397,7 +478,16 @@
           "hblank/vcount flag exact cycle offsets are the declared model (hblank at cycle 960 of the line)",
           "no vram/palette/oam access contention cycles; oam hblank access always allowed"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "ppu-timing",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: hblank/vcount flag exact cycle offsets are the declared model (hblank at cycle 960 of the line); no vram/palette/oam access contention cycles; oam hblank access always allowed",
+          "knownFailure": "hblank/vcount flag exact cycle offsets are the declared model (hblank at cycle 960 of the line); no vram/palette/oam access contention cycles; oam hblank access always allowed",
+          "evidence": "tests/gba-core.test.mjs checks vblank irq through the hle dispatcher and frame-boundary state (line 0) after whole quanta; dispstat flag details are implemented from the spec without dedicated vectors.",
+          "statement": "ppu-timing: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: hblank/vcount flag exact cycle offsets are the declared model (hblank at cycle 960 of the line); no vram/palette/oam access contention cycles; oam hblank access always allowed."
+        }
       },
       {
         "id": "dma",
@@ -409,7 +499,16 @@
           "immediate-dma start delay is the declared 2 cycles",
           "burst effects land as a unit before the stall span events"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "dma",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: dma address masks follow the spec table, flagged uncertain in section 17; transfers run to completion in priority order; no mid-burst preemption; immediate-dma start delay is the declared 2 cycles; burst effects land as a unit before the stall span events",
+          "knownFailure": "dma address masks follow the spec table, flagged uncertain in section 17; transfers run to completion in priority order; no mid-burst preemption; immediate-dma start delay is the declared 2 cycles; burst effects land as a unit before the stall span events",
+          "evidence": "tests/gba-core.test.mjs checks immediate dma0/dma3 word copies and completion irq, plus fixture dma tile copy and direct-sound fifo refill; vblank/hblank/special timing, repeat, capture, and priority are implemented from the spec without dedicated vectors.",
+          "statement": "dma: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: dma address masks follow the spec table, flagged uncertain in section 17; transfers run to completion in priority order; no mid-burst preemption; immediate-dma start delay is the declared 2 cycles; burst effects land as a unit before the stall span events."
+        }
       },
       {
         "id": "timers",
@@ -419,14 +518,32 @@
           "prescaler phase alignment to the enabling write is the declared model",
           "cascade and irq same-cycle ordering is the declared order"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "timers",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: prescaler phase alignment to the enabling write is the declared model; cascade and irq same-cycle ordering is the declared order",
+          "knownFailure": "prescaler phase alignment to the enabling write is the declared model; cascade and irq same-cycle ordering is the declared order",
+          "evidence": "tests/gba-core.test.mjs checks timer overflow irq, cascade counting, halt wake on timer irq, and timer-driven direct-sound ticks; prescaler table is implemented from the spec.",
+          "statement": "timers: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: prescaler phase alignment to the enabling write is the declared model; cascade and irq same-cycle ordering is the declared order."
+        }
       },
       {
         "id": "input",
         "label": "test-verified",
         "evidence": "tests/gba-core.test.mjs and tests/gba-runtime.test.mjs check keyinput active-low bits for all ten buttons, keycnt any/all irq conditions, the ten-field two-byte frame carrying no undeclared fields, and base-pad translation serving dpad/a/b/l/r/start/select with face.3-face.8, sticks, triggers, and home unserved.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "input",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/gba-core.test.mjs and tests/gba-runtime.test.mjs check keyinput active-low bits for all ten buttons, keycnt any/all irq conditions, the ten-field two-byte frame carrying no undeclared fields, and base-pad translation serving dpad/a/b/l/r/start/select with face.3-face.8, sticks, triggers, and home unserved.",
+          "statement": "input: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "psg-sound",
@@ -437,7 +554,16 @@
           "wave ram cpu-visible bank is the non-playing bank (declared rule, direction uncertain in spec)",
           "mixing is float with clamp; no analog dac modeling"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "psg-sound",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: length-reload-at-trigger and sweep negate edge cases follow the declared mainstream model (spec approx); wave ram cpu-visible bank is the non-playing bank (declared rule, direction uncertain in spec); mixing is float with clamp; no analog dac modeling",
+          "knownFailure": "length-reload-at-trigger and sweep negate edge cases follow the declared mainstream model (spec approx); wave ram cpu-visible bank is the non-playing bank (declared rule, direction uncertain in spec); mixing is float with clamp; no analog dac modeling",
+          "evidence": "tests/gba-core.test.mjs checks square channel trigger producing nonzero samples and staying active, plus fixture psg; sweep/wave/noise/envelope/length/dac rules are implemented from the spec without dedicated vectors.",
+          "statement": "psg-sound: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: length-reload-at-trigger and sweep negate edge cases follow the declared mainstream model (spec approx); wave ram cpu-visible bank is the non-playing bank (declared rule, direction uncertain in spec); mixing is float with clamp; no analog dac modeling."
+        }
       },
       {
         "id": "direct-sound",
@@ -447,7 +573,16 @@
           "empty fifo holds the last sample (declared baseline, spec uncertain)",
           "fifo dma request routing follows the declared per-fifo model"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "direct-sound",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: empty fifo holds the last sample (declared baseline, spec uncertain); fifo dma request routing follows the declared per-fifo model",
+          "knownFailure": "empty fifo holds the last sample (declared baseline, spec uncertain); fifo dma request routing follows the declared per-fifo model",
+          "evidence": "tests/gba-core.test.mjs checks fifo word pushes with timer tick producing nonzero routed samples, plus fixture dma refill; width/order/reset details are implemented from the spec.",
+          "statement": "direct-sound: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: empty fifo holds the last sample (declared baseline, spec uncertain); fifo dma request routing follows the declared per-fifo model."
+        }
       },
       {
         "id": "backup-sram-flash",
@@ -458,7 +593,16 @@
           "flash id pairs are the declared sanyo 0x62/0x13 (64k) and macronix 0xc2/0x09 (128k), flagged for test-rom verification",
           "fresh-save fill pinned: sram 0x00, flash 0xff, eeprom 0xff"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "backup-sram-flash",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: flash program/erase complete instantly; no toggle-bit polling model; flash id pairs are the declared sanyo 0x62/0x13 (64k) and macronix 0xc2/0x09 (128k), flagged for test-rom verification; fresh-save fill pinned: sram 0x00, flash 0xff, eeprom 0xff",
+          "knownFailure": "flash program/erase complete instantly; no toggle-bit polling model; flash id pairs are the declared sanyo 0x62/0x13 (64k) and macronix 0xc2/0x09 (128k), flagged for test-rom verification; fresh-save fill pinned: sram 0x00, flash 0xff, eeprom 0xff",
+          "evidence": "tests/gba-core.test.mjs checks sram write persistence through the shell handshake, flash id mode and byte program, and detection-string scan for each type; erase/bank/128k are implemented from the spec without dedicated vectors.",
+          "statement": "backup-sram-flash: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: flash program/erase complete instantly; no toggle-bit polling model; flash id pairs are the declared sanyo 0x62/0x13 (64k) and macronix 0xc2/0x09 (128k), flagged for test-rom verification; fresh-save fill pinned: sram 0x00, flash 0xff, eeprom 0xff."
+        }
       },
       {
         "id": "backup-eeprom",
@@ -469,7 +613,16 @@
           "size inference from first transfer length is the declared heuristic",
           "eeprom window always decoded at 0x0d000000 regardless of rom size (spec uncertain)"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "backup-eeprom",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: eeprom write completes instantly; ready bit always 1; size inference from first transfer length is the declared heuristic; eeprom window always decoded at 0x0d000000 regardless of rom size (spec uncertain)",
+          "knownFailure": "eeprom write completes instantly; ready bit always 1; size inference from first transfer length is the declared heuristic; eeprom window always decoded at 0x0d000000 regardless of rom size (spec uncertain)",
+          "evidence": "tests/gba-core.test.mjs checks eeprom 8 kib write/read block protocol through dma halfword bitstream accesses; 512-byte size, ready bit, and inference are implemented from the spec without dedicated vectors.",
+          "statement": "backup-eeprom: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: eeprom write completes instantly; ready bit always 1; size inference from first transfer length is the declared heuristic; eeprom window always decoded at 0x0d000000 regardless of rom size (spec uncertain)."
+        }
       },
       {
         "id": "boot-bios-hle",
@@ -483,7 +636,16 @@
           "arctan fixed-point formats are test-pinned declared values",
           "huffman decompression follows the declared format model"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "boot-bios-hle",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: skip-boot: no logo, no boot delay; cpsr mask bits and r0-r12/lr zeroing are declared baselines flagged in spec section 17; hle swi cycle costs are the declared proportional model; bios sound driver services are no-op stubs; a game using them is silent; division by zero returns zeros instead of hanging; arctan fixed-point formats are test-pinned declared values; huffman decompression follows the declared format model",
+          "knownFailure": "skip-boot: no logo, no boot delay; cpsr mask bits and r0-r12/lr zeroing are declared baselines flagged in spec section 17; hle swi cycle costs are the declared proportional model; bios sound driver services are no-op stubs; a game using them is silent; division by zero returns zeros instead of hanging; arctan fixed-point formats are test-pinned declared values; huffman decompression follows the declared format model",
+          "evidence": "tests/gba-core.test.mjs checks skip-boot register/stack/io state, div/sqrt/arctan/arctan2 vectors, cpuset fill, lz77/rl/diff decompressors on crafted streams, halt wake, and the irq dispatcher contract. no bios bytes are embedded.",
+          "statement": "boot-bios-hle: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: skip-boot: no logo, no boot delay; cpsr mask bits and r0-r12/lr zeroing are declared baselines flagged in spec section 17; hle swi cycle costs are the declared proportional model; bios sound driver services are no-op stubs; a game using them is silent; division by zero returns zeros instead of hanging; arctan fixed-point formats are test-pinned declared values; huffman decompression follows the declared format model."
+        }
       },
       {
         "id": "serial-link",
@@ -492,7 +654,16 @@
         "knownFailures": [
           "link/multiplayer/uart/joy-bus peer absent by declaration; register surface only"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "serial-link",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: link/multiplayer/uart/joy-bus peer absent by declaration; register surface only",
+          "knownFailure": "link/multiplayer/uart/joy-bus peer absent by declaration; register surface only",
+          "evidence": "tests/gba-core.test.mjs checks unconnected serial transfer completion raising serial irq without hanging.",
+          "statement": "serial-link: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: link/multiplayer/uart/joy-bus peer absent by declaration; register surface only."
+        }
       },
       {
         "id": "cartridge-format",
@@ -502,21 +673,48 @@
           "rom mirroring beyond rom size is power-of-two mirroring (declared simplification)",
           "logo bytes are neither required nor embedded; complement check failure is refused by name"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "cartridge-format",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: rom mirroring beyond rom size is power-of-two mirroring (declared simplification); logo bytes are neither required nor embedded; complement check failure is refused by name",
+          "knownFailure": "rom mirroring beyond rom size is power-of-two mirroring (declared simplification); logo bytes are neither required nor embedded; complement check failure is refused by name",
+          "evidence": "tests/gba-core.test.mjs checks header title, fixed-byte and complement refusals, truncated image refusal, backup detection-string scan, and unsupported backup override refused by name.",
+          "statement": "cartridge-format: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: rom mirroring beyond rom size is power-of-two mirroring (declared simplification); logo bytes are neither required nor embedded; complement check failure is refused by name."
+        }
       },
       {
         "id": "snapshot-state",
         "label": "test-verified",
         "evidence": "tests/gba-runtime.test.mjs verifies snapshot/restore round-trip byte equality, restore-continue hash-equal against a never-stopped run, tampered and non-canonical snapshots rejected without mutation, wrong-rom snapshots refused, and no unlabeled private extension in the schema.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "snapshot-state",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/gba-runtime.test.mjs verifies snapshot/restore round-trip byte equality, restore-continue hash-equal against a never-stopped run, tampered and non-canonical snapshots rejected without mutation, wrong-rom snapshots refused, and no unlabeled private extension in the schema.",
+          "statement": "snapshot-state: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "determinism-replay",
         "label": "test-verified",
         "evidence": "tests/gba-runtime.test.mjs verifies hash-identical state at every quantum across two runs of the fixture input script, 600-quanta determinism across snapshot/restore, and bit-exact replay from rom plus input log including mutator poke, persistent pickup, and reset events, with a wrong rom rejected.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "determinism-replay",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/gba-runtime.test.mjs verifies hash-identical state at every quantum across two runs of the fixture input script, 600-quanta determinism across snapshot/restore, and bit-exact replay from rom plus input log including mutator poke, persistent pickup, and reset events, with a wrong rom rejected.",
+          "statement": "determinism-replay: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "known-absences",
@@ -525,7 +723,16 @@
         "knownFailures": [
           "bios bytes, serial peer, cartridge sensors, and prefetch are absent by declaration"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "known-absences",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: bios bytes, serial peer, cartridge sensors, and prefetch are absent by declaration",
+          "knownFailure": "bios bytes, serial peer, cartridge sensors, and prefetch are absent by declaration",
+          "evidence": "declared absences, each named in the manifest: bios rom bytes, link/multiplayer serial peer, solar/gyro/tilt cartridge sensors, game pak prefetch buffer, bios sound driver, stop-mode clock gating (halt plus blank), fiq source, ds compatibility. unsupported backup types are refused by name at load.",
+          "statement": "known-absences: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: bios bytes, serial peer, cartridge sensors, and prefetch are absent by declaration."
+        }
       }
     ],
     "derivedTier": "self-reported",
@@ -598,6 +805,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "0fc7a6703bf06b5f00caa6de4526818356526f0011a3275e2971611b59d6bcfd"
+    "value": "c9ad48ab6e32127d8562030cc69435f77977d7d0aec540433b129283dcaca7fb"
   }
 }

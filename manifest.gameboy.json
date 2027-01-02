@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.2.0",
-  "contentHash": "bd682500edbe3a7ab300a2c4f8267ba50e6b67a1745b5887c0bb94d198981366",
+  "contentHash": "ff646081c51db782a09e692acea9b0079dd994f5d60b89c0c424df4f8a351976",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -284,7 +284,16 @@
         "label": "test-verified",
         "evidence": "tests/gameboy-core.test.mjs exercises flag corners (daa after add and subtract, add sp e8 low-byte flags, pop af masking), cb group operations, halt bug, ei delay, and the invalid-opcode fault against hand-authored fixture programs. spot coverage of the instruction set, not an exhaustive conformance rom. mooneye acceptance bits/reg_f and instr/daa pass under the register-fibonacci protocol in tests/homebrew-pack.test.mjs.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "cpu-semantics",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/gameboy-core.test.mjs exercises flag corners (daa after add and subtract, add sp e8 low-byte flags, pop af masking), cb group operations, halt bug, ei delay, and the invalid-opcode fault against hand-authored fixture programs. spot coverage of the instruction set, not an exhaustive conformance rom. mooneye acceptance bits/reg_f and instr/daa pass under the register-fibonacci protocol in tests/homebrew-pack.test.mjs.",
+          "statement": "cpu-semantics: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "cpu-timing",
@@ -294,21 +303,48 @@
           "exact sub-instruction bus-cycle placement not modeled",
           "quantum-boundary straddle inserts up to 5 idle m-cycles"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "cpu-timing",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: exact sub-instruction bus-cycle placement not modeled; quantum-boundary straddle inserts up to 5 idle m-cycles",
+          "knownFailure": "exact sub-instruction bus-cycle placement not modeled; quantum-boundary straddle inserts up to 5 idle m-cycles",
+          "evidence": "per-instruction m-cycle totals and the 70224 t-cycle quantum are tested in tests/gameboy-core.test.mjs. operand bytes resolve as of the fetch span and instruction effects land in the final m-cycle; mooneye acceptance add_sp_e_timing and call_timing pass in tests/homebrew-pack.test.mjs. exact per-access bus-cycle placement within the span is not modeled, and an instruction that would straddle the quantum boundary is deferred whole to the next quantum with idle m-cycles filling the boundary, so cpu timing as a whole is self-reported.",
+          "statement": "cpu-timing: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: exact sub-instruction bus-cycle placement not modeled; quantum-boundary straddle inserts up to 5 idle m-cycles."
+        }
       },
       {
         "id": "interrupts",
         "label": "test-verified",
         "evidence": "tests/gameboy-core.test.mjs verifies priority order, dispatch clearing only the winning if bit, ei one-instruction delay, di cancellation, reti immediate re-enable, halt wake with ime set and clear, ei;halt with a pending interrupt returning to the halt (tobu freeze regression), and stop wake at a quantum boundary. mooneye acceptance ei_timing, intr_timing, and halt_ime1_timing pass in tests/homebrew-pack.test.mjs.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "interrupts",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/gameboy-core.test.mjs verifies priority order, dispatch clearing only the winning if bit, ei one-instruction delay, di cancellation, reti immediate re-enable, halt wake with ime set and clear, ei;halt with a pending interrupt returning to the halt (tobu freeze regression), and stop wake at a quantum boundary. mooneye acceptance ei_timing, intr_timing, and halt_ime1_timing pass in tests/homebrew-pack.test.mjs.",
+          "statement": "interrupts: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "timers",
         "label": "test-verified",
         "evidence": "tests/gameboy-core.test.mjs verifies divider rate, all four tima rates, falling-edge increments on div and tac writes, and the overflow reload window: a tima write in cycle a cancels reload and interrupt, in cycle b it is ignored. mooneye acceptance timer/div_write and timer/tima_write_reloading pass in tests/homebrew-pack.test.mjs.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "timers",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/gameboy-core.test.mjs verifies divider rate, all four tima rates, falling-edge increments on div and tac writes, and the overflow reload window: a tima write in cycle a cancels reload and interrupt, in cycle b it is ignored. mooneye acceptance timer/div_write and timer/tima_write_reloading pass in tests/homebrew-pack.test.mjs.",
+          "statement": "timers: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "serial",
@@ -319,14 +355,32 @@
           "both-internal contention and serial clock phase are declared models, not hardware-measured",
           "split simulation (one machine per peer) absent; paired simulation only"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "serial",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: link acceptance tests 10 and 11 not tested; 5, 12, and 14 only partial as named in the evidence; both-internal contention and serial clock phase are declared models, not hardware-measured; split simulation (one machine per peer) absent; paired simulation only",
+          "knownFailure": "link acceptance tests 10 and 11 not tested; 5, 12, and 14 only partial as named in the evidence; both-internal contention and serial clock phase are declared models, not hardware-measured; split simulation (one machine per peer) absent; paired simulation only",
+          "evidence": "tests/gameboy-core.test.mjs verifies unconnected internal-clock completion and external-clock stall; tests/link.test.mjs verifies link-spec acceptance tests 1 (unconnected regression), 2 (0xa5<->0x3c swap, both complete with if bit 3), 3 (interrupt exactly once per side), 4 (slave waits, no timeout), 6 (multi-byte computed-reply protocol across a quantum boundary), 7 (neither clock, then master), 8 (both internal, tie and staggered), 9 (partner not armed), 13 (pair snapshot mid-transfer plus lone-restore rules), and 15 (handshake refusal by name, absent capability declared), plus disconnect-at-boundary behavior. partial: 5 (pulse spacing and completion pulse verified, mid-transfer sb partial read not), 12 (same-selection rewrite only), 14 (local vs transport paired simulation hash equality; split simulation and latency rollback absent). not tested: 10 (cancellation compositions) and 11 (late arming composition), although both follow the same pulse rules in code. declared models, not hardware-measured: both-internal contention, start-relative clock phase, not-ready partner, mid-transfer sb writes, stop interaction.",
+          "statement": "serial: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: link acceptance tests 10 and 11 not tested; 5, 12, and 14 only partial as named in the evidence; both-internal contention and serial clock phase are declared models, not hardware-measured; split simulation (one machine per peer) absent; paired simulation only."
+        }
       },
       {
         "id": "joypad",
         "label": "test-verified",
         "evidence": "tests/gameboy-core.test.mjs and tests/gameboy-runtime.test.mjs verify both group reads, both-selected and neither-selected reads, press and select-write interrupt edges, and frames carrying only the eight declared fields. input is sampled once per quantum by design; sub-frame input timing is absent.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "joypad",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/gameboy-core.test.mjs and tests/gameboy-runtime.test.mjs verify both group reads, both-selected and neither-selected reads, press and select-write interrupt edges, and frames carrying only the eight declared fields. input is sampled once per quantum by design; sub-frame input timing is absent.",
+          "statement": "joypad: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "picture-rendering",
@@ -336,7 +390,16 @@
           "fetcher-exact within-line raster effects not reproduced",
           "mealybug tearoom m3_bgp_change and m3_window_timing fail reference comparison"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "picture-rendering",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: fetcher-exact within-line raster effects not reproduced; mealybug tearoom m3_bgp_change and m3_window_timing fail reference comparison",
+          "knownFailure": "fetcher-exact within-line raster effects not reproduced; mealybug tearoom m3_bgp_change and m3_window_timing fail reference comparison",
+          "evidence": "tests/gameboy-core.test.mjs verifies per-scanline background, window, sprite priority, palettes, 8x16 sprites, flips, and the 10-sprite-per-line limit on hand-authored fixtures. a picture register write during mode 3 re-renders the not-yet-output tail of the line, reproducing palette and window splits; fetcher-exact within-line behavior is not modeled, so the area is self-reported. dmg-acid2 renders pixel-perfect against the author reference image; mealybug m3_bgp_change and m3_window_timing still differ from their dmg_blob references (tests/homebrew-pack.test.mjs).",
+          "statement": "picture-rendering: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: fetcher-exact within-line raster effects not reproduced; mealybug tearoom m3_bgp_change and m3_window_timing fail reference comparison."
+        }
       },
       {
         "id": "picture-timing",
@@ -346,21 +409,48 @@
           "fetcher-exact mode 3 stall placement not modeled",
           "sub-line stat timing approximate"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "picture-timing",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: fetcher-exact mode 3 stall placement not modeled; sub-line stat timing approximate",
+          "knownFailure": "fetcher-exact mode 3 stall placement not modeled; sub-line stat timing approximate",
+          "evidence": "tests/gameboy-core.test.mjs verifies ly progression, mode sequence, vblank and stat interrupts, coincidence, lcd off/on, and vram/oam access blocks; mooneye acceptance ppu/intr_2_mode0_timing and ppu/stat_lyc_onoff pass in tests/homebrew-pack.test.mjs. mode 3 length includes scx, window-activation, and per-object fetch penalties (tests/gameboy-color-visual.test.mjs, family-shared capture); fetcher-exact stall placement within the line and sub-line stat assertion timing remain approximate, so the area is self-reported.",
+          "statement": "picture-timing: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: fetcher-exact mode 3 stall placement not modeled; sub-line stat timing approximate."
+        }
       },
       {
         "id": "dma",
         "label": "test-verified",
         "evidence": "tests/gameboy-core.test.mjs verifies transfer contents from rom and work ram, 160 m-cycle duration, and restart on rewrite. the transfer starts two m-cycles after the write; cpu reads on the source bus return the byte being transferred and oam reads return ff while it runs. mooneye acceptance oam_dma_timing, add_sp_e_timing, and call_timing pass in tests/homebrew-pack.test.mjs.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "dma",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/gameboy-core.test.mjs verifies transfer contents from rom and work ram, 160 m-cycle duration, and restart on rewrite. the transfer starts two m-cycles after the write; cpu reads on the source bus return the byte being transferred and oam reads return ff while it runs. mooneye acceptance oam_dma_timing, add_sp_e_timing, and call_timing pass in tests/homebrew-pack.test.mjs.",
+          "statement": "dma: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "audio-registers",
         "label": "test-verified",
         "evidence": "tests/gameboy-core.test.mjs verifies read masks, power off clearing and length-load writability, dac rules, nr52 status bits, length and envelope schedules, sweep overflow and negate-clear disable, and wave/noise channel activation.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "audio-registers",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/gameboy-core.test.mjs verifies read masks, power off clearing and length-load writability, dac rules, nr52 status bits, length and envelope schedules, sweep overflow and negate-clear disable, and wave/noise channel activation.",
+          "statement": "audio-registers: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "audio-output",
@@ -370,14 +460,32 @@
           "not sample-exact analog audio",
           "no dc offset or high-pass filter modeled"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "audio-output",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: not sample-exact analog audio; no dc offset or high-pass filter modeled",
+          "knownFailure": "not sample-exact analog audio; no dc offset or high-pass filter modeled",
+          "evidence": "tests/gameboy-core.test.mjs verifies a triggered square tone frequency within one percent, duty high fraction, panning and master volume scaling, and silence when powered off. output is interval-averaged (box-filtered) over each sample interval with a declared centered mapping, not sample-exact analog reproduction; no dc or high-pass modeling. tests/gameboy-apu-alias.test.mjs verifies ultrasonic square/wave/noise no longer alias to a full-amplitude whine and dac-off/length-expired emit no tone.",
+          "statement": "audio-output: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: not sample-exact analog audio; no dc offset or high-pass filter modeled."
+        }
       },
       {
         "id": "cartridge",
         "label": "test-verified",
         "evidence": "tests/gameboy-core.test.mjs verifies rom-only and mbc1 banking modes, unreachable banks 0x20/0x40/0x60 in the switchable area, bank masking, ram enable and banks, persistent bytes plus dirty handshake, and named load rejections for other controllers, color-only, bad checksum, and size mismatches with no mutation. tests/gameboy-mbc3.test.mjs verifies mbc3 types 0x0f-0x13 on both descriptors: 7-bit rom banking, ram banks, enable gating, window select, rtc latch/halt/day-carry/write-masking, deterministic dot-derived ticking (59 vs 60 quanta), persistent ram-plus-clock handshake, and snapshot restore-continue. tests/gameboy-mbc2.test.mjs verifies mbc2 types 0x05/0x06 on both descriptors (address-bit-8 decode, nibble semantics, mirroring, enable, 512-byte handshake, snapshot canonicalization) and mbc5 on the dmg core (9-bit banking to 8 megabytes, 128-kilobyte ram, rumble, snapshot round-trip). declared clock choices (select/latch decode, phase reset on seconds write, nominal crystal rate, no wall-clock off-time) cap the clock claim per spec amendment 1, and the mbc2 declared choices (low-nibble enable, four-bit bank store, full-range bit-8 decode, full-window mirroring, header ram-code strictness) cap the mbc2 claim per spec amendment 2.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "cartridge",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/gameboy-core.test.mjs verifies rom-only and mbc1 banking modes, unreachable banks 0x20/0x40/0x60 in the switchable area, bank masking, ram enable and banks, persistent bytes plus dirty handshake, and named load rejections for other controllers, color-only, bad checksum, and size mismatches with no mutation. tests/gameboy-mbc3.test.mjs verifies mbc3 types 0x0f-0x13 on both descriptors: 7-bit rom banking, ram banks, enable gating, window select, rtc latch/halt/day-carry/write-masking, deterministic dot-derived ticking (59 vs 60 quanta), persistent ram-plus-clock handshake, and snapshot restore-continue. tests/gameboy-mbc2.test.mjs verifies mbc2 types 0x05/0x06 on both descriptors (address-bit-8 decode, nibble semantics, mirroring, enable, 512-byte handshake, snapshot canonicalization) and mbc5 on the dmg core (9-bit banking to 8 megabytes, 128-kilobyte ram, rumble, snapshot round-trip). declared clock choices (select/latch decode, phase reset on seconds write, nominal crystal rate, no wall-clock off-time) cap the clock claim per spec amendment 1, and the mbc2 declared choices (low-nibble enable, four-bit bank store, full-range bit-8 decode, full-window mirroring, header ram-code strictness) cap the mbc2 claim per spec amendment 2.",
+          "statement": "cartridge: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "boot-state",
@@ -387,21 +495,48 @@
           "boot residue and boot chime not reproduced",
           "logo area not verified by design"
         ],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "boot-state",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "known gaps: boot residue and boot chime not reproduced; logo area not verified by design",
+          "knownFailure": "boot residue and boot chime not reproduced; logo area not verified by design",
+          "evidence": "tests/gameboy-core.test.mjs verifies the declared post-boot register and io read-back values at 0x0100; mooneye acceptance boot_regs-dmgABC and boot_hwio-dmgABCmgb pass in tests/homebrew-pack.test.mjs. boot rom code, logo scroll, vram/wave residue, and the boot chime are declared not reproduced, so the area is self-reported.",
+          "statement": "boot-state: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. known gaps: boot residue and boot chime not reproduced; logo area not verified by design."
+        }
       },
       {
         "id": "snapshot-state",
         "label": "test-verified",
         "evidence": "tests/gameboy-runtime.test.mjs verifies snapshot/restore round-trip byte equality and restore-continue equals never-stopped by state hash, plus no-mutation rejection of tampered snapshots.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "snapshot-state",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/gameboy-runtime.test.mjs verifies snapshot/restore round-trip byte equality and restore-continue equals never-stopped by state hash, plus no-mutation rejection of tampered snapshots.",
+          "statement": "snapshot-state: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "determinism-replay",
         "label": "test-verified",
         "evidence": "tests/gameboy-runtime.test.mjs verifies two independent runs hash-identical at every quantum and bit-exact replay from rom plus initial persistent bytes plus input and mutator event log.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "determinism-replay",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/gameboy-runtime.test.mjs verifies two independent runs hash-identical at every quantum and bit-exact replay from rom plus initial persistent bytes plus input and mutator event log.",
+          "statement": "determinism-replay: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       }
     ],
     "derivedTier": "self-reported",
@@ -473,6 +608,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "fab82c07a0badfcb06485c4baf60eebe09f5090e95f88dd4f60e3cb65f891613"
+    "value": "3fd9d2c16fa6111f19b9fad617facaad4ef49f33fd12186e19dec3b15967e709"
   }
 }

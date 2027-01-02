@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "77dd05764ae0d15a0c48f82451e3ddd29a4869396d4da43448d31d712a46bcd7",
+  "contentHash": "c94d166259310a0f7ac8f8ab8cb7a089ac91fb60b07528acd101a5813ea9142f",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -210,63 +210,144 @@
         "label": "test-verified",
         "evidence": "tests/core.test.mjs spot-tests arithmetic flags, shift source, load/store index increment, jump offset, logic flag, index-add flag, font address, decimal store, key skips, and the invalid-opcode patterns against the behavioral spec. spot coverage, not an exhaustive conformance rom. the bundled timendus chip-8 test suite roms (corax+, flags, quirks; pack/homebrew-pack.json) run to their result screens headless with frame hashes pinned in tests/homebrew-pack.test.mjs.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "opcode-semantics",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/core.test.mjs spot-tests arithmetic flags, shift source, load/store index increment, jump offset, logic flag, index-add flag, font address, decimal store, key skips, and the invalid-opcode patterns against the behavioral spec. spot coverage, not an exhaustive conformance rom. the bundled timendus chip-8 test suite roms (corax+, flags, quirks; pack/homebrew-pack.json) run to their result screens headless with frame hashes pinned in tests/homebrew-pack.test.mjs.",
+          "statement": "opcode-semantics: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "timing",
         "label": "test-verified",
         "evidence": "tests/core.test.mjs verifies the declared model: 12 instructions per 60hz quantum, timers tick once at quantum end, display wait stalls the rest of the quantum. this is an instruction-count model, not cycle-accurate original-interpreter timing.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "timing",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/core.test.mjs verifies the declared model: 12 instructions per 60hz quantum, timers tick once at quantum end, display wait stalls the rest of the quantum. this is an instruction-count model, not cycle-accurate original-interpreter timing.",
+          "statement": "timing: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "display",
         "label": "test-verified",
         "evidence": "tests/core.test.mjs verifies 64 by 32 geometry, xor drawing, collision flag, sprite wrap past the right and bottom edges under the vip profile, and coordinate reduction modulo display size.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "display",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/core.test.mjs verifies 64 by 32 geometry, xor drawing, collision flag, sprite wrap past the right and bottom edges under the vip profile, and coordinate reduction modulo display size.",
+          "statement": "display: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "input",
         "label": "test-verified",
         "evidence": "tests/core.test.mjs and tests/runtime.test.mjs verify quantum-sampled 16-key masks, press-and-release key wait with lowest-key resolution, and frames carrying only the declared keypad fields.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "input",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/core.test.mjs and tests/runtime.test.mjs verify quantum-sampled 16-key masks, press-and-release key wait with lowest-key resolution, and frames carrying only the declared keypad fields.",
+          "statement": "input: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "sound",
         "label": "self-reported",
         "evidence": "tone-active per quantum is tested in tests/core.test.mjs. waveform, frequency, sample rate, and amplitude are declared implementer choices, not a hardware claim, so the area as a whole is self-reported.",
         "knownFailures": [],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "sound",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tone-active per quantum is tested in tests/core.test.mjs. waveform, frequency, sample rate, and amplitude are declared implementer choices, not a hardware claim, so the area as a whole is self-reported.",
+          "statement": "sound: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. no known gaps recorded."
+        }
       },
       {
         "id": "random",
         "label": "self-reported",
         "evidence": "seeded xorshift32 determinism is tested in tests/core.test.mjs. the generator is a declared deterministic substitute for hardware randomness, not hardware-entropy faithful, so the area as a whole is self-reported.",
         "knownFailures": [],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "random",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "seeded xorshift32 determinism is tested in tests/core.test.mjs. the generator is a declared deterministic substitute for hardware randomness, not hardware-entropy faithful, so the area as a whole is self-reported.",
+          "statement": "random: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. no known gaps recorded."
+        }
       },
       {
         "id": "snapshot-state",
         "label": "test-verified",
         "evidence": "tests/runtime.test.mjs verifies snapshot/restore round-trip and restore-continue equals never-stopped by state hash, plus no-mutation rejection of invalid snapshots.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "snapshot-state",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/runtime.test.mjs verifies snapshot/restore round-trip and restore-continue equals never-stopped by state hash, plus no-mutation rejection of invalid snapshots.",
+          "statement": "snapshot-state: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "determinism-replay",
         "label": "test-verified",
         "evidence": "tests/runtime.test.mjs verifies two independent runs hash-identical at every checked quantum and bit-exact replay from rom plus input stream alone.",
         "knownFailures": [],
-        "effectiveLabel": "test-verified"
+        "effectiveLabel": "test-verified",
+        "plain": {
+          "area": "determinism-replay",
+          "tier": "test-verified",
+          "tierMeaning": "automated tests check this behavior and pass",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "tests/runtime.test.mjs verifies two independent runs hash-identical at every checked quantum and bit-exact replay from rom plus input stream alone.",
+          "statement": "determinism-replay: test-verified — automated tests check this behavior and pass. no known gaps recorded."
+        }
       },
       {
         "id": "known-absences",
         "label": "self-reported",
         "evidence": "declared absences: SUPER-CHIP and XO-CHIP extensions, 0nnn machine-code calls (no-operation), ETI-660 load address, persistent storage. invalid-opcode faulting and the 0nnn no-operation are tested; the absence list itself is a declaration, so the area is self-reported. writable interpreter region below 0x200 is a declared simplification.",
         "knownFailures": [],
-        "effectiveLabel": "self-reported"
+        "effectiveLabel": "self-reported",
+        "plain": {
+          "area": "known-absences",
+          "tier": "self-reported",
+          "tierMeaning": "the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior",
+          "playerMightNotice": "no known gaps recorded for this area",
+          "knownFailure": "none recorded",
+          "evidence": "declared absences: SUPER-CHIP and XO-CHIP extensions, 0nnn machine-code calls (no-operation), ETI-660 load address, persistent storage. invalid-opcode faulting and the 0nnn no-operation are tested; the absence list itself is a declaration, so the area is self-reported. writable interpreter region below 0x200 is a declared simplification.",
+          "statement": "known-absences: self-reported — the implementer says this is how it behaves; tests may cover the declared model, but it is not verified against hardware behavior. no known gaps recorded."
+        }
       }
     ],
     "derivedTier": "self-reported",
@@ -335,6 +416,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "485ebd44737372197b4950ea0e6d7bacda5ffd7000b3184b1de9057b68179438"
+    "value": "7e2b0abd26dd0ceb4808dc6ba38cc169ed4711a18933dcf61be828e1001ac63b"
   }
 }

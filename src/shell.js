@@ -1715,7 +1715,7 @@ export function createShell(root, options = {}) {
       list.append(shellElement(
         'li',
         null,
-        `${area.id}: ${area.effectiveLabel} — ${area.evidence}`,
+        `${area.id}: ${area.effectiveLabel} — ${area.evidence} plain: ${area.plain.statement}`,
       ));
     }
     list.append(shellElement(
