@@ -93,8 +93,10 @@ export const SNES_VIDEO = {
   height: 224,
   maxWidth: 512,
   maxHeight: 239,
+  displayWidth: 256,
+  displayHeight: 224,
   format: SNES_VIDEO_FORMAT,
-  note: 'rgb888 bytes, row-major; width 512 when any visible line used a hires mode or pseudo-hires, height 239 with overscan; per-quantum dimensions ride in the frame video metadata. 15-bit color expanded per channel by (v << 3) | (v >> 2), brightness scaled by brightness/15, forced blank black',
+  note: 'rgb888 bytes, row-major; width 512 when any visible line used a hires mode or pseudo-hires, height 239 with overscan; per-quantum dimensions ride in the frame video metadata; display aspect stays 256/224 regardless (hires pixels are narrower, overscan lines shorter, the screen does not resize). 15-bit color expanded per channel by (v << 3) | (v >> 2), brightness scaled by brightness/15, forced blank black',
 };
 
 export const SNES_AUDIO = {

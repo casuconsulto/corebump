@@ -278,6 +278,19 @@ export function shouldRenderFrame({
   return true;
 }
 
+// presentation aspect is a property of the machine's display,
+// not of a frame's pixel dimensions: snes hires frames are 512
+// wide and overscan frames 239 tall, but the television did not
+// change shape (dkc nintendo logo briefly resized the stage,
+// oz 2027-01-01). cores may declare displayWidth/displayHeight;
+// default is the declared video dimensions. frame pixel dims
+// only size the canvas backing store.
+export function stablePresentationAspect(declaredVideo = {}) {
+  const width = declaredVideo.displayWidth ?? declaredVideo.width ?? 1;
+  const height = declaredVideo.displayHeight ?? declaredVideo.height ?? 1;
+  return { width, height, ratio: width / height };
+}
+
 let bgr555LutCache = null;
 function bgr555Lut() {
   if (bgr555LutCache) return bgr555LutCache;
@@ -1034,16 +1047,21 @@ export function createShell(root, options = {}) {
     const width = frame.video.width ?? declared.width;
     const height = frame.video.height ?? declared.height;
     const { paletteRgb } = declared;
-    if (canvas.width !== width || canvas.height !== height) {
+    const display = stablePresentationAspect(declared);
+    if (canvas.width !== width || canvas.height !== height
+      || renderCache.displayRatio !== display.ratio) {
       canvas.width = width;
       canvas.height = height;
-      canvas.style.aspectRatio = `${width} / ${height}`;
+      renderCache.displayRatio = display.ratio;
+      canvas.style.aspectRatio = `${display.width} / ${display.height}`;
       // stage scales to available space, aspect preserved: full
       // column width, capped by height so frame + touch overlay
       // stay on screen together (oz 2027-01-01 tiny-stage report).
-      stage.style.aspectRatio = `${width} / ${height}`;
-      stage.style.width = `min(100%, 900px, calc(78vh * ${width} / ${height}))`;
-      stage.style.setProperty('--corebump-frame-ratio', String(width / height));
+      // aspect comes from the declared display, never frame pixel
+      // dims, so hires/overscan frames cannot resize the stage.
+      stage.style.aspectRatio = `${display.width} / ${display.height}`;
+      stage.style.width = `min(100%, 900px, calc(78vh * ${display.width} / ${display.height}))`;
+      stage.style.setProperty('--corebump-frame-ratio', String(display.ratio));
     }
     if (!renderCache.image || renderCache.width !== width || renderCache.height !== height) {
       renderCache.image = context2d.createImageData(width, height);

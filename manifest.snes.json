@@ -6,7 +6,7 @@
   },
   "kind": "core",
   "version": "0.1.0",
-  "contentHash": "3ef6b19f833af804cdd656b060e2aa92c11f63c4aa7c67d9567e42ec3f92976c",
+  "contentHash": "9660c0e9181286a92daf34d85700cd176bda539f564de2a380cf03ab9ee77e5c",
   "contentFiles": [
     "src/hash.js",
     "src/input.js",
@@ -277,8 +277,10 @@
     "height": 224,
     "maxWidth": 512,
     "maxHeight": 239,
+    "displayWidth": 256,
+    "displayHeight": 224,
     "format": "rgb888",
-    "note": "rgb888 bytes, row-major; width 512 when any visible line used a hires mode or pseudo-hires, height 239 with overscan; per-quantum dimensions ride in the frame video metadata. 15-bit color expanded per channel by (v << 3) | (v >> 2), brightness scaled by brightness/15, forced blank black"
+    "note": "rgb888 bytes, row-major; width 512 when any visible line used a hires mode or pseudo-hires, height 239 with overscan; per-quantum dimensions ride in the frame video metadata; display aspect stays 256/224 regardless (hires pixels are narrower, overscan lines shorter, the screen does not resize). 15-bit color expanded per channel by (v << 3) | (v >> 2), brightness scaled by brightness/15, forced blank black"
   },
   "audio": {
     "sampleRate": 32000,
@@ -680,6 +682,6 @@
   "signature": {
     "mechanism": "content-hash signature (slice zero; proves manifest matches its contents, not producer identity; cryptographic identity signing not claimed)",
     "algorithm": "sha256-canonical-json-v1",
-    "value": "5419b74af424038fc1e818d48c27bc3fc95110ef89a78b94734b6627ed203b62"
+    "value": "aed4e1a8b0e779c526e9229b842f7e29b00eac2233e88110635d9666d9c282e1"
   }
 }
