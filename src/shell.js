@@ -917,7 +917,7 @@ export function createShell(root, options = {}) {
   const quickActions = shellElement('div', 'corebump-controls corebump-devtools-actions');
   quickActions.setAttribute('aria-label', 'repl quick actions, no typing needed');
   for (const [label, snippet] of [
-    ['▶ resume', 'machine.resume()'], ['⏭ step', 'machine.step({})'],
+    ['▶ resume', 'machine.resume()'], ['⏭ step', 'machine.step({})'], ['⚑ checkpoint', "machine.checkpoint('before-stupid')"], ['⏪ rewind checkpoint', "machine.rewind('before-stupid')"], ['🎮 press', "machine.press('up', 3)"],
     ['◉ state', 'machine.state'], ['# hash', 'machine.hash'],
     ['≡ trace', 'machine.trace()'], ['■ break q+600', "breakpoint(pred.session('quantum').gte(machine.quantum + 600))"],
   ]) {

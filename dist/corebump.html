@@ -22592,6 +22592,8 @@ class ToolSession {
     this.bindingFires = 0;
     this.pendingActions = [];
     this.checkpoints = new Map();
+    this.namedCheckpoints = new Map();
+    this.nextCheckpointId = 1;
     this.nextBindingId = 1;
     this.nextEventId = 1;
     if (runtime.romBytes !== null) this.checkpoint();
@@ -22782,12 +22784,73 @@ class ToolSession {
     return binding;
   }
 
+  // -- peek / press: programmatic observation + input -------------------
+
+  peekAtlas(entryId) {
+    const entry = this.atlasPack?.entries.find((candidate) => candidate.id === entryId);
+    if (!entry) throw toolError('unknown-atlas-entry', `no atlas entry: ${entryId}`);
+    const reading = readAtlasEntryLive(this.runtime, entry);
+    return {
+      entryId, label: entry.label, value: reading.stateSchemaValue,
+      machineValue: reading.machineValue, quantum: this.quantum(),
+      stateSchemaPath: entry.stateSchemaPath, machineAddress: entry.machineAddress,
+    };
+  }
+
+  peek(entryId) { return this.peekAtlas(entryId); }
+
+  // press declared input fields for n quanta. fields: 'up',
+  // ['up','a'], or { up: 1 }. undeclared fields refuse by name.
+  // resumes a paused session: programmatic input is an explicit act.
+  press(fields, quanta = 1) {
+    const values = Array.isArray(fields)
+      ? Object.fromEntries(fields.map((field) => [field, 1]))
+      : typeof fields === 'string' ? { [fields]: 1 } : { ...(fields ?? {}) };
+    const declared = new Set(this.runtime.assembly.inputManifest.fields);
+    for (const field of Object.keys(values)) {
+      if (!declared.has(field)) {
+        throw toolError('undeclared-input', `input field not declared by this core: ${field} (declared: ${[...declared].join(', ')})`);
+      }
+    }
+    if (!Number.isInteger(quanta) || quanta <= 0 || quanta > 100000) {
+      throw toolError('bad-press', `press quanta must be an integer 1..100000, got ${quanta}`);
+    }
+    if (this.paused) this.resume();
+    let output = null;
+    for (let count = 0; count < quanta; count += 1) {
+      output = this.step(values);
+      if (output === null && this.paused) { this.resume(); output = this.step(values); }
+    }
+    const result = {
+      fields: Object.keys(values), quanta, quantum: this.quantum(),
+      stateHash: this.runtime.stateHash(),
+    };
+    this.record('press', result);
+    return result;
+  }
+
   // -- execution ---------------------------------------------------------
 
-  checkpoint() {
+  // checkpoint() keeps the numeric rewind cache; checkpoint('name')
+  // is the programmatic save point before doing something stupid:
+  // machine.checkpoint('before-stupid'); ...; machine.rewind('before-stupid')
+  checkpoint(name = null) {
     const quantum = this.quantum();
-    this.checkpoints.set(quantum, this.runtime.snapshot());
-    return quantum;
+    const snapshot = this.runtime.snapshot();
+    this.checkpoints.set(quantum, snapshot);
+    if (name === null || name === undefined) return quantum;
+    if (typeof name !== 'string' || !/^[\w][\w.-]*$/.test(name)) {
+      throw toolError('bad-checkpoint', `checkpoint name must match [\\w][\\w.-]*, got ${name}`);
+    }
+    const entry = { name, quantum, snapshot, stateHash: this.runtime.stateHash() };
+    this.namedCheckpoints.set(name, entry);
+    this.record('checkpoint', { name, quantum, stateHash: entry.stateHash });
+    return { name, quantum, stateHash: entry.stateHash };
+  }
+
+  listCheckpoints() {
+    return [...this.namedCheckpoints.values()]
+      .map(({ name, quantum, stateHash }) => ({ name, quantum, stateHash }));
   }
 
   applyAction(action, binding) {
@@ -22933,7 +22996,28 @@ class ToolSession {
 
   // rewind = checkpoint restore + replay to the target boundary.
   // events at or after the target are truncated: the log forks here.
-  rewind(targetQuantum) {
+  rewind(target) {
+    if (typeof target === 'string') {
+      const entry = this.namedCheckpoints.get(target);
+      if (!entry) {
+        throw toolError('unknown-checkpoint', `no checkpoint named: ${target} (have: ${[...this.namedCheckpoints.keys()].join(', ') || 'none'})`);
+      }
+      this.runtime.restore(entry.snapshot);
+      this.runtime.eventLog = this.runtime.eventLog.filter((event) => event.quantum < entry.quantum);
+      for (const quantum of [...this.checkpoints.keys()]) {
+        if (quantum > entry.quantum) this.checkpoints.delete(quantum);
+      }
+      for (const [name, candidate] of [...this.namedCheckpoints]) {
+        if (candidate.quantum > entry.quantum) this.namedCheckpoints.delete(name);
+      }
+      this.pendingActions = [];
+      this.paused = true;
+      this.record('rewound', { checkpoint: target, toQuantum: entry.quantum });
+      return {
+        checkpoint: target, quantum: this.quantum(), stateHash: this.runtime.stateHash(),
+      };
+    }
+    const targetQuantum = target;
     if (targetQuantum < 0 || targetQuantum > this.quantum()) {
       throw toolError('bad-rewind', `cannot rewind to quantum ${targetQuantum} from ${this.quantum()}`);
     }
@@ -23062,9 +23146,14 @@ function createDevConsole(session) {
     pokeStatePath: (path, value) => session.pokeStatePath(path, value),
     pokeAtlas: (entryId, value) => session.pokeAtlas(entryId, value),
     promotePoke: (eventId, options) => session.promotePoke(eventId, options),
+    peekAtlas: (entryId) => session.peekAtlas(entryId),
+    peek: (entryId) => session.peek(entryId),
+    press: (fields, quanta) => session.press(fields, quanta),
+    checkpoint: (name) => session.checkpoint(name),
+    checkpoints: () => session.listCheckpoints(),
     step: (frame) => session.step(frame),
     resume: () => session.resume(),
-    rewind: (quantum) => session.rewind(quantum),
+    rewind: (target) => session.rewind(target),
     branch: (quantum) => session.branch(quantum),
     trace: (filter) => session.trace(filter),
   };
@@ -23452,7 +23541,7 @@ function consolePanels(session, { traceLimit = 50, stateHash = null } = {}) {
 const REPL_BASE_COMPLETIONS = Object.freeze([
   'machine.quantum', 'machine.state', 'machine.hash', 'machine.paused',
   'machine.pokeRegister(', 'machine.pokeMemory(', 'machine.pokeAtlas(',
-  'machine.promotePoke(', 'machine.step(', 'machine.resume()',
+  'machine.promotePoke(', 'machine.peekAtlas(', 'machine.press(', 'machine.checkpoint(', 'machine.checkpoints()', 'machine.step(', 'machine.resume()',
   'machine.rewind(', 'machine.branch(', 'machine.trace(',
   'pred.always()', 'pred.never()', 'pred.machine(', 'pred.atlas(',
   'pred.session(', 'pred.all(', 'pred.any(', 'pred.not(', 'pred.js(',
@@ -23844,7 +23933,8 @@ function scenarioError(code, message) {
   return error;
 }
 
-const STEP_KINDS = ['press', 'wait', 'wait-until', 'poke-atlas', 'poke-register', 'poke-memory', 'observe', 'js'];
+const STEP_KINDS = ['press', 'wait', 'wait-until', 'poke-atlas', 'poke-register', 'poke-memory', 'poke-state-path', 'peek-atlas', 'checkpoint', 'rewind', 'assert', 'observe', 'js'];
+const MANIPULATION_STEPS = ['poke-atlas', 'poke-register', 'poke-memory', 'poke-state-path', 'checkpoint', 'rewind', 'js'];
 const ASSERTION_MODES = ['within', 'invariant', 'at-end'];
 
 // ---- ast normalization ------------------------------------------------
@@ -23869,6 +23959,7 @@ function normalizeScenario(input) {
         action: binding.action,
       })),
       observationPoints: [...(apparatus.observationPoints ?? [])],
+      manipulation: apparatus.manipulation ?? 'allowed',
     },
     budget: { maxQuanta: input.budget?.maxQuanta ?? 1000 },
     route: (input.route ?? []).map((step) => ({ ...step })),
@@ -23882,10 +23973,21 @@ function normalizeScenario(input) {
   if (!Number.isInteger(ast.budget.maxQuanta) || ast.budget.maxQuanta <= 0) {
     throw scenarioError('bad-scenario', 'budget.maxQuanta must be a positive integer');
   }
+  if (!['allowed', 'none'].includes(ast.apparatus.manipulation)) {
+    throw scenarioError('bad-scenario', `manipulation must be allowed|none, got ${ast.apparatus.manipulation}`);
+  }
   for (const step of ast.route) {
     if (!STEP_KINDS.includes(step.kind)) {
       throw scenarioError('bad-scenario', `unknown route step kind: ${step.kind}`);
     }
+    // tas distinction: manipulation none = inputs/peek/assert only.
+    // poke/checkpoint/rewind/js refuse at declaration, not mid-run.
+    if (ast.apparatus.manipulation === 'none' && MANIPULATION_STEPS.includes(step.kind)) {
+      throw scenarioError('manipulation-forbidden', `tas scenario (manipulation: none) cannot contain ${step.kind} step`);
+    }
+  }
+  if (ast.apparatus.manipulation === 'none' && ast.apparatus.bindings.length > 0) {
+    throw scenarioError('manipulation-forbidden', 'tas scenario (manipulation: none) cannot contain bindings');
   }
   for (const assertion of ast.assertions) {
     if (!ASSERTION_MODES.includes(assertion.mode)) {
@@ -23907,7 +24009,7 @@ function scenarioTranslatable(ast) {
   if (normalized.route.some((step) => step.kind === 'js')) return false;
   if (normalized.assertions.some((assertion) => conditionHasJs(assertion.condition))) return false;
   if (normalized.apparatus.bindings.some((binding) => conditionHasJs(binding.condition))) return false;
-  if (normalized.route.some((step) => step.kind === 'wait-until' && conditionHasJs(step.condition))) return false;
+  if (normalized.route.some((step) => (step.kind === 'wait-until' || step.kind === 'assert') && conditionHasJs(step.condition))) return false;
   return true;
 }
 
@@ -23934,7 +24036,8 @@ function canonicalizeScenario(ast, atlas) {
     ...binding, condition: rewriteCondition(binding.condition),
   }));
   normalized.route = normalized.route.map((step) => {
-    if (step.kind === 'poke-atlas') return { ...step, entryId: atlas.resolveId(step.entryId) };
+    if (step.kind === 'poke-atlas' || step.kind === 'peek-atlas') return { ...step, entryId: atlas.resolveId(step.entryId) };
+    if (step.kind === 'assert') return { ...step, condition: rewriteCondition(step.condition) };
     if (step.kind === 'wait-until') return { ...step, condition: rewriteCondition(step.condition) };
     return step;
   });
@@ -23960,6 +24063,8 @@ function scenario(goal) {
     atlasLayers(layers) { draft.apparatus.atlasLayers = [...layers]; return builder; },
     seedSnapshot(id) { draft.apparatus.seedSnapshot = id === null ? null : { id }; return builder; },
     observationPoints(points) { draft.apparatus.observationPoints = [...points]; return builder; },
+    manipulation(mode) { draft.apparatus.manipulation = mode; return builder; },
+    tas() { draft.apparatus.manipulation = 'none'; return builder; },
     binding(binding) { draft.apparatus.bindings.push(binding); return builder; },
     budget(maxQuanta) { draft.budget.maxQuanta = maxQuanta; return builder; },
     press(fields, quanta = 1) {
@@ -23974,6 +24079,11 @@ function scenario(goal) {
     pokeAtlas(entryId, value) { draft.route.push({ kind: 'poke-atlas', entryId, value }); return builder; },
     pokeRegister(index, value) { draft.route.push({ kind: 'poke-register', index, value }); return builder; },
     pokeMemory(address, value) { draft.route.push({ kind: 'poke-memory', address, value }); return builder; },
+    pokeStatePath(path, value) { draft.route.push({ kind: 'poke-state-path', path, value }); return builder; },
+    peekAtlas(entryId) { draft.route.push({ kind: 'peek-atlas', entryId }); return builder; },
+    checkpoint(name) { draft.route.push({ kind: 'checkpoint', name }); return builder; },
+    rewind(name) { draft.route.push({ kind: 'rewind', name }); return builder; },
+    assert(condition) { draft.route.push({ kind: 'assert', condition }); return builder; },
     observe(label) { draft.route.push({ kind: 'observe', label }); return builder; },
     // js escape hatch: labeled js-only, untranslatable, refused on
     // suite-pack import. never rendered as plain language.
@@ -24106,6 +24216,11 @@ function renderStepPlain(step) {
     case 'poke-atlas': return `poke atlas ${step.entryId} = ${step.value}`;
     case 'poke-register': return `poke register ${step.index} = ${step.value}`;
     case 'poke-memory': return `poke memory ${step.address} = ${step.value}`;
+    case 'poke-state-path': return `poke state ${step.path} = ${step.value}`;
+    case 'peek-atlas': return `peek atlas ${step.entryId}`;
+    case 'checkpoint': return `checkpoint ${step.name}`;
+    case 'rewind': return `rewind ${step.name}`;
+    case 'assert': return `assert ${renderConditionPlain(step.condition)}`;
     case 'observe': return `observe ${step.label}`;
     case 'js':
       throw scenarioError('js-only', `js step "${step.label}" is untranslatable; no fake plain form`);
@@ -24120,6 +24235,7 @@ function renderScenarioPlain(ast) {
   lines.push(`core: ${normalized.apparatus.coreId}`);
   if (normalized.apparatus.romHash) lines.push(`rom-hash: ${normalized.apparatus.romHash}`);
   lines.push(`budget: ${normalized.budget.maxQuanta} quanta`);
+  if (normalized.apparatus.manipulation === 'none') lines.push('manipulation: none');
   if (normalized.apparatus.atlasLayers.length > 0) {
     lines.push(`atlas-layers: ${normalized.apparatus.atlasLayers.join(', ')}`);
   }
@@ -24180,6 +24296,7 @@ function parseScenarioPlain(text) {
     else if ((match = /^core: (\S+)$/.exec(line))) draft.apparatus.coreId = match[1];
     else if ((match = /^rom-hash: (\S+)$/.exec(line))) draft.apparatus.romHash = match[1];
     else if ((match = /^budget: (\d+) quanta$/.exec(line))) draft.budget.maxQuanta = Number(match[1]);
+    else if ((match = /^manipulation: (allowed|none)$/.exec(line))) draft.apparatus.manipulation = match[1];
     else if ((match = /^atlas-layers: (.+)$/.exec(line))) {
       draft.apparatus.atlasLayers = match[1].split(',').map((part) => part.trim());
     } else if ((match = /^seed-snapshot: (\S+)$/.exec(line))) {
@@ -24237,6 +24354,21 @@ function parseStepPlain(line) {
   }
   if ((match = /^poke memory (\d+) = (-?\d+)$/.exec(line))) {
     return { kind: 'poke-memory', address: Number(match[1]), value: Number(match[2]) };
+  }
+  if ((match = /^poke state (\S+) = (-?\d+)$/.exec(line))) {
+    return { kind: 'poke-state-path', path: match[1], value: Number(match[2]) };
+  }
+  if ((match = /^peek atlas (\S+)$/.exec(line))) {
+    return { kind: 'peek-atlas', entryId: match[1] };
+  }
+  if ((match = /^checkpoint ([\w][\w.-]*)$/.exec(line))) {
+    return { kind: 'checkpoint', name: match[1] };
+  }
+  if ((match = /^rewind ([\w][\w.-]*)$/.exec(line))) {
+    return { kind: 'rewind', name: match[1] };
+  }
+  if ((match = /^assert (.+)$/.exec(line))) {
+    return { kind: 'assert', condition: parseConditionPlain(match[1]) };
   }
   if ((match = /^observe (\S+)$/.exec(line))) {
     return { kind: 'observe', label: match[1] };
@@ -24330,6 +24462,8 @@ function runScenario(ast, options) {
 
   const failures = [];
   const observations = [];
+  const peeks = [];
+  const checkpoints = [];
   const assertionState = normalized.assertions.map((assertion) => ({
     ...assertion,
     satisfiedAtQuantum: null,
@@ -24404,6 +24538,24 @@ function runScenario(ast, options) {
     } else if (step.kind === 'poke-memory') {
       session.pokeMemory(step.address, step.value);
       checkAssertions();
+    } else if (step.kind === 'poke-state-path') {
+      session.pokeStatePath(step.path, step.value);
+      checkAssertions();
+    } else if (step.kind === 'peek-atlas') {
+      peeks.push(session.peekAtlas(step.entryId));
+    } else if (step.kind === 'checkpoint') {
+      checkpoints.push(session.checkpoint(step.name));
+    } else if (step.kind === 'rewind') {
+      checkpoints.push(session.rewind(step.name));
+      session.resume();
+      previousContext = null;
+      checkAssertions();
+    } else if (step.kind === 'assert') {
+      const holds = evaluateCondition(step.condition, session.context(previousContext));
+      if (!holds) {
+        failures.push(`route assertion failed at q=${session.quantum()}: ${renderConditionPlain(step.condition)}`);
+        stopped = true;
+      }
     } else if (step.kind === 'observe') {
       if (!atlas) throw scenarioError('no-atlas', 'observe step needs a resolved atlas');
       observations.push({
@@ -24470,7 +24622,10 @@ function runScenario(ast, options) {
     quantaRun,
     budget: { maxQuanta: normalized.budget.maxQuanta, exceeded: budgetExceeded },
     assertions: assertionResults,
+    manipulation: normalized.apparatus.manipulation,
     observations,
+    peeks,
+    checkpoints,
     failures,
     bindingFires: session.bindingFires,
     logConsole,
@@ -29752,7 +29907,7 @@ function createShell(root, options = {}) {
   const quickActions = shellElement('div', 'corebump-controls corebump-devtools-actions');
   quickActions.setAttribute('aria-label', 'repl quick actions, no typing needed');
   for (const [label, snippet] of [
-    ['▶ resume', 'machine.resume()'], ['⏭ step', 'machine.step({})'],
+    ['▶ resume', 'machine.resume()'], ['⏭ step', 'machine.step({})'], ['⚑ checkpoint', "machine.checkpoint('before-stupid')"], ['⏪ rewind checkpoint', "machine.rewind('before-stupid')"], ['🎮 press', "machine.press('up', 3)"],
     ['◉ state', 'machine.state'], ['# hash', 'machine.hash'],
     ['≡ trace', 'machine.trace()'], ['■ break q+600', "breakpoint(pred.session('quantum').gte(machine.quantum + 600))"],
   ]) {

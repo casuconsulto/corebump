@@ -172,3 +172,13 @@ model functions are pure in `src/console-surface.js`
 (`inspectValue`, `createReplHistory`, `completeReplInput`,
 `replCompletionCandidates`, `groupRegistryRows`, `filterPanelRows`,
 `devtoolsSummary`), tested in `tests/console-surface.test.mjs`.
+
+## programmatic checkpoint / press / peek (2027-01-01)
+
+repl machine api: `machine.checkpoint('before-stupid')` named save
+point (hash returned), `machine.checkpoints()` list,
+`machine.rewind('before-stupid')` restore + truncate future, lands
+paused; `machine.press('up', 3)` / `press(['up','a'], 2)` declared
+fields only, undeclared refuse by name, resumes paused session;
+`machine.peekAtlas(entryId)` / `machine.peek(entryId)` value +
+machine value + quantum. numeric `rewind(quantum)` unchanged.

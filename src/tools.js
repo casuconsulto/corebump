@@ -279,6 +279,8 @@ export class ToolSession {
     this.bindingFires = 0;
     this.pendingActions = [];
     this.checkpoints = new Map();
+    this.namedCheckpoints = new Map();
+    this.nextCheckpointId = 1;
     this.nextBindingId = 1;
     this.nextEventId = 1;
     if (runtime.romBytes !== null) this.checkpoint();
@@ -469,12 +471,73 @@ export class ToolSession {
     return binding;
   }
 
+  // -- peek / press: programmatic observation + input -------------------
+
+  peekAtlas(entryId) {
+    const entry = this.atlasPack?.entries.find((candidate) => candidate.id === entryId);
+    if (!entry) throw toolError('unknown-atlas-entry', `no atlas entry: ${entryId}`);
+    const reading = readAtlasEntryLive(this.runtime, entry);
+    return {
+      entryId, label: entry.label, value: reading.stateSchemaValue,
+      machineValue: reading.machineValue, quantum: this.quantum(),
+      stateSchemaPath: entry.stateSchemaPath, machineAddress: entry.machineAddress,
+    };
+  }
+
+  peek(entryId) { return this.peekAtlas(entryId); }
+
+  // press declared input fields for n quanta. fields: 'up',
+  // ['up','a'], or { up: 1 }. undeclared fields refuse by name.
+  // resumes a paused session: programmatic input is an explicit act.
+  press(fields, quanta = 1) {
+    const values = Array.isArray(fields)
+      ? Object.fromEntries(fields.map((field) => [field, 1]))
+      : typeof fields === 'string' ? { [fields]: 1 } : { ...(fields ?? {}) };
+    const declared = new Set(this.runtime.assembly.inputManifest.fields);
+    for (const field of Object.keys(values)) {
+      if (!declared.has(field)) {
+        throw toolError('undeclared-input', `input field not declared by this core: ${field} (declared: ${[...declared].join(', ')})`);
+      }
+    }
+    if (!Number.isInteger(quanta) || quanta <= 0 || quanta > 100000) {
+      throw toolError('bad-press', `press quanta must be an integer 1..100000, got ${quanta}`);
+    }
+    if (this.paused) this.resume();
+    let output = null;
+    for (let count = 0; count < quanta; count += 1) {
+      output = this.step(values);
+      if (output === null && this.paused) { this.resume(); output = this.step(values); }
+    }
+    const result = {
+      fields: Object.keys(values), quanta, quantum: this.quantum(),
+      stateHash: this.runtime.stateHash(),
+    };
+    this.record('press', result);
+    return result;
+  }
+
   // -- execution ---------------------------------------------------------
 
-  checkpoint() {
+  // checkpoint() keeps the numeric rewind cache; checkpoint('name')
+  // is the programmatic save point before doing something stupid:
+  // machine.checkpoint('before-stupid'); ...; machine.rewind('before-stupid')
+  checkpoint(name = null) {
     const quantum = this.quantum();
-    this.checkpoints.set(quantum, this.runtime.snapshot());
-    return quantum;
+    const snapshot = this.runtime.snapshot();
+    this.checkpoints.set(quantum, snapshot);
+    if (name === null || name === undefined) return quantum;
+    if (typeof name !== 'string' || !/^[\w][\w.-]*$/.test(name)) {
+      throw toolError('bad-checkpoint', `checkpoint name must match [\\w][\\w.-]*, got ${name}`);
+    }
+    const entry = { name, quantum, snapshot, stateHash: this.runtime.stateHash() };
+    this.namedCheckpoints.set(name, entry);
+    this.record('checkpoint', { name, quantum, stateHash: entry.stateHash });
+    return { name, quantum, stateHash: entry.stateHash };
+  }
+
+  listCheckpoints() {
+    return [...this.namedCheckpoints.values()]
+      .map(({ name, quantum, stateHash }) => ({ name, quantum, stateHash }));
   }
 
   applyAction(action, binding) {
@@ -620,7 +683,28 @@ export class ToolSession {
 
   // rewind = checkpoint restore + replay to the target boundary.
   // events at or after the target are truncated: the log forks here.
-  rewind(targetQuantum) {
+  rewind(target) {
+    if (typeof target === 'string') {
+      const entry = this.namedCheckpoints.get(target);
+      if (!entry) {
+        throw toolError('unknown-checkpoint', `no checkpoint named: ${target} (have: ${[...this.namedCheckpoints.keys()].join(', ') || 'none'})`);
+      }
+      this.runtime.restore(entry.snapshot);
+      this.runtime.eventLog = this.runtime.eventLog.filter((event) => event.quantum < entry.quantum);
+      for (const quantum of [...this.checkpoints.keys()]) {
+        if (quantum > entry.quantum) this.checkpoints.delete(quantum);
+      }
+      for (const [name, candidate] of [...this.namedCheckpoints]) {
+        if (candidate.quantum > entry.quantum) this.namedCheckpoints.delete(name);
+      }
+      this.pendingActions = [];
+      this.paused = true;
+      this.record('rewound', { checkpoint: target, toQuantum: entry.quantum });
+      return {
+        checkpoint: target, quantum: this.quantum(), stateHash: this.runtime.stateHash(),
+      };
+    }
+    const targetQuantum = target;
     if (targetQuantum < 0 || targetQuantum > this.quantum()) {
       throw toolError('bad-rewind', `cannot rewind to quantum ${targetQuantum} from ${this.quantum()}`);
     }
@@ -749,9 +833,14 @@ export function createDevConsole(session) {
     pokeStatePath: (path, value) => session.pokeStatePath(path, value),
     pokeAtlas: (entryId, value) => session.pokeAtlas(entryId, value),
     promotePoke: (eventId, options) => session.promotePoke(eventId, options),
+    peekAtlas: (entryId) => session.peekAtlas(entryId),
+    peek: (entryId) => session.peek(entryId),
+    press: (fields, quanta) => session.press(fields, quanta),
+    checkpoint: (name) => session.checkpoint(name),
+    checkpoints: () => session.listCheckpoints(),
     step: (frame) => session.step(frame),
     resume: () => session.resume(),
-    rewind: (quantum) => session.rewind(quantum),
+    rewind: (target) => session.rewind(target),
     branch: (quantum) => session.branch(quantum),
     trace: (filter) => session.trace(filter),
   };

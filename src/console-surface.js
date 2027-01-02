@@ -312,7 +312,7 @@ export function consolePanels(session, { traceLimit = 50, stateHash = null } = {
 export const REPL_BASE_COMPLETIONS = Object.freeze([
   'machine.quantum', 'machine.state', 'machine.hash', 'machine.paused',
   'machine.pokeRegister(', 'machine.pokeMemory(', 'machine.pokeAtlas(',
-  'machine.promotePoke(', 'machine.step(', 'machine.resume()',
+  'machine.promotePoke(', 'machine.peekAtlas(', 'machine.press(', 'machine.checkpoint(', 'machine.checkpoints()', 'machine.step(', 'machine.resume()',
   'machine.rewind(', 'machine.branch(', 'machine.trace(',
   'pred.always()', 'pred.never()', 'pred.machine(', 'pred.atlas(',
   'pred.session(', 'pred.all(', 'pred.any(', 'pred.not(', 'pred.js(',

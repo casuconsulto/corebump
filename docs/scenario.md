@@ -89,3 +89,28 @@ seed snapshots travel by id, resolved by the importing side, not
 embedded; freeform translation quality is the injected translator's
 problem — the pipeline guarantees shape and confirmability, not
 translation correctness.
+
+## task / exploit scripts + tas flag (2027-01-01)
+
+route steps also: `checkpoint <name>`, `rewind <name>`,
+`peek atlas <entry>`, `poke state <path> = <value>`, and route
+`assert <condition>` (immediate, stops route on failure). js builder
+mirrors: `.checkpoint(name).peekAtlas(id).pokeAtlas(id, v).assert(cond)
+.press(fields, n).rewind(name)`. verdict carries `peeks`,
+`checkpoints`, and `manipulation`. repeatable proof shape:
+
+```
+goal: y underflow crash
+manipulation: allowed
+route:
+  checkpoint before-stupid
+  peek atlas pokemon.gen2.player-y
+  poke atlas pokemon.gen2.player-y = 3
+  press up for 5 quanta
+  assert atlas pokemon.gen2.player-y == 254
+  rewind before-stupid
+```
+
+`manipulation: none` (builder `.tas()`) is the tas distinction:
+press/wait/peek/assert only; poke/checkpoint/rewind/js/bindings
+refuse at declaration by name, in builder and plain alike.
