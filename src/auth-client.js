@@ -51,7 +51,7 @@ export function authRegistration(environment) {
   });
 }
 
-export function buildAuthorizeUrl({ environment, clientId, redirectUri, state, nonce, codeChallenge, scopes = AUTH_SCOPES }) {
+export function buildAuthorizeUrl({ environment, clientId, redirectUri, state, nonce, codeChallenge, scopes = AUTH_SCOPES, prompt = null }) {
   const reg = authRegistration(environment);
   if (!state || !nonce || !codeChallenge) {
     throw new Error('authorize refused: state, nonce, and pkce code_challenge are required');
@@ -65,6 +65,12 @@ export function buildAuthorizeUrl({ environment, clientId, redirectUri, state, n
   url.searchParams.set('nonce', nonce);
   url.searchParams.set('code_challenge', codeChallenge);
   url.searchParams.set('code_challenge_method', 'S256');
+  if (prompt !== null) {
+    if (!['none', 'login', 'consent', 'select_account'].includes(prompt)) {
+      throw new Error(`authorize refused: unknown prompt ${prompt}`);
+    }
+    url.searchParams.set('prompt', prompt);
+  }
   return url.toString();
 }
 

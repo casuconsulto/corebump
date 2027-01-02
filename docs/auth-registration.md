@@ -58,3 +58,30 @@ env per environment: `COREBUMP_AUTH_CLIENT_ID` +
 2. `GET /auth/session` returns principal id + display + scopes —
    that response is the live proof oz is identified as oz, and
    closes the spectator-feedback auth blocker.
+
+## no-refresh sign-in + renewal (2027-01-02)
+
+identity updates in place; the page, rom, and reactive session
+are never torn down.
+
+- silent renew: hidden iframe → `/auth/login?mode=silent&state=…`
+  → authorize `prompt=none` (pkce s256 + nonce server-bound to
+  the parent-generated state). idp session present: callback
+  exchanges the code server-side, sets the host cookie, and
+  postMessages the principal to exactly the registered redirect
+  origin. no idp session: idp answers `error=login_required`,
+  callback postMessages that, shell shows the sign-in button.
+- sign-in: popup → `/auth/login?mode=popup&state=…`, same
+  callback postMessage, popup closes itself.
+- parent trust check: message origin must equal the shell
+  origin, source must be the exact iframe/popup opened, state
+  must equal the attempt's state (`src/auth-renew.js`).
+- popup blocked: rom session persisted to local storage first,
+  return path remembered in session storage, classic same-tab
+  `mode=redirect` flow; callback lands `/?auth=ok`, auto-resume
+  restores the saved session, remembered rom url is the
+  fallback if the save could not persist.
+- renewal triggers: boot, `visibilitychange` back to visible,
+  before spectate/hand-over, and a timer five minutes before
+  host-session expiry. ambient `login_required` answers are
+  cached two minutes so visibility flips do not spam iframes.

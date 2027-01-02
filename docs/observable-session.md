@@ -2,7 +2,9 @@
 
 oz steps (dev):
 
-1. sign in: https://corebump.dev.casuconsulto.click/auth/login
+1. sign in from the spectate tab ◆ sign in button (popup, no page
+   refresh, rom keeps running), or directly:
+   https://corebump.dev.casuconsulto.click/auth/login
 2. trigger on the rom you are currently using: load/play any rom,
    open devtools (backquote), ◐ spectate tab,
    ▶ hand controller to reactive machine. human controller

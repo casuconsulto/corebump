@@ -33688,7 +33688,7 @@ function authRegistration(environment) {
   });
 }
 
-function buildAuthorizeUrl({ environment, clientId, redirectUri, state, nonce, codeChallenge, scopes = AUTH_SCOPES }) {
+function buildAuthorizeUrl({ environment, clientId, redirectUri, state, nonce, codeChallenge, scopes = AUTH_SCOPES, prompt = null }) {
   const reg = authRegistration(environment);
   if (!state || !nonce || !codeChallenge) {
     throw new Error('authorize refused: state, nonce, and pkce code_challenge are required');
@@ -33702,6 +33702,12 @@ function buildAuthorizeUrl({ environment, clientId, redirectUri, state, nonce, c
   url.searchParams.set('nonce', nonce);
   url.searchParams.set('code_challenge', codeChallenge);
   url.searchParams.set('code_challenge_method', 'S256');
+  if (prompt !== null) {
+    if (!['none', 'login', 'consent', 'select_account'].includes(prompt)) {
+      throw new Error(`authorize refused: unknown prompt ${prompt}`);
+    }
+    url.searchParams.set('prompt', prompt);
+  }
   return url.toString();
 }
 
@@ -33720,6 +33726,86 @@ function principalFromClaims(claims, { scopes = [], expiresAt = null } = {}) {
     scopes: Object.freeze([...(claims.scopes ?? scopes)]),
     expiresAt,
   });
+}
+
+// ----- src/auth-renew.js -----
+// no-refresh auth renewal, pure pieces (oz 2027-01-02): silent
+// renew rides a hidden iframe through authorize prompt=none;
+// interactive sign-in rides a popup. both land on /auth/callback,
+// which exchanges the code server-side (pkce verifier + nonce
+// never leave the server pending map) and postMessages the result
+// to the parent. the parent accepts a message only from its own
+// origin, from the exact iframe/popup it opened, carrying the
+// exact state it generated. identity swaps in place; the rom,
+// runtime, and reactive session are never torn down.
+
+const AUTH_MESSAGE_TYPE = 'corebump:auth';
+const AUTH_MODES = Object.freeze(['silent', 'popup', 'redirect']);
+
+// renew this long before the host session expires.
+const AUTH_RENEW_SKEW_MS = 5 * 60 * 1000;
+// floor so a nearly-expired session renews soon, not in a spin.
+const AUTH_RENEW_MIN_MS = 30 * 1000;
+
+function authLoginPath(mode, state) {
+  if (!AUTH_MODES.includes(mode)) throw new Error(`unknown auth mode: ${mode}`);
+  if (!state) throw new Error('auth login refused: state is required');
+  return `/auth/login?mode=${mode}&state=${encodeURIComponent(state)}`;
+}
+
+// parent-generated state: 32 random bytes, base64url. the server
+// binds its pkce verifier + nonce + mode to this value, and the
+// callback echoes it in postMessage for the parent to check.
+function newAuthState(randomBytes) {
+  const bytes = randomBytes(32);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+
+function isAuthState(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{32,128}$/.test(value);
+}
+
+// validate one postMessage event against the attempt that opened
+// the iframe/popup. returns the payload, or null for anything
+// that is not exactly that attempt answering: wrong origin, wrong
+// source window, wrong type, wrong state, malformed principal.
+function validateAuthMessage(event, { origin, source, state } = {}) {
+  if (!event || event.origin !== origin) return null;
+  if (source && event.source !== source) return null;
+  const data = event.data;
+  if (!data || data.type !== AUTH_MESSAGE_TYPE) return null;
+  if (!state || data.state !== state) return null;
+  if (data.authenticated === true) {
+    const principal = data.principal;
+    if (!principal?.principalId || !principal?.issuer) return null;
+    if (!Array.isArray(principal.scopes)) return null;
+    return Object.freeze({ authenticated: true, principal, mode: data.mode ?? null });
+  }
+  if (data.authenticated === false) {
+    return Object.freeze({
+      authenticated: false,
+      error: typeof data.error === 'string' ? data.error : 'auth-failed',
+      mode: data.mode ?? null,
+    });
+  }
+  return null;
+}
+
+// ms until the next silent renew should fire, or null when there
+// is no expiry to schedule against (caller falls back to
+// visibilitychange / before-spectate checks).
+function authRenewDelayMs(expiresAt, now = Date.now()) {
+  if (!Number.isFinite(expiresAt)) return null;
+  return Math.max(AUTH_RENEW_MIN_MS, expiresAt - AUTH_RENEW_SKEW_MS - now);
+}
+
+function authNeedsRenew(session, now = Date.now()) {
+  if (!session?.authenticated) return true;
+  const expiresAt = session.principal?.expiresAt;
+  if (!Number.isFinite(expiresAt)) return false;
+  return expiresAt - AUTH_RENEW_SKEW_MS <= now;
 }
 
 // ----- src/shell.js -----
@@ -34626,7 +34712,7 @@ function createShell(root, options = {}) {
     });
     button.addEventListener('click', () => {
       consoleSurfaceState.setTab(tab);
-      if (tab === 'spectate') refreshSpectator();
+      if (tab === 'spectate') refreshSpectator({ renew: true });
       renderConsolePlacement(tab === 'console');
     });
     devtoolsTabButtons[tab] = button;
@@ -34887,31 +34973,202 @@ function createShell(root, options = {}) {
     if (view.error) spectateStatus.textContent = `✕ ${view.error}`;
     return view;
   }
-  async function refreshSpectator() {
+  // no-refresh auth (oz 2027-01-02): identity swaps in place.
+  // silent renew = hidden iframe, authorize prompt=none, callback
+  // postMessages back; sign-in = popup, same callback, closes
+  // itself. parent trusts a message only from its own origin,
+  // the exact window it opened, and the state it generated.
+  // popup blocked = same-tab fallback with the rom session
+  // persisted first and restored on return. rom/runtime/reactive
+  // session are never torn down by any of this.
+  let authRenewTimer = null;
+  let authAttempt = null;
+  let lastSilentLoginRequiredAt = 0;
+  const authHttp = () => /^https?:$/.test(window.location.protocol);
+  const makeAuthState = () => newAuthState(
+    (n) => window.crypto.getRandomValues(new Uint8Array(n)),
+  );
+  function scheduleAuthRenew() {
+    if (authRenewTimer) { clearTimeout(authRenewTimer); authRenewTimer = null; }
+    const delay = authRenewDelayMs(spectatorSession?.principal?.expiresAt);
+    if (delay !== null) {
+      authRenewTimer = setTimeout(() => { void silentRenewAuth('expiry'); }, delay);
+    }
+  }
+  function applyAuthSession(session) {
+    spectatorSession = session; spectatorError = null;
+    if (session?.authenticated) {
+      try { spectatorSync = spectatorHub.join(session.principal); }
+      catch (e) { spectatorError = e; localSpectatorSync(); }
+    } else localSpectatorSync();
+    scheduleAuthRenew();
+    renderSpectate();
+  }
+  async function fetchAuthSession() {
+    const r = await fetch('/auth/session', { credentials: 'same-origin' });
+    return r.json();
+  }
+  function awaitAuthMessage({ state, source, timeoutMs = 20000 }) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        window.removeEventListener('message', onMessage);
+        resolve({ authenticated: false, error: 'auth-timeout' });
+      }, timeoutMs);
+      function onMessage(event) {
+        const payload = validateAuthMessage(event, {
+          origin: window.location.origin, source, state,
+        });
+        if (!payload) return;
+        clearTimeout(timer);
+        window.removeEventListener('message', onMessage);
+        resolve(payload);
+      }
+      window.addEventListener('message', onMessage);
+    });
+  }
+  async function applyAuthResult(result) {
+    if (result.authenticated) {
+      // confirm the host cookie landed; message principal is the
+      // fallback if the session read races the cookie.
+      const session = await fetchAuthSession().catch(() => null);
+      applyAuthSession(session?.authenticated
+        ? session : { authenticated: true, principal: result.principal });
+      spectateStatus.textContent = '✓ signed in — identity updated in place, no refresh, rom untouched';
+      return true;
+    }
+    if (result.error === 'login_required') {
+      applyAuthSession({ authenticated: false });
+      spectateStatus.textContent = '○ sign-in needed: tap ◆ sign in — popup, no page refresh, rom keeps running';
+    } else if (result.error === 'auth-timeout') {
+      spectateStatus.textContent = '✕ silent sign-in check timed out; tap ◆ sign in to use the popup';
+    } else {
+      spectateStatus.textContent = `✕ sign-in did not complete (${result.error}); rom untouched`;
+    }
+    renderSpectate();
+    return false;
+  }
+  function silentRenewAuth(reason = 'check') {
+    if (!authHttp()) return Promise.resolve(null);
+    if (authAttempt) return authAttempt;
+    // a fresh login_required answer stands for two minutes on
+    // ambient checks; explicit spectate/expiry checks always run.
+    if ((reason === 'visibility' || reason === 'boot')
+      && Date.now() - lastSilentLoginRequiredAt < 2 * 60 * 1000) {
+      return Promise.resolve({ authenticated: false, error: 'login_required' });
+    }
+    const state = makeAuthState();
+    const frame = shellElement('iframe', 'corebump-auth-renew');
+    frame.title = 'silent sign-in renewal';
+    frame.setAttribute('aria-hidden', 'true');
+    frame.style.display = 'none';
+    frame.src = authLoginPath('silent', state);
+    document.body.append(frame);
+    authAttempt = (async () => {
+      try {
+        const result = await awaitAuthMessage({ state, source: frame.contentWindow });
+        if (result.error === 'login_required') lastSilentLoginRequiredAt = Date.now();
+        await applyAuthResult(result);
+        return result;
+      } finally {
+        frame.remove();
+        authAttempt = null;
+      }
+    })();
+    return authAttempt;
+  }
+  function fallbackSameTabSignIn() {
+    // popup blocked: persist rom + snapshot first, remember where
+    // we were, then the classic same-tab flow. callback lands on
+    // /?auth=ok, auto-resume restores the saved session; if the
+    // save could not persist, the remembered rom url reloads it.
+    let persisted = false;
+    try { persisted = Boolean(runtime && romBytes && save()); } catch { persisted = false; }
+    try {
+      window.sessionStorage.setItem(
+        'corebump.auth.return',
+        window.location.pathname + window.location.search,
+      );
+    } catch { /* marker absent: auto-resume still applies */ }
+    spectateStatus.textContent = persisted
+      ? 'popup blocked — rom session saved, sign-in continues in this tab and restores it'
+      : 'popup blocked — sign-in continues in this tab and returns to this rom';
+    window.location.href = authLoginPath('redirect', makeAuthState());
+  }
+  async function signInNoRefresh() {
+    if (!authHttp()) { fallbackSameTabSignIn(); return; }
+    const state = makeAuthState();
+    const popup = window.open(
+      authLoginPath('popup', state), 'corebump-sign-in',
+      'popup,width=520,height=720',
+    );
+    if (!popup) { fallbackSameTabSignIn(); return; }
+    spectateStatus.textContent = '◆ sign-in popup open — rom keeps running here';
+    const closed = new Promise((resolve) => {
+      const poll = setInterval(() => {
+        if (popup.closed) {
+          clearInterval(poll);
+          resolve({ authenticated: false, error: 'popup-closed' });
+        }
+      }, 500);
+    });
+    const result = await Promise.race([
+      awaitAuthMessage({ state, source: popup, timeoutMs: 5 * 60 * 1000 }),
+      closed,
+    ]);
+    if (result.error === 'popup-closed') {
+      spectateStatus.textContent = '○ sign-in popup closed before finishing; tap ◆ sign in to retry';
+      renderSpectate();
+      return;
+    }
+    await applyAuthResult(result);
+  }
+  function restoreAuthReturn() {
+    try {
+      const marker = window.sessionStorage.getItem('corebump.auth.return');
+      const auth = new URLSearchParams(window.location.search).get('auth');
+      if (!marker || auth !== 'ok') return;
+      window.sessionStorage.removeItem('corebump.auth.return');
+      if (runtime) {
+        spectateStatus.textContent = '✓ signed in — rom session restored';
+      } else if (!resume() && marker !== window.location.pathname + window.location.search) {
+        window.location.assign(marker);
+      }
+    } catch { /* marker unreadable: auto-resume already ran */ }
+  }
+  async function refreshSpectator({ renew = false, reason = 'before-spectate' } = {}) {
     try {
       const op = await fetch('/api/reactive/operator', { credentials: 'same-origin' });
       if (op.ok) observableSession.setOperatorStatus(await op.json());
     } catch { /* status absent: stub label stays, named */ }
     try {
-      const r = await fetch('/auth/session', { credentials: 'same-origin' });
-      spectatorSession = await r.json(); spectatorError = null;
-      if (spectatorSession?.authenticated) {
-        try { spectatorSync = spectatorHub.join(spectatorSession.principal); }
-        catch (e) { spectatorError = e; localSpectatorSync(); }
-      } else localSpectatorSync();
-    } catch (e) { spectatorError = new Error(`auth session unavailable: ${e.message}`); }
-    renderSpectate();
+      const session = await fetchAuthSession();
+      if (renew && authHttp() && authNeedsRenew(session)) {
+        const result = await silentRenewAuth(reason);
+        if (result?.authenticated) return;
+        applyAuthSession(await fetchAuthSession().catch(() => session));
+        return;
+      }
+      applyAuthSession(session);
+    } catch (e) {
+      spectatorError = new Error(`auth session unavailable: ${e.message}`);
+      renderSpectate();
+    }
   }
-  spectateButtons.start.addEventListener('click', async () => { await refreshSpectator(); startObserving(); });
+  if (typeof document !== 'undefined') {
+    document.addEventListener?.('visibilitychange', () => {
+      if (!document.hidden) void refreshSpectator({ renew: true, reason: 'visibility' });
+    });
+  }
+  spectateButtons.start.addEventListener('click', async () => { await refreshSpectator({ renew: true }); startObserving(); });
   spectateButtons.stop.addEventListener('click', stopObserving);
-  spectateButtons.refresh.addEventListener('click', refreshSpectator);
+  spectateButtons.refresh.addEventListener('click', () => refreshSpectator({ renew: true }));
   if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('observe') === '1') {
-    refreshSpectator().then(() => {
+    refreshSpectator({ renew: true }).then(() => {
       if (!runtime && libbetEntry) loadRomBytes(libbetEntry.bytes, libbetEntry.name, libbetEntry.coreId);
       startObserving();
     });
   }
-  spectateButtons.login.addEventListener('click', () => { window.location.href = '/auth/login'; });
+  spectateButtons.login.addEventListener('click', () => { void signInNoRefresh(); });
   function sendSpectateFeedback() {
     try {
       spectatorHub.steer(spectatorSession.principal, spectateInput.value);
@@ -37040,6 +37297,10 @@ function createShell(root, options = {}) {
     } catch (error) {
       setStatus(`saved session could not be resumed: ${error.message}`);
     }
+  }
+  restoreAuthReturn();
+  if (/^https?:$/.test(globalThis.location?.protocol ?? '')) {
+    void refreshSpectator({ renew: true, reason: 'boot' });
   }
 
   return {

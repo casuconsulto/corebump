@@ -7,6 +7,7 @@
 
 import { createHash, createPublicKey, randomBytes, verify as cryptoVerify } from 'node:crypto';
 import { AUTH_ISSUER, authRegistration, buildAuthorizeUrl, principalFromClaims } from '../src/auth-client.js';
+import { AUTH_MESSAGE_TYPE, AUTH_MODES, isAuthState } from '../src/auth-renew.js';
 
 export const SESSION_COOKIE = '__Host-corebump-session';
 export const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -55,15 +56,42 @@ export class AuthSessions {
     this.pending = new Map(); this.sessions = new Map();
   }
   get configured() { return Boolean(this.config.clientId); }
-  loginUrl() {
+  // mode silent = hidden iframe, authorize prompt=none, callback
+  // postMessages the parent. mode popup = interactive sign-in
+  // window, callback postMessages the opener and closes. mode
+  // redirect = classic same-tab flow (popup-blocked fallback).
+  // the parent generates state so it can check the postMessage
+  // against the attempt it opened; pkce verifier + nonce are
+  // generated here and bound to that state, never sent out.
+  loginUrl({ mode = 'redirect', state = null } = {}) {
     if (!this.configured) return null;
+    if (!AUTH_MODES.includes(mode)) throw new Error(`auth refused: unknown mode ${mode}`);
+    if (state !== null && !isAuthState(state)) throw new Error('auth refused: malformed state');
     const { verifier, challenge } = pkcePair();
-    const state = b64url(randomBytes(16)); const nonce = b64url(randomBytes(16));
-    this.pending.set(state, { verifier, nonce, at: this.now() });
+    const boundState = state ?? b64url(randomBytes(32));
+    const nonce = b64url(randomBytes(16));
+    // pending attempts die after ten minutes; sweep on each start.
+    for (const [key, value] of this.pending) {
+      if (this.now() - value.at > 10 * 60 * 1000) this.pending.delete(key);
+    }
+    this.pending.set(boundState, { verifier, nonce, mode, at: this.now() });
     return buildAuthorizeUrl({
       environment: this.config.environment, clientId: this.config.clientId,
-      redirectUri: this.config.redirectUri, state, nonce, codeChallenge: challenge,
+      redirectUri: this.config.redirectUri, state: boundState, nonce,
+      codeChallenge: challenge, prompt: mode === 'silent' ? 'none' : null,
     });
+  }
+  // idp error redirect (prompt=none with no idp session answers
+  // error=login_required): consume the pending attempt and name
+  // its mode so the callback can postMessage instead of dumping
+  // json into a hidden iframe.
+  callbackError(url) {
+    const error = url.searchParams.get('error');
+    if (!error) return null;
+    const state = url.searchParams.get('state');
+    const pending = state ? this.pending.get(state) : null;
+    if (state) this.pending.delete(state);
+    return { error, state, mode: pending?.mode ?? 'redirect' };
   }
   async callback(url) {
     if (!this.configured) throw new Error('auth unconfigured: client not registered');
@@ -97,7 +125,7 @@ export class AuthSessions {
     const principal = principalFromClaims(claims, { scopes, expiresAt });
     const id = b64url(randomBytes(32));
     this.sessions.set(id, { principal, expiresAt });
-    return { id, principal };
+    return { id, principal, mode: pending.mode ?? 'redirect', state };
   }
   principalFor(request) {
     const cookie = request.headers?.cookie ?? '';
@@ -134,15 +162,58 @@ export async function handleAuthRoute(auth, request, response, url) {
         accountUrl: `${AUTH_ISSUER}/account`,
       });
     }
-    response.writeHead(303, { location: auth.loginUrl(), 'cache-control': 'no-store' });
+    try {
+      const location = auth.loginUrl({
+        mode: url.searchParams.get('mode') ?? 'redirect',
+        state: url.searchParams.get('state'),
+      });
+      response.writeHead(303, { location, 'cache-control': 'no-store' });
+    } catch (error) { return json(400, { error: 'auth-login-refused', detail: error.message }); }
     response.end(); return true;
   }
   if (url.pathname === '/auth/callback') {
+    // silent/popup attempts answer with a postMessage page aimed
+    // at exactly the registered redirect origin; the parent
+    // checks origin + source window + state before trusting it.
+    const targetOrigin = new URL(auth.config.redirectUri).origin;
+    const messagePage = (payload, headers = {}) => {
+      const body = JSON.stringify({ type: AUTH_MESSAGE_TYPE, ...payload })
+        .replaceAll('<', '\\u003c');
+      response.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...headers,
+      });
+      response.end(`<!doctype html><title>corebump sign-in</title><script>`
+        + `const payload=${body};`
+        + `const target=${JSON.stringify(targetOrigin)};`
+        + `(window.opener??window.parent)?.postMessage(payload,target);`
+        + `if(window.opener)window.close();`
+        + `document.body.textContent=payload.authenticated?'signed in — you can close this window.':'sign-in needed in the main window.';`
+        + `</script>`);
+      return true;
+    };
+    const failure = auth.callbackError(url);
+    if (failure) {
+      if (failure.mode === 'silent' || failure.mode === 'popup') {
+        return messagePage({
+          authenticated: false, error: failure.error,
+          state: failure.state, mode: failure.mode,
+        });
+      }
+      response.writeHead(303, {
+        location: `/?auth=${encodeURIComponent(failure.error)}`, 'cache-control': 'no-store',
+      });
+      response.end(); return true;
+    }
     try {
-      const { id, principal } = await auth.callback(url);
+      const { id, principal, mode, state } = await auth.callback(url);
+      if (mode === 'silent' || mode === 'popup') {
+        return messagePage(
+          { authenticated: true, principal, state, mode },
+          { 'set-cookie': sessionCookie(id) },
+        );
+      }
       response.writeHead(303, { location: '/?auth=ok', 'set-cookie': sessionCookie(id), 'cache-control': 'no-store' });
-      response.end();
-      void principal; return true;
+      response.end(); return true;
     } catch (error) { return json(401, { error: 'auth-callback-refused', detail: error.message }); }
   }
   if (url.pathname === '/auth/session') {
