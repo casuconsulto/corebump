@@ -5,6 +5,7 @@ import {
   checkpointIntervalFor,
   planQuanta,
   renderSkipFor,
+  rewindResumePlan,
 } from '../src/shell.js';
 
 // oz 2027-01-01 18:10 cst: snes desktop fullscreen-exit audio
@@ -36,6 +37,20 @@ test('audio cushion widens under sustained overrun', () => {
   assert.equal(audioCushionSeconds({ frameMs: 5, quantumMs, onBattery: true }), 0.25);
   assert.equal(audioCushionSeconds({ frameMs: 13, quantumMs, onBattery: true }), 0.4);
   assert.equal(renderSkipFor({ frameMs: 13, quantumMs, onBattery: true }), 3);
+});
+
+// oz 2027-01-01 21:20 cst: cockpit rewind 60q froze the game,
+// no resume. rewind lands tool-paused; shell must preserve the
+// pre-click run state and reset scheduler/audio clocks.
+test('cockpit rewind preserves run state, resets scheduler and audio', () => {
+  assert.deepEqual(rewindResumePlan({ wasRunning: true }), {
+    resumeTool: true, running: true, pauseLabel: 'pause',
+    resetScheduler: true, resetAudio: true,
+  });
+  assert.deepEqual(rewindResumePlan({ wasRunning: false }), {
+    resumeTool: false, running: false, pauseLabel: 'resume',
+    resetScheduler: true, resetAudio: true,
+  });
 });
 
 // phone model: 30ms quantum cost, raf every 33ms effective.

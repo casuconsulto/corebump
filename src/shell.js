@@ -257,6 +257,19 @@ export function renderSkipFor({ frameMs = 0, quantumMs = 16.7, onBattery = false
   return 1;
 }
 
+// cockpit rewind (oz 2027-01-01 freeze): ToolSession.rewind lands
+// paused by design, but the shell scheduler kept running=true and
+// the pause button still said "pause" — next raf stepOnce got null,
+// read it as a breakpoint, and froze with no one-click resume.
+// rewind preserves the pre-click run state instead: was running ->
+// tool resumes + scheduler/audio clocks reset; was paused -> stays
+// paused with the button honestly reading "resume".
+export function rewindResumePlan({ wasRunning = false } = {}) {
+  return wasRunning
+    ? { resumeTool: true, running: true, pauseLabel: 'pause', resetScheduler: true, resetAudio: true }
+    : { resumeTool: false, running: false, pauseLabel: 'resume', resetScheduler: true, resetAudio: true };
+}
+
 export function audioCushionSeconds({ frameMs = 0, quantumMs = 16.7, onBattery = false } = {}) {
   if (frameMs > quantumMs * 1.5) return 0.4;
   if (onBattery && frameMs > 12) return 0.4;
@@ -2505,11 +2518,22 @@ export function createShell(root, options = {}) {
   });
   cockpitRewindButton.addEventListener('click', () => {
     if (!toolSession) return;
+    const plan = rewindResumePlan({ wasRunning: running && !toolSession.paused });
     try {
       const target = Math.max(0, toolSession.quantum() - 60);
       toolSession.rewind(target);
+      if (plan.resumeTool) toolSession.resume();
+      running = plan.running;
+      pauseButton.textContent = plan.pauseLabel;
+      accumulator = 0;
+      lastTimestamp = null;
+      animationFrame.last = null;
+      nextAudioTime = 0;
+      if (plan.running && audioContext?.state === 'suspended' && !backgroundGate.backgrounded) {
+        audioContext.resume?.();
+      }
       saveDirty = true;
-      setStatus(`rewound to quantum ${target} (checkpoint restore + replay).`);
+      setStatus(`rewound to quantum ${target} (checkpoint restore + replay)${plan.running ? '; resumed.' : '; paused, resume when ready.'}`);
     } catch (error) {
       setStatus(`rewind refused: ${error.message}`);
     }
@@ -2530,8 +2554,19 @@ export function createShell(root, options = {}) {
     loadRomBytes(candidate.bytes, candidate.name);
   });
   pauseButton.addEventListener('click', () => {
-    if (!running && toolSession?.paused) toolSession.resume();
-    running = !running;
+    if (toolSession?.paused) {
+      // tool paused (rewind/breakpoint) is the truth whatever the
+      // scheduler flag says: one click resumes both, never toggles
+      // the shell off first and makes resume a two-click riddle.
+      toolSession.resume();
+      running = true;
+      accumulator = 0;
+      lastTimestamp = null;
+      nextAudioTime = 0;
+      if (audioContext?.state === 'suspended' && !backgroundGate.backgrounded) audioContext.resume?.();
+    } else {
+      running = !running;
+    }
     pauseButton.textContent = running ? 'pause' : 'resume';
   });
   stepButton.addEventListener('click', () => {
